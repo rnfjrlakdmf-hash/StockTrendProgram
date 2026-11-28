@@ -48,6 +48,8 @@ const NOINDEX_PREFIXES = [
     '/research',
     '/ranking',
     '/stock',
+    '/news-redirect',
+    '/disclosure/redirect',
 ];
 
 function shouldNoIndex(pathname: string): boolean {
@@ -76,9 +78,17 @@ export function middleware(request: NextRequest) {
         return NextResponse.redirect(new URL(PERMANENT_REDIRECT_MAP[pathname], request.url), 301);
     }
 
-    // 3. 인터랙티브 데이터 도구·개인화·관리자 경로에는 표준 X-Robots-Tag: noindex, nofollow 헤더만 부여
-    //    (User-Agent별 리다이렉트/클로킹 완전 제거 — 모든 에디토리얼 경로 /economics, /blog, /theory, /guide, /theme/* 는 정상 200 응답)
-    const response = NextResponse.next();
+    // 3. 서버 레이아웃이 현재 경로를 확인하여 에디토리얼 페이지에만 애드센스 스크립트를 탑재할 수 있도록
+    //    표준 x-pathname 요청 헤더를 전달 (모든 사용자·크롤러 동일 처리, 클로킹 없음)
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set('x-pathname', pathname);
+
+    // 4. 인터랙티브 데이터 도구·개인화·관리자 경로에는 표준 X-Robots-Tag: noindex, nofollow 헤더 부여
+    const response = NextResponse.next({
+        request: {
+            headers: requestHeaders,
+        },
+    });
     if (shouldNoIndex(pathname)) {
         response.headers.set('X-Robots-Tag', 'noindex, nofollow');
     }

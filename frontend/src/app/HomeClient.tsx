@@ -24,8 +24,8 @@ export default function HomeClient({ editorialSlot }: { editorialSlot?: ReactNod
   return (
     <div className="pb-6">
       <Header
-        title="통합 마켓 대시보드"
-        subtitle="실시간 글로벌 지수 · 수급 통계 · 금융 리서치 허브"
+        title="스마트 투자 비서 · 금융 리서치"
+        subtitle="거시경제 칼럼 · 매일 1일 1경제학 · 공식 공공데이터 리서치"
         onSearch={handleSearch}
       />
 

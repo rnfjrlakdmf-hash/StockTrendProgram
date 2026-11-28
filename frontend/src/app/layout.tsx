@@ -1,6 +1,7 @@
 import "./globals.css";
 import { Analytics } from '@vercel/analytics/react';
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Sidebar from "@/components/Sidebar";
 import GlobalProgressWatcher from "@/components/GlobalProgressWatcher";
 import GlobalSidecarBanner from "@/components/GlobalSidecarBanner";
@@ -65,20 +66,49 @@ export const metadata: Metadata = {
   manifest: "/manifest.json",
 };
 
-export default function RootLayout({
+// Google AdSense 정책 준수: 충분한 게시자 오리지널 콘텐츠가 존재하는 에디토리얼 경로에만
+// adsbygoogle.js 스크립트를 로드합니다. (로그인·관리자·빈 관심종목·리다이렉트·도구 화면 노출 원천 차단)
+function isAdSenseEligiblePath(pathname: string): boolean {
+  const cleanPath = (pathname || "/").split("?")[0].replace(/\/+$/, "") || "/";
+  if (cleanPath === "/") return true;
+  if (
+    cleanPath === "/economics" ||
+    cleanPath.startsWith("/economics/") ||
+    cleanPath === "/blog" ||
+    cleanPath.startsWith("/blog/") ||
+    cleanPath === "/theory" ||
+    cleanPath.startsWith("/theory/") ||
+    cleanPath === "/guide" ||
+    cleanPath.startsWith("/guide/") ||
+    cleanPath.startsWith("/theme/") ||
+    cleanPath === "/calculator" ||
+    cleanPath === "/about"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const reqHeaders = await headers();
+  const currentPath = reqHeaders.get("x-pathname") || "/";
+  const allowAdSenseScript = isAdSenseEligiblePath(currentPath);
+
   return (
     <html lang="ko" suppressHydrationWarning>
       <head>
-        {/* Google AdSense 공식 표준 스크립트 (변조·래핑 없이 순정 설치) */}
-        <script
-          async
-          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9471404163603833"
-          crossOrigin="anonymous"
-        ></script>
+        {/* Google AdSense 공식 표준 스크립트 (오리지널 에디토리얼 콘텐츠 페이지에만 로드) */}
+        {allowAdSenseScript && (
+          <script
+            async
+            src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9471404163603833"
+            crossOrigin="anonymous"
+          ></script>
+        )}
         {/* iOS PWA 필수 메타태그 */}
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

@@ -22,6 +22,8 @@ const navigationGroups = [
             { name: "주식 투자 용어 백과 (46선)", href: "/guide", icon: HelpCircle, desc: "PER·PBR·ROE 기업 가치평가부터 DART 전자공시 독해, FOMC 거시지표까지 총망라한 46대 필수 백과사전입니다.", badge: "46선" },
             { name: "산업 밸류체인 리서치", href: "/theme/semiconductor", icon: Sparkles, desc: "AI 반도체, 2차전지, 원전·SMR, 방산, 바이오 등 20대 핵심 산업의 밸류체인과 리스크를 분석합니다.", badge: "20대산업" },
             { name: "스마트 주식 계산기", href: "/calculator", icon: Calculator, desc: "분할매수 평단가 시뮬레이션과 배당소득세(15.4%)·ISA 절세 배당금 현금흐름을 계산합니다.", badge: "무료" },
+            { name: "서비스 소개 · 편집 원칙", href: "/about", icon: UserCheck, desc: "스마트 투자 비서 운영팀, 공공데이터 출처 및 4단계 팩트체크 편집 기준을 안내합니다." },
+            { name: "문의 및 정정 요청", href: "/contact", icon: MessageSquare, desc: "콘텐츠 오류 정정 요청 및 서비스 이용 문의를 접수합니다." },
             { name: "대표이사 집무실 · 임원회의", href: "/ceo-office", icon: Crown, desc: "5인의 AI 임원진이 대면 보고하고 종목별 끝장 토론 및 리포트 결재를 올리는 대표이사 전용 시스템입니다.", badge: "대표전용", adminOnly: true, nofollow: true },
             { name: "AI 매매 전략 자율 연습장", href: "/ceo-office?tab=lab", icon: FlaskConical, desc: "매매 규칙을 5년 주가로 시험하고 스스로 규칙을 교정하는 AI 매매 전략 랩입니다.", badge: "스스로교정", adminOnly: true, nofollow: true },
         ]
@@ -45,13 +47,11 @@ const navigationGroups = [
         ]
     },
     {
-        groupName: "개인화 & 서비스 안내",
+        groupName: "내 투자 도구 (로그인)",
         items: [
             { name: "스마트 관심종목", href: "/watchlist", icon: Star, desc: "관심 등록한 종목들의 최신 시세와 공시 일정을 모아봅니다.", nofollow: true },
             { name: "포트폴리오 자산 진단", href: "/portfolio", icon: Shield, desc: "보유 종목의 비중과 섹터 편중도를 점검합니다.", nofollow: true },
             { name: "수익률 리더보드", href: "/ranking", icon: Trophy, desc: "포트폴리오 성과 통계를 확인합니다.", nofollow: true },
-            { name: "서비스 소개 · 편집 원칙", href: "/about", icon: UserCheck, desc: "스마트 투자 비서 운영팀, 데이터 출처 및 편집 기준을 안내합니다." },
-            { name: "문의 및 정정 요청", href: "/contact", icon: MessageSquare, desc: "콘텐츠 오류 정정 요청 및 서비스 이용 문의를 접수합니다." },
         ]
     }
 ];
@@ -61,10 +61,19 @@ export default function Sidebar() {
     const { user, logout, isMigrating } = useAuth();
     const [showLoginModal, setShowLoginModal] = useState(false);
     const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
-    const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-        "금융 리서치 & 교육 아카데미": true,
-        "실시간 시세 & 데이터 도구": true,
-        "개인화 & 서비스 안내": true
+    // 핵심 금융 리서치·교육 아카데미 메뉴만 기본 펼침 (실시간 도구·로그인 전용 메뉴는 1클릭 확장)
+    const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+        const isToolPath = ['/signals', '/discovery', '/theme', '/pattern', '/analysis', '/supply-chain', '/etf', '/emerging', '/research', '/premium', '/weekend-report', '/weekend-whale'].some(
+            (p) => pathname === p || (p !== '/theme' && pathname?.startsWith(`${p}/`))
+        );
+        const isPersonalPath = ['/watchlist', '/portfolio', '/ranking'].some(
+            (p) => pathname === p || pathname?.startsWith(`${p}/`)
+        );
+        return {
+            "금융 리서치 & 교육 아카데미": true,
+            "실시간 시세 & 데이터 도구": isToolPath,
+            "내 투자 도구 (로그인)": isPersonalPath,
+        };
     });
 
     const toggleGroup = (groupName: string) => {
@@ -666,7 +675,7 @@ export default function Sidebar() {
                                 100% 무료 개방
                             </span>
                         </div>
-                        <p className="text-[10px] text-zinc-400 leading-relaxed pt-0.5">모든 투자 교육 백과사전과 AI 퀀트 리서치 도구를 무료로 제공합니다.</p>
+                        <p className="text-[10px] text-zinc-400 leading-relaxed pt-0.5">모든 거시경제 리서치 칼럼, 1일 1경제학, 46대 주식 백과사전을 무료로 제공합니다.</p>
                     </div>
 
                     {/* User Profile / Login */}

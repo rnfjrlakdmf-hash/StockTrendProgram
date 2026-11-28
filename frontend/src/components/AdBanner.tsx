@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 
 interface AdBannerProps {
     adClient?: string;
@@ -9,9 +10,23 @@ interface AdBannerProps {
     fullWidthResponsive?: boolean;
 }
 
+function isAllowedAdPath(pathname: string | null): boolean {
+    const p = (pathname || "/").split("?")[0].replace(/\/+$/, "") || "/";
+    if (p === "/") return true;
+    return (
+        p === "/economics" || p.startsWith("/economics/") ||
+        p === "/blog" || p.startsWith("/blog/") ||
+        p === "/theory" || p.startsWith("/theory/") ||
+        p === "/guide" || p.startsWith("/guide/") ||
+        p.startsWith("/theme/") ||
+        p === "/calculator" ||
+        p === "/about"
+    );
+}
+
 /**
- * [v1.0.0] Universal Google AdSense Banner Component
- * Usage: <AdBanner adSlot="YOUR_AD_SLOT_ID" />
+ * [v1.1.0] Policy-Guarded Google AdSense Banner Component
+ * 로그인·리다이렉트·도구 화면에서는 자동으로 렌더링을 차단합니다.
  */
 export default function AdBanner({ 
     adClient = "ca-pub-9471404163603833", 
@@ -19,9 +34,11 @@ export default function AdBanner({
     adFormat = "auto", 
     fullWidthResponsive = true 
 }: AdBannerProps) {
+    const pathname = usePathname();
+    const allowed = isAllowedAdPath(pathname);
+
     useEffect(() => {
-        // [v1.0.1] Bulletproof dynamic SPA initialization
-        // Prevents React Strict Mode double-push mismatch (TagError)
+        if (!allowed) return;
         try {
             const uninitialized = document.querySelectorAll('.adsbygoogle:not([data-adsbygoogle-status])');
             if (uninitialized.length > 0) {
@@ -31,7 +48,9 @@ export default function AdBanner({
         } catch (err) {
             console.warn("AdSense push warning (safe fallback):", err);
         }
-    }, [adSlot]);
+    }, [adSlot, allowed]);
+
+    if (!allowed) return null;
 
     return (
         <div className="w-full my-6 overflow-hidden rounded-xl bg-white/5 border border-white/10 p-2 text-center">

@@ -4,8 +4,8 @@ import KakaoRevenueAd from "@/components/KakaoRevenueAd";
 import BlogListClient, { BlogPost } from "./BlogListClient";
 
 export const metadata: Metadata = {
-    title: "오늘의 국내·미국 증시 마감 시황 요약 리포트 | Market View - StockTrend",
-    description: "코스피, 코스닥, 나스닥, S&P500 실시간 마감 시황과 삼성전자, SK하이닉스, 엔비디아 등 핵심 특징주 수급 요약 리포트! 상위 1% 전문가 증시 브리핑을 매일 아침·저녁 100% 무료로 확인하세요.",
+    title: "전문가 마켓 리서치 칼럼 · 국내·미국 증시 마감 시황 분석 | 스마트 투자 비서",
+    description: "한국거래소(KRX) 코스피·코스닥과 뉴욕 나스닥·S&P500 마감 시황, 거시경제 지표 및 주요 산업별 실적·수급 데이터를 객관적으로 정리하는 무료 금융 리서치 칼럼입니다.",
     keywords: [
         "증시 시황",
         "국내 증시 마감",
@@ -24,8 +24,8 @@ export const metadata: Metadata = {
         canonical: '/blog',
     },
     openGraph: {
-        title: "오늘의 국내·미국 증시 마감 시황 요약 리포트 | Market View",
-        description: "상위 1% 전문가가 매일 분석하는 국내/미국 증시 시황과 핵심 주도 섹터 요약 브리핑.",
+        title: "전문가 마켓 리서치 칼럼 · 국내·미국 증시 시황 분석",
+        description: "국내·미국 증시 마감 시황과 거시경제·산업별 수급 데이터를 객관적으로 해설하는 금융 리서치 칼럼입니다.",
         url: 'https://stock-trend-program.co.kr/blog',
         siteName: '스마트 투자비서 StockTrend',
         locale: 'ko_KR',
@@ -35,14 +35,14 @@ export const metadata: Metadata = {
                 url: 'https://stock-trend-program.co.kr/api/og?title=오늘의+국내·미국+증시+마감+시황+리포트&subtitle=코스피+·+나스닥+·+반도체+핵심브리핑&tag=MarketView',
                 width: 1200,
                 height: 630,
-                alt: 'Market View 마켓 리포트',
+                alt: '전문가 마켓 리서치 칼럼',
             }
         ]
     },
     twitter: {
         card: "summary_large_image",
-        title: "오늘의 국내·미국 증시 마감 시황 요약 리포트 | Market View",
-        description: "상위 1% 투자자를 위한 전문가 증시 요약 리포트",
+        title: "전문가 마켓 리서치 칼럼 · 국내·미국 증시 시황 분석",
+        description: "국내·미국 증시 마감 시황과 거시경제·산업별 핵심 데이터를 정리한 금융 리서치 칼럼",
         images: ['https://stock-trend-program.co.kr/api/og?title=오늘의+국내·미국+증시+마감+시황+리포트&subtitle=코스피+·+나스닥+·+반도체+핵심브리핑&tag=MarketView']
     }
 };
@@ -190,14 +190,14 @@ export default async function BlogListPage(props: Props) {
                     <span>글로벌 증시 브리핑 · 매일 실시간 갱신</span>
                 </div>
 
-                <h1 className="text-3xl md:text-5xl lg:text-6xl font-black tracking-tight mb-4 flex items-center justify-center gap-3 flex-wrap">
+                <h1 className="text-3xl md:text-5xl font-black tracking-tight mb-4 flex items-center justify-center gap-3 flex-wrap">
                     <span className="bg-clip-text text-transparent bg-gradient-to-r from-blue-400 via-sky-300 to-indigo-400 drop-shadow-md">
-                        Market View
+                        전문가 마켓 리서치 칼럼
                     </span>
                 </h1>
 
-                <p className="text-gray-300 text-sm md:text-lg max-w-2xl mx-auto font-medium leading-relaxed">
-                    상위 1% 투자자들을 위한 <span className="text-blue-400 font-bold">국내 & 미국 증시 마감 시황 요약 리포트</span>
+                <p className="text-gray-300 text-sm md:text-base max-w-2xl mx-auto font-medium leading-relaxed break-keep">
+                    국내·미국 증시 마감 데이터와 <span className="text-blue-400 font-bold">거시경제·산업별 수급 흐름을 객관적으로 해설</span>하는 금융 리서치 아카이브입니다.
                 </p>
 
                 {/* 3대 핵심 특징 뱃지 */}

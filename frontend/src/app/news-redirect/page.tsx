@@ -4,8 +4,6 @@ import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { ExternalLink, ArrowRight, Newspaper, TrendingUp, X, Loader2, Home } from 'lucide-react';
 import Link from 'next/link';
-import AdBanner from '@/components/AdBanner';
-import KakaoRevenueAd from '@/components/KakaoRevenueAd';
 
 function NewsRedirectContent() {
     const searchParams = useSearchParams();
@@ -121,11 +119,6 @@ function NewsRedirectContent() {
                 <Home className="w-4 h-4" />
                 <span>홈으로</span>
             </Link>
-
-            {/* 광고 영역 (상단) — 광고가 로딩될 시간 확보를 위해 최상단 배치 */}
-            <div className="w-full max-w-md mb-4 relative z-10">
-                <AdBanner adSlot="7781033256" adFormat="auto" />
-            </div>
 
             <div
                 className={`relative w-full max-w-md transition-all duration-300 ${isLeaving ? 'opacity-0 scale-95' : 'opacity-100 scale-100'}`}
@@ -286,14 +279,6 @@ function NewsRedirectContent() {
                             이 페이지를 경유하면 더 빠른 {isDisclosure ? '공시' : '뉴스'} 알림을 받으실 수 있습니다
                         </p>
                     </div>
-                </div>
-
-                {/* 광고 영역 (하단) */}
-                <div className="mt-4 flex flex-col items-center gap-4">
-                    {/* 카카오 애드핏 */}
-                    <KakaoRevenueAd type="feed" />
-                    {/* 구글 애드센스 */}
-                    <AdBanner adSlot="3412955102" adFormat="auto" />
                 </div>
 
                 {/* 하단 저작권 */}

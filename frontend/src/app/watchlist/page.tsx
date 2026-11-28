@@ -7,8 +7,6 @@ import Link from "next/link";
 import CleanStockList from "@/components/CleanStockList";
 import PriceAlertSetup from "@/components/PriceAlertSetup";
 import WatchlistPurchaseModal from "@/components/WatchlistPurchaseModal";
-import AdBanner from "@/components/AdBanner";
-import KakaoAdFit from "@/components/KakaoAdFit";
 import KakaoRevenueAd from "@/components/KakaoRevenueAd";
 import AIDisclaimer from "@/components/AIDisclaimer";
 import { Plus, Wallet, TrendingUp, TrendingDown, ArrowUpRight, Sparkles } from "lucide-react";

@@ -184,10 +184,10 @@ export default async function Home() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
 
-      {/* ── 1. 최상단 헤더(검색·로그인) + 슬림 SSR 에디토리얼 마스트헤드 + 통합 마켓 대시보드 ── */}
+      {/* ── 1. 최상단 헤더(검색·로그인) + SSR 에디토리얼 마스트헤드 & 오늘의 추천 리서치 3선 + 마켓 상황판 ── */}
       <HomeClient
         editorialSlot={
-          <section className="rounded-2xl border border-white/10 bg-gradient-to-r from-[#0d1428]/90 via-[#0a0f1d]/90 to-[#0d1428]/80 px-4 py-3 sm:px-5 sm:py-3.5">
+          <section className="rounded-2xl border border-white/10 bg-gradient-to-r from-[#0d1428]/90 via-[#0a0f1d]/90 to-[#0d1428]/80 px-4 py-3.5 sm:px-5 sm:py-4 space-y-3">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -213,6 +213,77 @@ export default async function Home() {
                 운영·편집 원칙 →
               </Link>
             </div>
+
+            {/* 첫 화면(Above-the-Fold) SSR 오리지널 리서치 · 아카데미 하이라이트 3선 */}
+            {(() => {
+              const topEcon = latestEconomicsPosts[0];
+              const topBlog = featuredBlogPosts[0];
+              const topTheory = latestTheoryPosts[0];
+              const stripExcerpt = (raw: any) =>
+                String(raw || '')
+                  .replace(/<[^>]*>?/gm, ' ')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+                  .slice(0, 82);
+
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2.5 border-t border-white/10">
+                  {topEcon && (
+                    <Link
+                      href={`/economics/${encodeURIComponent(topEcon.slug || topEcon.id)}`}
+                      className="rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-amber-500/25 hover:border-amber-400/50 px-3 py-2.5 transition-all flex flex-col justify-between gap-1.5 group"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="font-black text-amber-300">🎓 오늘의 1일 1경제학</span>
+                        <span className="text-zinc-400 font-mono">Day {topEcon.dayNumber || 1}</span>
+                      </div>
+                      <h2 className="text-xs sm:text-[13px] font-black text-white group-hover:text-amber-200 line-clamp-1 leading-snug">
+                        {topEcon.title}
+                      </h2>
+                      <p className="text-[11px] text-zinc-300 line-clamp-2 leading-snug break-keep">
+                        {stripExcerpt(topEcon.oneLineDef || topEcon.summary || topEcon.content)}
+                      </p>
+                    </Link>
+                  )}
+
+                  {topBlog && (
+                    <Link
+                      href={`/blog/${encodeURIComponent(topBlog.slug || topBlog.id)}`}
+                      className="rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-blue-500/25 hover:border-blue-400/50 px-3 py-2.5 transition-all flex flex-col justify-between gap-1.5 group"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="font-black text-blue-300">📰 최신 거시·증시 칼럼</span>
+                        <span className="text-zinc-400 font-mono">리서치팀 검수</span>
+                      </div>
+                      <h2 className="text-xs sm:text-[13px] font-black text-white group-hover:text-blue-200 line-clamp-1 leading-snug">
+                        {topBlog.title}
+                      </h2>
+                      <p className="text-[11px] text-zinc-300 line-clamp-2 leading-snug break-keep">
+                        {stripExcerpt((topBlog as any).excerpt || topBlog.content)}
+                      </p>
+                    </Link>
+                  )}
+
+                  {topTheory && (
+                    <Link
+                      href={`/theory/${encodeURIComponent(topTheory.slug || topTheory.id)}`}
+                      className="rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-emerald-500/25 hover:border-emerald-400/50 px-3 py-2.5 transition-all flex flex-col justify-between gap-1.5 group"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="font-black text-emerald-300">📘 차트·재무 필독 강의</span>
+                        <span className="text-zinc-400 font-mono">아카데미</span>
+                      </div>
+                      <h2 className="text-xs sm:text-[13px] font-black text-white group-hover:text-emerald-200 line-clamp-1 leading-snug">
+                        {topTheory.title}
+                      </h2>
+                      <p className="text-[11px] text-zinc-300 line-clamp-2 leading-snug break-keep">
+                        {stripExcerpt(topTheory.summary || topTheory.content)}
+                      </p>
+                    </Link>
+                  )}
+                </div>
+              );
+            })()}
           </section>
         }
       />
