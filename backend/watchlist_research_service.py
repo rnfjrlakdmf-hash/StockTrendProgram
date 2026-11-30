@@ -289,6 +289,34 @@ def _save_dart_summary_cache(cache: Dict[str, Any]) -> None:
         print(f"[DartSummary] Cache save error: {e}")
 
 
+def _fetch_dart_viewer_html(rcept_no: str) -> Optional[str]:
+    """OpenDART document.xml이 014(파일 없음)을 반환하는 거래소·공정거래 공시를 dart.fss.or.kr 공식 뷰어에서 직접 수집합니다."""
+    if not rcept_no:
+        return None
+    try:
+        main_url = f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}"
+        m_res = requests.get(main_url, headers=HEADERS, timeout=8)
+        if m_res.status_code != 200 or not m_res.text:
+            return None
+        v_match = re.search(
+            r"viewDoc\(\s*['\"](\d+)['\"]\s*,\s*['\"](\d+)['\"]\s*,\s*['\"]([^'\"]*)['\"]\s*,\s*['\"]([^'\"]*)['\"]\s*,\s*['\"]([^'\"]*)['\"]\s*,\s*['\"]([^'\"]*)['\"]",
+            m_res.text,
+        )
+        if not v_match:
+            return None
+        rcp2, dcm2, ele2, off2, len2, dtd2 = v_match.groups()
+        v_url = (
+            f"https://dart.fss.or.kr/report/viewer.do"
+            f"?rcpNo={rcp2}&dcmNo={dcm2}&eleId={ele2}&offset={off2}&length={len2}&dtd={dtd2}"
+        )
+        v_res = requests.get(v_url, headers={**HEADERS, "Referer": main_url}, timeout=8)
+        if v_res.status_code == 200 and v_res.text:
+            return v_res.text
+    except Exception as e:
+        print(f"[DartSummary] Viewer HTML fallback error ({rcept_no}): {e}")
+    return None
+
+
 def _extract_clean_dart_xml_text(xml_str: str, title: str = "", max_chars: int = 7500) -> str:
     """DART 공식 document.xml 원문을 사람이 읽을 수 있는 표·텍스트 형태로 정제합니다."""
     if not xml_str:
@@ -491,8 +519,10 @@ def summarize_dart_disclosure(
             if fin_txt:
                 structured_facts.append(fin_txt)
 
-        # 2) 실제 DART 공식 원문 XML 내려받기 (단일판매·공급계약, 임원 매매사유/단가, 최대주주변동 사유 등 원문 100% 판독!)
+        # 2) 실제 DART 공식 원문 내려받기 (1순위: OpenDART document.xml ZIP -> 2순위: dart.fss.or.kr 공식 viewer.do HTML)
         xml_str = dart_api_client._fetch_document_xml(rcp)
+        if not xml_str:
+            xml_str = _fetch_dart_viewer_html(rcp)
         if xml_str:
             xml_excerpt = _extract_clean_dart_xml_text(xml_str, title=title, max_chars=7500)
     except Exception as e:
@@ -640,7 +670,11 @@ def summarize_dart_disclosures_batch(
 
 
 def _fetch_dart_disclosures(code: str, max_items: int = 5) -> List[Dict[str, Any]]:
-    """금융감독원 OpenDART에서 종목의 최근 공시를 조회하고, 이미 원문 요약된 캐시가 있으면 즉시 자동 병합합니다."""
+    """
+    금융감독원 OpenDART에서 종목의 최근 공시를 조회하되,
+    계열사 퇴직연금 보험·대규모기업집단 정기보고 같은 단순 공정거래 행정 공시를 뒤로 밀어
+    주식소각·자사주·수주·실적·유상증자·임원매매 등 주가에 진짜 중요한 공시 5건을 최우선 노출합니다.
+    """
     disclosures: List[Dict[str, Any]] = []
     try:
         from dart_api_client import dart_api_client
@@ -657,14 +691,35 @@ def _fetch_dart_disclosures(code: str, max_items: int = 5) -> List[Dict[str, Any
                 "crtfc_key": dart_api_client.api_key,
                 "corp_code": corp_code,
                 "bgn_de": bgn_de,
-                "page_count": str(max_items),
+                "page_count": "25",
             },
-            timeout=4,
+            timeout=5,
         )
         if res.status_code == 200:
             data = res.json()
             if data.get("status") == "000":
-                for item in (data.get("list") or [])[:max_items]:
+                raw_list = data.get("list") or []
+                noisy_admin_kw = [
+                    "특수관계인과의보험거래",
+                    "특수관계인에대한",
+                    "동일인등출자계열회사",
+                    "대규모기업집단현황공시",
+                    "의결권대리행사권유",
+                    "증권발행실적보고서",
+                    "일괄신고추가서류",
+                    "투자설명서",
+                ]
+                primary_items = []
+                secondary_items = []
+                for it in raw_list:
+                    nm_clean = (it.get("report_nm") or "").replace(" ", "")
+                    if any(nk in nm_clean for nk in noisy_admin_kw):
+                        secondary_items.append(it)
+                    else:
+                        primary_items.append(it)
+                selected_items = (primary_items + secondary_items)[:max_items]
+
+                for item in selected_items:
                     rcp_no = item.get("rcept_no") or ""
                     rcp_dt = str(item.get("rcept_dt") or "")
                     dt_fmt = f"{rcp_dt[:4]}.{rcp_dt[4:6]}.{rcp_dt[6:8]}" if len(rcp_dt) == 8 else rcp_dt
