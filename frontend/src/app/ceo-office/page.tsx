@@ -3982,21 +3982,37 @@ export default function CeoOfficePage() {
                         </div>
                     )}
 
-                {/* 📢 최근 금융감독원 전자공시(DART) & 주요 고시 쉬운 해설 리스트 */}
+                {/* 📢 최근 금융감독원 전자공시(DART) & 주요 고시 원문 3초 쉬운 요약 리스트 */}
                     {isKr && (
                         <div className="bg-black/50 border border-white/10 rounded-2xl p-3.5 sm:p-4 space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
                                     <span className="px-2 py-0.5 rounded bg-indigo-500/25 text-indigo-300 border border-indigo-400/40 text-[11px] font-black">
                                         📢 금융감독원 DART 공식 고시·공시
                                     </span>
                                     <span className="text-xs font-black text-white">
-                                        최근 90일 내 {r.stock_name} 주요 공시 팩트체크 &amp; 쉬운 뜻풀이 ({disclosures.length}건)
+                                        최근 90일 내 {r.stock_name} 주요 공시 원문 판독 &amp; 쉬운 요약 ({disclosures.length}건)
                                     </span>
                                 </div>
-                                <span className="text-[11px] text-gray-400">
-                                    유상증자·CB·수주·지분변동 자동 감시
-                                </span>
+                                {disclosures.length > 0 ? (
+                                    <button
+                                        type="button"
+                                        disabled={Boolean(dartBatchLoadingMap[r.stock_code || r.stock_name])}
+                                        onClick={() => handleSummarizeDartBatch(r.stock_name, r.stock_code, disclosures)}
+                                        className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/25 via-indigo-500/25 to-purple-500/25 hover:from-amber-500/35 hover:to-purple-500/35 text-amber-200 border border-amber-400/40 text-[11px] font-black transition-all cursor-pointer disabled:opacity-60 flex items-center gap-1.5 shadow-sm"
+                                    >
+                                        <span>{dartBatchLoadingMap[r.stock_code || r.stock_name] ? '⏳' : '✨'}</span>
+                                        <span>
+                                            {dartBatchLoadingMap[r.stock_code || r.stock_name]
+                                                ? `DART 원문 ${disclosures.length}건 읽고 요약 중...`
+                                                : `전체 ${disclosures.length}건 원문 읽고 한 번에 쉬운 요약`}
+                                        </span>
+                                    </button>
+                                ) : (
+                                    <span className="text-[11px] text-gray-400">
+                                        유상증자·CB·수주·지분변동 자동 감시
+                                    </span>
+                                )}
                             </div>
 
                             {disclosures.length === 0 ? (
@@ -4005,44 +4021,121 @@ export default function CeoOfficePage() {
                                     <span>최근 90일 이내 금융감독원(DART)에 제출된 특이 공시나 물량 희석(유상증자·전환사채) 악재 공시가 없습니다.</span>
                                 </div>
                             ) : (
-                                <div className="space-y-2">
-                                    {(disclosures || []).map((d: any, dIdx: number) => (
-                                        <div key={dIdx} className="bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-all">
-                                            <div className="space-y-1 min-w-0 flex-1">
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className={`text-[10px] font-black px-2 py-0.5 rounded border ${
-                                                        d.tone === 'negative'
-                                                            ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                                                            : d.tone === 'positive'
-                                                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                                                : 'bg-slate-500/20 text-slate-300 border-slate-500/30'
-                                                    }`}>
-                                                        {d.badge}
-                                                    </span>
-                                                    <span className="text-[11px] font-mono text-gray-400">{d.date}</span>
-                                                    <span className="text-xs font-extrabold text-white">{d.title}</span>
-                                                    {d.filer && (
-                                                        <span className="text-[10px] text-gray-400 bg-white/5 px-1.5 py-0.5 rounded">
-                                                            제출: {d.filer}
-                                                        </span>
-                                                    )}
+                                <div className="space-y-2.5">
+                                    {(disclosures || []).map((d: any, dIdx: number) => {
+                                        const rcp = String(d?.rcept_no || '').trim();
+                                        const aiSum = (rcp && dartSummaryMap[rcp]) || d?.ai_summary || null;
+                                        const isLoadingThis = Boolean(rcp && dartLoadingMap[rcp]);
+                                        const isExpanded = rcp ? (dartExpandedMap[rcp] ?? Boolean(aiSum)) : false;
+                                        const effTone = aiSum?.verdict || d.tone;
+                                        const effBadge = aiSum?.verdict_badge || d.badge;
+
+                                        return (
+                                            <div key={rcp || dIdx} className="bg-white/[0.03] hover:bg-white/[0.05] border border-white/10 rounded-xl p-3 space-y-2.5 transition-all">
+                                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                                    <div className="space-y-1 min-w-0 flex-1">
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className={`text-[10px] font-black px-2 py-0.5 rounded border ${
+                                                                effTone === 'negative'
+                                                                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                                                    : effTone === 'positive'
+                                                                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                                                        : 'bg-slate-500/20 text-slate-300 border-slate-500/30'
+                                                            }`}>
+                                                                {effBadge}
+                                                            </span>
+                                                            <span className="text-[11px] font-mono text-gray-400">{d.date}</span>
+                                                            <span className="text-xs font-extrabold text-white">{d.title}</span>
+                                                            {d.filer && (
+                                                                <span className="text-[10px] text-gray-400 bg-white/5 px-1.5 py-0.5 rounded">
+                                                                    제출: {d.filer}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {!aiSum && (
+                                                            <p className="text-[11px] text-amber-100/85 font-medium leading-snug break-keep">
+                                                                💡 <strong>기본 안내:</strong> {d.easy_meaning}
+                                                            </p>
+                                                        )}
+                                                    </div>
+
+                                                    <div className="flex items-center gap-1.5 shrink-0 self-start sm:self-center">
+                                                        {rcp && (
+                                                            <button
+                                                                type="button"
+                                                                disabled={isLoadingThis}
+                                                                onClick={() => handleSummarizeDartSingle(r.stock_name, r.stock_code, d)}
+                                                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-black transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+                                                                    aiSum
+                                                                        ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/40'
+                                                                        : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/40'
+                                                                }`}
+                                                            >
+                                                                {isLoadingThis
+                                                                    ? '⏳ 원문 읽는 중...'
+                                                                    : aiSum
+                                                                    ? (isExpanded ? '▲ 쉬운 요약 접기' : '▼ 쉬운 요약 보기')
+                                                                    : '✨ 원문 3초 쉬운 요약'}
+                                                            </button>
+                                                        )}
+                                                        {d.url && (
+                                                            <a
+                                                                href={d.url}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="px-2.5 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 text-[11px] font-black whitespace-nowrap"
+                                                            >
+                                                                DART 원문 →
+                                                            </a>
+                                                        )}
+                                                    </div>
                                                 </div>
-                                                <p className="text-[11px] text-amber-100/90 font-medium leading-snug break-keep">
-                                                    💡 <strong>쉬운 해설:</strong> {d.easy_meaning}
-                                                </p>
+
+                                                {/* ✨ 실제 DART 공시 원문 판독 후 초보자 3초 쉬운 요약 본문 */}
+                                                {aiSum && isExpanded && (
+                                                    <div className={`rounded-xl border p-3 space-y-2.5 ${
+                                                        effTone === 'positive'
+                                                            ? 'bg-emerald-950/30 border-emerald-500/35'
+                                                            : effTone === 'negative'
+                                                            ? 'bg-rose-950/30 border-rose-500/35'
+                                                            : 'bg-indigo-950/30 border-indigo-400/30'
+                                                    }`}>
+                                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                                            <p className="text-xs sm:text-[13px] font-black text-white leading-snug break-keep">
+                                                                📌 {aiSum.headline}
+                                                            </p>
+                                                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/45 text-emerald-300 border border-emerald-400/30 shrink-0">
+                                                                ✓ DART 원문 직접 판독 완료
+                                                            </span>
+                                                        </div>
+
+                                                        {Array.isArray(aiSum.key_facts) && aiSum.key_facts.length > 0 && (
+                                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                                                                {aiSum.key_facts.map((kf: any, kIdx: number) => (
+                                                                    <div key={kIdx} className="rounded-lg bg-black/45 border border-white/10 px-2.5 py-2 space-y-0.5">
+                                                                        <div className="text-[10px] font-bold text-zinc-400">{kf.label}</div>
+                                                                        <div className="text-[11.5px] font-black text-amber-200 break-keep leading-snug">{kf.value}</div>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        )}
+
+                                                        {aiSum.easy_explanation && (
+                                                            <p className="text-[11.5px] sm:text-xs text-zinc-100 leading-relaxed break-keep">
+                                                                💬 <strong className="text-amber-300">초보자 쉬운 해설:</strong> {aiSum.easy_explanation}
+                                                            </p>
+                                                        )}
+
+                                                        {aiSum.action_tip && (
+                                                            <div className="pt-1.5 border-t border-white/10 text-[11px] text-cyan-200 font-semibold break-keep">
+                                                                🎯 <strong className="text-cyan-300">대표님 체크포인트:</strong> {aiSum.action_tip}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
-                                            {d.url && (
-                                                <a
-                                                    href={d.url}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="px-2.5 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 text-[11px] font-black shrink-0 self-start sm:self-center"
-                                                >
-                                                    DART 원문 →
-                                                </a>
-                                            )}
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
                             )}
                         </div>
@@ -4517,6 +4610,92 @@ export default function CeoOfficePage() {
     const [copiedRiskStock, setCopiedRiskStock] = useState<string>('');
     // 💰 [NEW] 대표이사 실전 투자금 기준 상태 (기본 10만원)
     const [riskCapital, setRiskCapital] = useState<number>(100000);
+    // 📢 [NEW] DART 공시 원문 실제 판독 & 초보자 3초 쉬운 요약 상태 (rcept_no 기준)
+    const [dartSummaryMap, setDartSummaryMap] = useState<Record<string, any>>({});
+    const [dartLoadingMap, setDartLoadingMap] = useState<Record<string, boolean>>({});
+    const [dartExpandedMap, setDartExpandedMap] = useState<Record<string, boolean>>({});
+    const [dartBatchLoadingMap, setDartBatchLoadingMap] = useState<Record<string, boolean>>({});
+
+    const handleSummarizeDartSingle = async (stockName: string, stockCode: string, d: any) => {
+        const rcp = String(d?.rcept_no || '').trim();
+        if (!rcp) return;
+        const existing = dartSummaryMap[rcp] || d?.ai_summary;
+        if (existing) {
+            setDartExpandedMap((prev) => ({
+                ...prev,
+                [rcp]: !(prev[rcp] ?? true),
+            }));
+            return;
+        }
+        setDartLoadingMap((prev) => ({ ...prev, [rcp]: true }));
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/market/ceo-office/dart-summary?ceo_email=${encodeURIComponent(getCeoEmail())}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CEO-Email': getCeoEmail(),
+                },
+                body: JSON.stringify({
+                    rcept_no: rcp,
+                    title: d.title || '',
+                    stock_name: stockName,
+                    stock_code: stockCode,
+                    filer: d.filer || '',
+                    date: d.date || '',
+                }),
+            });
+            const data = await res.json();
+            if (data?.status === 'success' && data?.summary) {
+                setDartSummaryMap((prev) => ({ ...prev, [rcp]: data.summary }));
+                setDartExpandedMap((prev) => ({ ...prev, [rcp]: true }));
+            }
+        } catch (err) {
+            console.error('DART single summary error:', err);
+        } finally {
+            setDartLoadingMap((prev) => ({ ...prev, [rcp]: false }));
+        }
+    };
+
+    const handleSummarizeDartBatch = async (stockName: string, stockCode: string, disclosures: any[]) => {
+        const targets = (disclosures || []).filter((d) => d?.rcept_no).slice(0, 5);
+        if (targets.length === 0) return;
+        const key = stockCode || stockName;
+        setDartBatchLoadingMap((prev) => ({ ...prev, [key]: true }));
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/market/ceo-office/dart-summary/batch?ceo_email=${encodeURIComponent(getCeoEmail())}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CEO-Email': getCeoEmail(),
+                },
+                body: JSON.stringify({
+                    stock_name: stockName,
+                    stock_code: stockCode,
+                    disclosures: targets.map((d) => ({
+                        rcept_no: d.rcept_no,
+                        title: d.title || '',
+                        filer: d.filer || '',
+                        date: d.date || '',
+                    })),
+                }),
+            });
+            const data = await res.json();
+            if (data?.status === 'success' && data?.summaries) {
+                setDartSummaryMap((prev) => ({ ...prev, ...data.summaries }));
+                setDartExpandedMap((prev) => {
+                    const next = { ...prev };
+                    Object.keys(data.summaries).forEach((rcp) => {
+                        next[rcp] = true;
+                    });
+                    return next;
+                });
+            }
+        } catch (err) {
+            console.error('DART batch summary error:', err);
+        } finally {
+            setDartBatchLoadingMap((prev) => ({ ...prev, [key]: false }));
+        }
+    };
     // 🗂️ 결재 서류 상세 열람실 깔끔 탭 상태 ('core' | 'risk' | 'terms') 및 전체 펼침 토글
     const [docSubTab, setDocSubTab] = useState<'core' | 'risk' | 'terms'>('core');
     const [expandAllDocSections, setExpandAllDocSections] = useState<boolean>(false);

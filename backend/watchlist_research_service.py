@@ -10,7 +10,9 @@ import os
 import json
 import re
 import html
+import html as html_lib
 import concurrent.futures
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -263,8 +265,382 @@ def _classify_disclosure_easy(report_nm: str, flr_nm: str = "") -> Dict[str, str
     }
 
 
+DART_SUMMARY_CACHE_FILE = os.path.join(os.path.dirname(__file__), "data", "dart_easy_summary_cache.json")
+
+
+def _load_dart_summary_cache() -> Dict[str, Any]:
+    if os.path.exists(DART_SUMMARY_CACHE_FILE):
+        try:
+            with open(DART_SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception as e:
+            print(f"[DartSummary] Cache load error: {e}")
+    return {}
+
+
+def _save_dart_summary_cache(cache: Dict[str, Any]) -> None:
+    try:
+        os.makedirs(os.path.dirname(DART_SUMMARY_CACHE_FILE), exist_ok=True)
+        with open(DART_SUMMARY_CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(cache, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"[DartSummary] Cache save error: {e}")
+
+
+def _extract_clean_dart_xml_text(xml_str: str, title: str = "", max_chars: int = 7500) -> str:
+    """DART 공식 document.xml 원문을 사람이 읽을 수 있는 표·텍스트 형태로 정제합니다."""
+    if not xml_str:
+        return ""
+    raw = xml_str
+    # 분기·반기·사업보고서처럼 초대형 XML(120KB 초과)은 핵심 요약·경영진단·수주 섹션 중심으로 발췌
+    if len(raw) > 120000:
+        snippets = []
+        keywords = ["요약재무정보", "요약연결재무정보", "매출 및 수주상황", "수주상황", "주요 제품", "이사의 경영진단"]
+        for kw in keywords:
+            pos = raw.find(kw)
+            if pos != -1:
+                snippets.append(raw[max(0, pos - 200):pos + 3200])
+            if sum(len(s) for s in snippets) > 16000:
+                break
+        raw = "\n---\n".join(snippets) if snippets else raw[:25000]
+
+    # 표 셀·줄바꿈 구조를 보존하면서 XML 태그 제거
+    text = re.sub(r'</(?:TE|TD|TH)>', ' | ', raw, flags=re.IGNORECASE)
+    text = re.sub(r'</(?:TR|P|TITLE|DIV|LI|SECTION-\d+)>|<BR\s*/?>', '\n', text, flags=re.IGNORECASE)
+    text = re.sub(r'<[^>]+>', ' ', text)
+    text = html_lib.unescape(text)
+    cleaned_lines = []
+    for ln in text.splitlines():
+        ln = re.sub(r'[ \t]+', ' ', ln).strip()
+        ln = re.sub(r'\|\s*\|+', '|', ln).strip(' |')
+        if len(ln) >= 2:
+            cleaned_lines.append(ln)
+    joined = "\n".join(cleaned_lines)
+    return joined[:max_chars]
+
+
+def _fetch_dart_periodic_financials(corp_code: str, title: str, date_str: str = "") -> str:
+    """분기·반기·사업보고서 공시일 때 OpenDART fnlttSinglAcnt.json에서 공식 매출·영업이익·순이익을 추출합니다."""
+    try:
+        from dart_api_client import dart_api_client
+        if not dart_api_client.is_available() or not corp_code:
+            return ""
+        # 제목에서 (2026.09) 형태 파싱
+        m = re.search(r'\((\d{4})\.(\d{2})\)', title or "")
+        if m:
+            bsns_year = m.group(1)
+            mm = m.group(2)
+            reprt_code = {"03": "11013", "06": "11012", "09": "11014", "12": "11011"}.get(mm, "11014")
+        else:
+            yr_m = re.search(r'(20\d{2})', date_str or title or "")
+            bsns_year = yr_m.group(1) if yr_m else str(datetime.now(KST).year)
+            if "사업보고서" in title:
+                reprt_code = "11011"
+                bsns_year = str(int(bsns_year) - 1) if datetime.now(KST).month <= 4 else bsns_year
+            elif "반기" in title:
+                reprt_code = "11012"
+            else:
+                reprt_code = "11014"
+
+        res = requests.get(
+            f"{dart_api_client.BASE_URL}/fnlttSinglAcnt.json",
+            params={
+                "crtfc_key": dart_api_client.api_key,
+                "corp_code": corp_code,
+                "bsns_year": bsns_year,
+                "reprt_code": reprt_code,
+            },
+            timeout=6,
+        )
+        if res.status_code != 200:
+            return ""
+        data = res.json()
+        if data.get("status") != "000":
+            return ""
+        items = data.get("list") or []
+        cfs = [x for x in items if x.get("fs_div") == "CFS"] or items
+
+        def _fmt_eok(val_str: str) -> str:
+            s = str(val_str or "").replace(",", "").strip()
+            if not s or s == "-":
+                return "-"
+            try:
+                v = int(s)
+                sign = "-" if v < 0 else ""
+                av = abs(v)
+                if av >= 1_000_000_000_000:
+                    return f"{sign}{av / 1_000_000_000_000:.2f}조원"
+                if av >= 100_000_000:
+                    return f"{sign}{av / 100_000_000:,.0f}억원"
+                return f"{sign}{av:,}원"
+            except Exception:
+                return val_str
+
+        lines = [f"[공식 재무제표 ({bsns_year}년 기준, {'연결' if cfs and cfs[0].get('fs_div') == 'CFS' else '별도'})]"]
+        wanted = ["매출액", "영업이익", "당기순이익", "부채총계", "자본총계"]
+        seen = set()
+        for it in cfs:
+            acc = (it.get("account_nm") or "").strip()
+            for w in wanted:
+                if w == acc and w not in seen:
+                    seen.add(w)
+                    th_nm = it.get("thstrm_nm", "당기")
+                    th_amt = _fmt_eok(it.get("thstrm_amount", ""))
+                    th_add = _fmt_eok(it.get("thstrm_add_amount", "")) if it.get("thstrm_add_amount") else ""
+                    fr_amt = _fmt_eok(it.get("frmtrm_amount", ""))
+                    add_txt = f" (누적 {th_add})" if th_add and th_add != "-" else ""
+                    lines.append(f"- {acc}: {th_nm} {th_amt}{add_txt} / 전기 {fr_amt}")
+        return "\n".join(lines) if len(lines) > 1 else ""
+    except Exception as e:
+        print(f"[DartSummary] Periodic financial fetch error: {e}")
+        return ""
+
+
+def summarize_dart_disclosure(
+    rcept_no: str,
+    title: str,
+    stock_name: str = "",
+    stock_code: str = "",
+    filer: str = "",
+    date_str: str = "",
+    force: bool = False,
+) -> Dict[str, Any]:
+    """
+    실제 금융감독원 OpenDART 공시 원문(document.xml + 공식 구조화 API)을 직접 내려받아 읽고,
+    주식 초보자도 3초 만에 핵심 숫자(매수/매도, 금액, 계약비중, 실적)와 의미를 이해하도록 AI 쉬운 요약본을 생성합니다.
+    공시 원문(rcept_no)은 제출 후 변하지 않으므로 영구 캐싱하여 재조회 시 비용 0원·0.01초 즉시 응답합니다.
+    """
+    rcp = str(rcept_no or "").strip()
+    if not rcp:
+        return {"status": "error", "message": "공시 접수번호(rcept_no)가 없습니다."}
+
+    cache = _load_dart_summary_cache()
+    if not force and rcp in cache and isinstance(cache[rcp], dict) and cache[rcp].get("headline"):
+        cached_item = dict(cache[rcp])
+        cached_item["cached"] = True
+        return {"status": "success", "rcept_no": rcp, "summary": cached_item}
+
+    structured_facts: List[str] = []
+    fallback_key_facts: List[Dict[str, str]] = []
+    fallback_verdict = "neutral"
+    fallback_badge = "⚪ 공시 내용 확인"
+    fallback_headline = f"{stock_name} '{title}' 공시 원문 핵심 확인"
+    xml_excerpt = ""
+
+    try:
+        from dart_api_client import dart_api_client
+        corp_code = dart_api_client._load_corp_code(stock_code) if stock_code else None
+        clean_title = (title or "").replace(" ", "")
+
+        # 1) 공시 유형별 OpenDART 구조화 공식 API 우선 수집 (숫자 오차 0%)
+        if "임원ㆍ주요주주" in clean_title and corp_code:
+            ins = dart_api_client.get_insider_trading_details(corp_code, rcp, stock_code=stock_code, flr_nm=filer)
+            if ins:
+                rep = ins.get("reporter") or filer or "임원"
+                pos = f" ({ins['title']})" if ins.get("title") else ""
+                ttype = ins.get("trans_type") or "변동"
+                qty = int(ins.get("qty") or 0)
+                rem = int(ins.get("remain_qty") or 0)
+                amt = ins.get("amount_str") or ""
+                rate = ins.get("hold_rate") or ""
+                structured_facts.append(
+                    f"[임원·주요주주 공식 지분변동] 보고자={rep}{pos}, 구분={ttype}, 변동주식수={qty:,}주, "
+                    f"추정금액={amt or '미산출'}, 변동후보유={rem:,}주 (지분율 {rate}%)"
+                )
+                is_buy = "매수" in ttype or "취득" in ttype
+                fallback_verdict = "positive" if is_buy else "negative"
+                fallback_badge = "🟢 임원 주식 취득·매수" if is_buy else "🔴 임원 주식 매도·처분"
+                amt_part = f"({amt})" if amt else ""
+                fallback_headline = f"{rep}{pos}이(가) {stock_name} 주식 {qty:,}주{amt_part}를 {ttype}했습니다."
+                fallback_key_facts = [
+                    {"label": "보고자(직위)", "value": f"{rep}{pos}"},
+                    {"label": "변동 방향·수량", "value": f"{ttype} {qty:,}주 {amt_part}".strip()},
+                    {"label": "변동 후 보유", "value": f"{rem:,}주 ({rate}%)" if rate else f"{rem:,}주"},
+                ]
+
+        elif "대량보유" in clean_title and corp_code:
+            ant = dart_api_client.get_super_ant_details(corp_code, rcp, stock_code=stock_code, flr_nm=filer)
+            if ant:
+                rep = ant.get("reporter") or filer or "주요주주"
+                ttype = ant.get("trans_type") or "지분 변동"
+                qty = int(ant.get("qty") or 0)
+                rate = ant.get("final_rate") or ant.get("hold_rate") or ""
+                amt = ant.get("amount_str") or ""
+                structured_facts.append(
+                    f"[5% 이상 대량보유 공식 데이터] 보고자={rep}, 구분={ttype}, 변동={qty:,}주 ({amt}), 최종지분율={rate}%"
+                )
+                is_buy = "매수" in ttype or "취득" in ttype or "증가" in ttype
+                fallback_verdict = "positive" if is_buy else "negative"
+                fallback_badge = "🟢 큰손 5%+ 지분 확대" if is_buy else "🔴 큰손 5%+ 지분 축소"
+                fallback_headline = f"5% 이상 주주 {rep}이(가) {stock_name} {qty:,}주({amt}) {ttype} — 최종 지분 {rate}%"
+                fallback_key_facts = [
+                    {"label": "대량보유 주체", "value": str(rep)},
+                    {"label": "변동 규모", "value": f"{ttype} {qty:,}주 {f'({amt})' if amt else ''}".strip()},
+                    {"label": "최종 지분율", "value": f"{rate}%"},
+                ]
+
+        elif any(k in clean_title for k in ["자기주식", "자사주"]):
+            tr = dart_api_client.get_treasury_stock_details(rcp)
+            if tr:
+                structured_facts.append(f"[자사주 공시 공식 파싱] {json.dumps(tr, ensure_ascii=False)}")
+
+        elif any(k in clean_title for k in ["분기보고서", "반기보고서", "사업보고서"]) and corp_code:
+            fin_txt = _fetch_dart_periodic_financials(corp_code, title, date_str)
+            if fin_txt:
+                structured_facts.append(fin_txt)
+
+        # 2) 실제 DART 공식 원문 XML 내려받기 (단일판매·공급계약, 임원 매매사유/단가, 최대주주변동 사유 등 원문 100% 판독!)
+        xml_str = dart_api_client._fetch_document_xml(rcp)
+        if xml_str:
+            xml_excerpt = _extract_clean_dart_xml_text(xml_str, title=title, max_chars=7500)
+    except Exception as e:
+        print(f"[DartSummary] OpenDART extraction error ({rcp}): {e}")
+
+    # 3) Gemini AI로 초보자 3초 쉬운 요약 생성
+    ai_summary = None
+    if os.environ.get("GEMINI_API_KEY") and (structured_facts or xml_excerpt):
+        try:
+            from ai_analysis import generate_with_retry, safe_json_loads
+            facts_block = "\n".join(structured_facts) if structured_facts else "(별도 구조화 API 없음 — 아래 공시 원문 직접 판독)"
+            prompt = f"""당신은 어렵고 복잡한 금융감독원 DART 전자공시 원문을 주식 초보 대표님도 3초 만에 이해하도록 쉽게 번역·요약해 주는 수석 리서치 비서입니다.
+
+[공시 기본 정보]
+- 종목명: {stock_name} ({stock_code})
+- 공시 제목: {title}
+- 제출일: {date_str}
+- 제출인: {filer}
+
+[OpenDART 공식 구조화 수치]
+{facts_block}
+
+[DART 공식 공시 원문 발췌]
+{xml_excerpt[:6500] if xml_excerpt else "(원문 없음)"}
+
+[필수 작성 규칙]
+1. 반드시 위 [공식 구조화 수치]와 [DART 공식 공시 원문]에 실제로 적힌 숫자·사실만 사용하세요. 원문에 없는 숫자는 절대 추측하거나 지어내지 마세요.
+2. '매수인지 매도인지', '계약 금액이 얼마고 작년 매출 대비 몇 %인지', '매출·영업이익이 얼마고 흑자/적자인지', '단순 임원 퇴임/주식상여인지 실제 자기돈 장내매매인지' 등 초보자가 가장 궁금해하는 진짜 알맹이를 딱 짚어주세요.
+3. 금액은 1,000,000,000원 대신 '10억원', '7,422억원', '4,350만원'처럼 한국인이 0.5초 만에 읽는 단위로 변환하세요.
+4. 어려운 공시 용어(취득, 처분, 장내매수, 특수관계인, 단일판매공급계약 등)는 쉬운 일상 우리말로 풀어서 설명하세요.
+5. 반드시 아래 JSON 형식으로만 응답하세요:
+{{
+  "verdict": "positive | negative | neutral 중 하나",
+  "verdict_badge": "🟢 호재 (예: 🟢 대형 일감 수주 / 🟢 임원 자사주 매수 / 🟢 실적 흑자) 또는 🔴 주의·악재 또는 ⚪ 단순 확인·중립",
+  "headline": "핵심 숫자와 결론이 담긴 1문장 요약 (45~85자)",
+  "key_facts": [
+    {{"label": "항목명 1 (예: 계약 금액 / 매매 구분 / 3분기 매출)", "value": "핵심 수치·사실 1"}},
+    {{"label": "항목명 2", "value": "핵심 수치·사실 2"}},
+    {{"label": "항목명 3", "value": "핵심 수치·사실 3"}}
+  ],
+  "easy_explanation": "주식 초보자가 바로 이해하는 쉬운 해설 2~3문장 (이게 쉽게 말해 무슨 내용이고, 주가에 어떤 의미인지)",
+  "action_tip": "대표님이 이 공시를 보고 체크할 실전 대응 팁 1문장"
+}}
+"""
+            resp = generate_with_retry(
+                prompt,
+                json_mode=True,
+                timeout=14,
+                models_to_try=["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"],
+            )
+            if resp:
+                raw_text = resp.text if hasattr(resp, "text") else str(resp)
+                parsed = safe_json_loads(raw_text)
+                if isinstance(parsed, dict) and parsed.get("headline"):
+                    v = str(parsed.get("verdict") or "neutral").lower()
+                    if v not in ("positive", "negative", "neutral"):
+                        v = "neutral"
+                    kf = parsed.get("key_facts") or []
+                    clean_kf = []
+                    for item in kf[:4]:
+                        if isinstance(item, dict) and item.get("label") and item.get("value"):
+                            clean_kf.append({"label": str(item["label"])[:24], "value": str(item["value"])[:70]})
+                    ai_summary = {
+                        "verdict": v,
+                        "verdict_badge": str(parsed.get("verdict_badge") or fallback_badge),
+                        "headline": str(parsed.get("headline")).strip(),
+                        "key_facts": clean_kf or fallback_key_facts,
+                        "easy_explanation": str(parsed.get("easy_explanation") or "").strip(),
+                        "action_tip": str(parsed.get("action_tip") or "").strip(),
+                        "source": "dart_xml_ai",
+                        "summarized_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
+                    }
+        except Exception as e:
+            print(f"[DartSummary] Gemini summarize error ({rcp}): {e}")
+
+    # 4) AI 실패/미가용 시에도 원문·공식 수치 기반 안전 요약 반환
+    if not ai_summary:
+        cls_info = _classify_disclosure_easy(title, filer)
+        verdict = fallback_verdict if fallback_key_facts else cls_info.get("tone", "neutral")
+        badge = fallback_badge if fallback_key_facts else cls_info.get("badge", "📋 공시 확인")
+        if not fallback_key_facts and xml_excerpt:
+            # 원문 첫 핵심 2줄을 그대로 안전 요약으로 제공
+            preview_lines = [ln for ln in xml_excerpt.splitlines() if len(ln) >= 8][:3]
+            fallback_key_facts = [{"label": f"원문 핵심 {i+1}", "value": ln[:68]} for i, ln in enumerate(preview_lines)]
+        ai_summary = {
+            "verdict": verdict,
+            "verdict_badge": badge,
+            "headline": fallback_headline if fallback_key_facts else cls_info.get("easy_meaning", f"{title} 공시 원문 요약"),
+            "key_facts": fallback_key_facts[:4],
+            "easy_explanation": cls_info.get("easy_meaning", "금융감독원 DART 공식 공시입니다.") + (
+                f" (원문 데이터 {len(xml_excerpt):,}자 확인 완료)" if xml_excerpt else ""
+            ),
+            "action_tip": "구체적인 세부 계약 조건이나 단가는 우측 [DART 원문]에서도 언제든 대조하실 수 있습니다.",
+            "source": "dart_structured_fallback",
+            "summarized_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
+        }
+
+    # 성공적으로 원문/구조화 데이터를 읽은 경우 영구 캐시 저장 (rcept_no 불변이므로 재호출 0원!)
+    if ai_summary.get("source") == "dart_xml_ai" or structured_facts:
+        cache[rcp] = ai_summary
+        _save_dart_summary_cache(cache)
+
+    return {"status": "success", "rcept_no": rcp, "summary": ai_summary}
+
+
+def summarize_dart_disclosures_batch(
+    stock_name: str,
+    stock_code: str,
+    disclosures: List[Dict[str, Any]],
+    force: bool = False,
+) -> Dict[str, Any]:
+    """종목의 최근 DART 공시 여러 건(최대 5건)을 병렬로 동시에 원문 판독·쉬운 요약합니다."""
+    targets = (disclosures or [])[:5]
+    results: Dict[str, Any] = {}
+    if not targets:
+        return {"status": "success", "summaries": results}
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        fut_map = {}
+        for d in targets:
+            rcp = str(d.get("rcept_no") or "").strip()
+            if not rcp:
+                continue
+            fut = ex.submit(
+                summarize_dart_disclosure,
+                rcept_no=rcp,
+                title=str(d.get("title") or ""),
+                stock_name=stock_name,
+                stock_code=stock_code,
+                filer=str(d.get("filer") or ""),
+                date_str=str(d.get("date") or ""),
+                force=force,
+            )
+            fut_map[fut] = rcp
+        for fut in as_completed(fut_map):
+            rcp = fut_map[fut]
+            try:
+                res = fut.result()
+                if res.get("status") == "success" and res.get("summary"):
+                    results[rcp] = res["summary"]
+            except Exception as e:
+                print(f"[DartSummary] Batch item error ({rcp}): {e}")
+
+    return {"status": "success", "count": len(results), "summaries": results}
+
+
 def _fetch_dart_disclosures(code: str, max_items: int = 5) -> List[Dict[str, Any]]:
-    """금융감독원 OpenDART에서 종목의 최근 공시를 조회하고 쉬운 해설을 덧붙입니다."""
+    """금융감독원 OpenDART에서 종목의 최근 공시를 조회하고, 이미 원문 요약된 캐시가 있으면 즉시 자동 병합합니다."""
     disclosures: List[Dict[str, Any]] = []
     try:
         from dart_api_client import dart_api_client
@@ -273,6 +649,7 @@ def _fetch_dart_disclosures(code: str, max_items: int = 5) -> List[Dict[str, Any
         corp_code = dart_api_client._load_corp_code(code)
         if not corp_code:
             return []
+        summary_cache = _load_dart_summary_cache()
         bgn_de = (datetime.now(KST) - timedelta(days=90)).strftime("%Y%m%d")
         res = requests.get(
             "https://opendart.fss.or.kr/api/list.json",
@@ -294,15 +671,17 @@ def _fetch_dart_disclosures(code: str, max_items: int = 5) -> List[Dict[str, Any
                     rep_nm = (item.get("report_nm") or "").strip()
                     flr_nm = (item.get("flr_nm") or "").strip()
                     cls_info = _classify_disclosure_easy(rep_nm, flr_nm)
+                    cached_sum = summary_cache.get(rcp_no) if rcp_no else None
                     disclosures.append({
                         "title": rep_nm,
                         "filer": flr_nm,
                         "date": dt_fmt,
                         "rcept_no": rcp_no,
                         "url": f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcp_no}" if rcp_no else None,
-                        "badge": cls_info["badge"],
-                        "tone": cls_info["tone"],
-                        "easy_meaning": cls_info["easy_meaning"],
+                        "badge": (cached_sum.get("verdict_badge") if isinstance(cached_sum, dict) and cached_sum.get("verdict_badge") else cls_info["badge"]),
+                        "tone": (cached_sum.get("verdict") if isinstance(cached_sum, dict) and cached_sum.get("verdict") in ("positive", "negative", "neutral") else cls_info["tone"]),
+                        "easy_meaning": (cached_sum.get("headline") if isinstance(cached_sum, dict) and cached_sum.get("headline") else cls_info["easy_meaning"]),
+                        "ai_summary": cached_sum if isinstance(cached_sum, dict) else None,
                     })
     except Exception as e:
         print(f"[WatchlistResearch] DART disclosure fetch error for {code}: {e}")

@@ -8150,6 +8150,48 @@ def post_watchlist_research(
     return build_watchlist_research(user_id=x_user_id, requested_symbols=syms)
 
 
+@router.post("/ceo-office/dart-summary")
+def post_dart_disclosure_summary(
+    payload: Dict[str, Any] = Body(default={}),
+    ceo_email: Optional[str] = Query(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    _verify_ceo_clearance(x_ceo_email, ceo_email, payload.get("ceo_email"))
+    """
+    금융감독원 OpenDART 공시 원문(document.xml + 공식 구조화 API)을 직접 내려받아 읽고
+    초보자도 3초 만에 이해하는 쉬운 요약본(호재/악재, 핵심 수치, 실전 해설)을 반환합니다.
+    """
+    from watchlist_research_service import summarize_dart_disclosure
+    return summarize_dart_disclosure(
+        rcept_no=str(payload.get("rcept_no") or ""),
+        title=str(payload.get("title") or ""),
+        stock_name=str(payload.get("stock_name") or ""),
+        stock_code=str(payload.get("stock_code") or ""),
+        filer=str(payload.get("filer") or ""),
+        date_str=str(payload.get("date") or ""),
+        force=bool(payload.get("force", False)),
+    )
+
+
+@router.post("/ceo-office/dart-summary/batch")
+def post_dart_disclosure_summary_batch(
+    payload: Dict[str, Any] = Body(default={}),
+    ceo_email: Optional[str] = Query(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    _verify_ceo_clearance(x_ceo_email, ceo_email, payload.get("ceo_email"))
+    """
+    종목의 최근 DART 공시 여러 건(최대 5건)을 병렬로 원문 판독·초보자 쉬운 요약합니다.
+    """
+    from watchlist_research_service import summarize_dart_disclosures_batch
+    return summarize_dart_disclosures_batch(
+        stock_name=str(payload.get("stock_name") or ""),
+        stock_code=str(payload.get("stock_code") or ""),
+        disclosures=payload.get("disclosures") or [],
+        force=bool(payload.get("force", False)),
+    )
+
+
 @router.get("/ceo-office/trading-desk/watchlist-analysis")
 def get_watchlist_trading_analysis(
     symbols: Optional[str] = Query(None),
