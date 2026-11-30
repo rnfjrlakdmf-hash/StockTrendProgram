@@ -11,6 +11,7 @@ import json
 import re
 import html
 import html as html_lib
+import threading
 import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
@@ -266,27 +267,57 @@ def _classify_disclosure_easy(report_nm: str, flr_nm: str = "") -> Dict[str, str
 
 
 DART_SUMMARY_CACHE_FILE = os.path.join(os.path.dirname(__file__), "data", "dart_easy_summary_cache.json")
+_DART_CACHE_LOCK = threading.Lock()
 
 
 def _load_dart_summary_cache() -> Dict[str, Any]:
-    if os.path.exists(DART_SUMMARY_CACHE_FILE):
-        try:
-            with open(DART_SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, dict):
-                    return data
-        except Exception as e:
-            print(f"[DartSummary] Cache load error: {e}")
-    return {}
+    with _DART_CACHE_LOCK:
+        if os.path.exists(DART_SUMMARY_CACHE_FILE):
+            try:
+                with open(DART_SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        return data
+            except Exception as e:
+                print(f"[DartSummary] Cache load error: {e}")
+        return {}
 
 
 def _save_dart_summary_cache(cache: Dict[str, Any]) -> None:
-    try:
-        os.makedirs(os.path.dirname(DART_SUMMARY_CACHE_FILE), exist_ok=True)
-        with open(DART_SUMMARY_CACHE_FILE, "w", encoding="utf-8") as f:
-            json.dump(cache, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"[DartSummary] Cache save error: {e}")
+    with _DART_CACHE_LOCK:
+        try:
+            os.makedirs(os.path.dirname(DART_SUMMARY_CACHE_FILE), exist_ok=True)
+            tmp_path = f"{DART_SUMMARY_CACHE_FILE}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(cache, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, DART_SUMMARY_CACHE_FILE)
+        except Exception as e:
+            print(f"[DartSummary] Cache save error: {e}")
+
+
+def _upsert_dart_summary_cache(rcept_no: str, summary: Dict[str, Any]) -> None:
+    """병렬 스레드에서 여러 공시를 동시에 요약할 때 캐시가 서로 덮어써지지 않도록 원자적으로 저장합니다."""
+    if not rcept_no or not isinstance(summary, dict):
+        return
+    with _DART_CACHE_LOCK:
+        try:
+            os.makedirs(os.path.dirname(DART_SUMMARY_CACHE_FILE), exist_ok=True)
+            latest: Dict[str, Any] = {}
+            if os.path.exists(DART_SUMMARY_CACHE_FILE):
+                try:
+                    with open(DART_SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                        if isinstance(loaded, dict):
+                            latest = loaded
+                except Exception:
+                    latest = {}
+            latest[rcept_no] = summary
+            tmp_path = f"{DART_SUMMARY_CACHE_FILE}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(latest, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, DART_SUMMARY_CACHE_FILE)
+        except Exception as e:
+            print(f"[DartSummary] Cache upsert error ({rcept_no}): {e}")
 
 
 def _fetch_dart_viewer_html(rcept_no: str) -> Optional[str]:
@@ -534,7 +565,7 @@ def summarize_dart_disclosure(
         try:
             from ai_analysis import generate_with_retry, safe_json_loads
             facts_block = "\n".join(structured_facts) if structured_facts else "(별도 구조화 API 없음 — 아래 공시 원문 직접 판독)"
-            prompt = f"""당신은 어렵고 복잡한 금융감독원 DART 전자공시 원문을 주식 초보 대표님도 3초 만에 이해하도록 쉽게 번역·요약해 주는 수석 리서치 비서입니다.
+            prompt = f"""당신은 어렵고 복잡한 금융감독원 DART 전자공시 원문을 대표님이 원문 링크를 절대 클릭하지 않아도 이 글만 읽으면 100% 이해할 수 있도록 쉽게 풀어 써주는 수석 리서치 비서입니다.
 
 [공시 기본 정보]
 - 종목명: {stock_name} ({stock_code})
@@ -550,21 +581,22 @@ def summarize_dart_disclosure(
 
 [필수 작성 규칙]
 1. 반드시 위 [공식 구조화 수치]와 [DART 공식 공시 원문]에 실제로 적힌 숫자·사실만 사용하세요. 원문에 없는 숫자는 절대 추측하거나 지어내지 마세요.
-2. '매수인지 매도인지', '계약 금액이 얼마고 작년 매출 대비 몇 %인지', '매출·영업이익이 얼마고 흑자/적자인지', '단순 임원 퇴임/주식상여인지 실제 자기돈 장내매매인지' 등 초보자가 가장 궁금해하는 진짜 알맹이를 딱 짚어주세요.
+2. '매수인지 매도인지', '계약 금액이 얼마고 작년 매출 대비 몇 %인지', '매출·영업이익이 얼마고 흑자/적자인지', '자사주 소각·취득 규모와 일정이 어떤지', '단순 임원 퇴임/주식상여인지 실제 자기돈 장내매매인지' 등 주주가 가장 궁금해하는 진짜 알맹이를 빠짐없이 짚어주세요.
 3. 금액은 1,000,000,000원 대신 '10억원', '7,422억원', '4,350만원'처럼 한국인이 0.5초 만에 읽는 단위로 변환하세요.
-4. 어려운 공시 용어(취득, 처분, 장내매수, 특수관계인, 단일판매공급계약 등)는 쉬운 일상 우리말로 풀어서 설명하세요.
-5. 반드시 아래 JSON 형식으로만 응답하세요:
+4. 어려운 공시 용어(취득, 처분, 장내매수, 특수관계인, 단일판매공급계약, 보통주 소각 등)는 주식 초보도 바로 이해하는 쉬운 일상 우리말로 풀어서 설명하세요.
+5. 특히 easy_explanation은 딱딱한 보고서 말투 대신, 비서가 대표님께 쉬운 글로 차근차근 설명해 드리는 3~4문장의 완성된 한글 요약본으로 작성하세요. 링크를 눌러 원문 표를 볼 필요가 전혀 없도록 핵심 숫자·배경·주가 의미를 글 속에 자연스럽게 모두 담아주세요.
+6. 반드시 아래 JSON 형식으로만 응답하세요:
 {{
   "verdict": "positive | negative | neutral 중 하나",
-  "verdict_badge": "🟢 호재 (예: 🟢 대형 일감 수주 / 🟢 임원 자사주 매수 / 🟢 실적 흑자) 또는 🔴 주의·악재 또는 ⚪ 단순 확인·중립",
-  "headline": "핵심 숫자와 결론이 담긴 1문장 요약 (45~85자)",
+  "verdict_badge": "🟢 호재 (예: 🟢 대형 일감 수주 / 🟢 자사주 소각 호재 / 🟢 임원 자사주 매수 / 🟢 실적 흑자) 또는 🔴 주의·악재 또는 ⚪ 단순 확인·중립",
+  "headline": "핵심 숫자와 결론이 담긴 1문장 핵심 제목 (45~85자)",
   "key_facts": [
     {{"label": "항목명 1 (예: 계약 금액 / 매매 구분 / 3분기 매출)", "value": "핵심 수치·사실 1"}},
     {{"label": "항목명 2", "value": "핵심 수치·사실 2"}},
     {{"label": "항목명 3", "value": "핵심 수치·사실 3"}}
   ],
-  "easy_explanation": "주식 초보자가 바로 이해하는 쉬운 해설 2~3문장 (이게 쉽게 말해 무슨 내용이고, 주가에 어떤 의미인지)",
-  "action_tip": "대표님이 이 공시를 보고 체크할 실전 대응 팁 1문장"
+  "easy_explanation": "대표님이 원문 링크를 안 눌러도 내용 전체를 한 번에 이해할 수 있도록 쉽게 글로 풀어쓴 3~4문장 요약본 (무슨 일이 있었는지 → 구체적 금액·수량·일정 → 내 주식에 어떤 의미인지)",
+  "action_tip": "대표님이 이 공시를 보고 기억하시면 좋은 실전 포인트 1문장"
 }}
 """
             resp = generate_with_retry(
@@ -615,15 +647,14 @@ def summarize_dart_disclosure(
             "easy_explanation": cls_info.get("easy_meaning", "금융감독원 DART 공식 공시입니다.") + (
                 f" (원문 데이터 {len(xml_excerpt):,}자 확인 완료)" if xml_excerpt else ""
             ),
-            "action_tip": "구체적인 세부 계약 조건이나 단가는 우측 [DART 원문]에서도 언제든 대조하실 수 있습니다.",
+            "action_tip": "주요 수치와 핵심 내용은 위 요약에 모두 정리되어 있으며, 주가 급변을 유발하는 특이 악재 여부를 함께 점검하세요.",
             "source": "dart_structured_fallback",
             "summarized_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
         }
 
-    # 성공적으로 원문/구조화 데이터를 읽은 경우 영구 캐시 저장 (rcept_no 불변이므로 재호출 0원!)
+    # 성공적으로 원문/구조화 데이터를 읽은 경우 스레드 안전 원자적 영구 캐시 저장 (rcept_no 불변이므로 재호출 0원!)
     if ai_summary.get("source") == "dart_xml_ai" or structured_facts:
-        cache[rcp] = ai_summary
-        _save_dart_summary_cache(cache)
+        _upsert_dart_summary_cache(rcp, ai_summary)
 
     return {"status": "success", "rcept_no": rcp, "summary": ai_summary}
 
@@ -669,11 +700,18 @@ def summarize_dart_disclosures_batch(
     return {"status": "success", "count": len(results), "summaries": results}
 
 
-def _fetch_dart_disclosures(code: str, max_items: int = 5) -> List[Dict[str, Any]]:
+def _fetch_dart_disclosures(
+    code: str,
+    max_items: int = 5,
+    stock_name: str = "",
+    auto_summarize: bool = True,
+) -> List[Dict[str, Any]]:
     """
     금융감독원 OpenDART에서 종목의 최근 공시를 조회하되,
     계열사 퇴직연금 보험·대규모기업집단 정기보고 같은 단순 공정거래 행정 공시를 뒤로 밀어
     주식소각·자사주·수주·실적·유상증자·임원매매 등 주가에 진짜 중요한 공시 5건을 최우선 노출합니다.
+    auto_summarize=True인 경우, 아직 캐시되지 않은 공시 원문도 병렬로 즉시 자동 판독·글 요약본을 생성하여
+    대표님이 링크나 버튼을 클릭하지 않아도 바로 쉬운 한글 요약본을 읽으실 수 있게 반환합니다.
     """
     disclosures: List[Dict[str, Any]] = []
     try:
@@ -719,12 +757,54 @@ def _fetch_dart_disclosures(code: str, max_items: int = 5) -> List[Dict[str, Any
                         primary_items.append(it)
                 selected_items = (primary_items + secondary_items)[:max_items]
 
+                prepared_items: List[Dict[str, Any]] = []
+                missing_targets: List[Dict[str, Any]] = []
                 for item in selected_items:
-                    rcp_no = item.get("rcept_no") or ""
+                    rcp_no = str(item.get("rcept_no") or "").strip()
                     rcp_dt = str(item.get("rcept_dt") or "")
                     dt_fmt = f"{rcp_dt[:4]}.{rcp_dt[4:6]}.{rcp_dt[6:8]}" if len(rcp_dt) == 8 else rcp_dt
                     rep_nm = (item.get("report_nm") or "").strip()
                     flr_nm = (item.get("flr_nm") or "").strip()
+                    prepared_items.append({
+                        "rcept_no": rcp_no,
+                        "date": dt_fmt,
+                        "title": rep_nm,
+                        "filer": flr_nm,
+                    })
+                    cached_sum = summary_cache.get(rcp_no) if rcp_no else None
+                    has_rich_ai = (
+                        isinstance(cached_sum, dict)
+                        and bool(cached_sum.get("headline"))
+                        and bool(cached_sum.get("easy_explanation"))
+                    )
+                    if rcp_no and not has_rich_ai:
+                        missing_targets.append({
+                            "rcept_no": rcp_no,
+                            "date": dt_fmt,
+                            "title": rep_nm,
+                            "filer": flr_nm,
+                        })
+
+                # 아직 글 요약본이 캐시에 없는 공시만 최초 1회 병렬 자동 판독 (영구 캐시되어 이후 0원·0.001초!)
+                if auto_summarize and missing_targets:
+                    try:
+                        batch_res = summarize_dart_disclosures_batch(
+                            stock_name=stock_name or code,
+                            stock_code=code,
+                            disclosures=missing_targets,
+                            force=False,
+                        )
+                        new_sums = batch_res.get("summaries") or {}
+                        if isinstance(new_sums, dict) and new_sums:
+                            summary_cache.update(new_sums)
+                    except Exception as be:
+                        print(f"[WatchlistResearch] Auto DART batch summarize error for {code}: {be}")
+
+                for p_item in prepared_items:
+                    rcp_no = p_item["rcept_no"]
+                    dt_fmt = p_item["date"]
+                    rep_nm = p_item["title"]
+                    flr_nm = p_item["filer"]
                     cls_info = _classify_disclosure_easy(rep_nm, flr_nm)
                     cached_sum = summary_cache.get(rcp_no) if rcp_no else None
                     disclosures.append({
@@ -741,6 +821,46 @@ def _fetch_dart_disclosures(code: str, max_items: int = 5) -> List[Dict[str, Any
     except Exception as e:
         print(f"[WatchlistResearch] DART disclosure fetch error for {code}: {e}")
     return disclosures
+
+
+def _build_dart_disclosures_digest(stock_name: str, disclosures: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """
+    최근 90일 주요 DART 공시 5건의 실제 판독 요약본을 바탕으로,
+    대표님이 링크를 하나도 누르지 않고 맨 위 글 한 문단만 읽어도 전체 공시 흐름을 파악할 수 있는
+    '한눈에 읽는 종합 공시 브리핑'을 생성합니다.
+    """
+    if not disclosures:
+        return None
+    pos_items = [d for d in disclosures if (d.get("ai_summary") or {}).get("verdict", d.get("tone")) == "positive"]
+    neg_items = [d for d in disclosures if (d.get("ai_summary") or {}).get("verdict", d.get("tone")) == "negative"]
+    neu_items = [d for d in disclosures if d not in pos_items and d not in neg_items]
+
+    def _clean_hl(d: Dict[str, Any]) -> str:
+        s = (d.get("ai_summary") or {}).get("headline") or d.get("easy_meaning") or d.get("title") or ""
+        return str(s).strip().rstrip(".")
+
+    parts: List[str] = [
+        f"최근 90일간 {stock_name}의 금융감독원(DART) 주요 공시 {len(disclosures)}건 원문을 모두 직접 읽어 쉬운 글로 정리해 드립니다."
+    ]
+    if pos_items:
+        pos_lines = " / ".join([f"{i+1}) {_clean_hl(d)}" for i, d in enumerate(pos_items[:4])])
+        parts.append(f"긍정적인 핵심 소식({len(pos_items)}건)으로는 {pos_lines} 등이 확인되었습니다.")
+    if neg_items:
+        neg_lines = " / ".join([f"{i+1}) {_clean_hl(d)}" for i, d in enumerate(neg_items[:3])])
+        parts.append(f"주의해서 보셔야 할 공시({len(neg_items)}건)는 {neg_lines}입니다.")
+    else:
+        parts.append("유상증자·전환사채(CB) 발행이나 대주주 대량 매도처럼 주주 가치를 떨어뜨리는 치명적 악재 공시는 발견되지 않았습니다.")
+    if not pos_items and not neg_items and neu_items:
+        neu_lines = " / ".join([f"{i+1}) {_clean_hl(d)}" for i, d in enumerate(neu_items[:3])])
+        parts.append(f"주요 확인 사항으로는 {neu_lines} 등이 있습니다.")
+
+    return {
+        "total_count": len(disclosures),
+        "positive_count": len(pos_items),
+        "negative_count": len(neg_items),
+        "neutral_count": len(neu_items),
+        "summary_text": " ".join(parts),
+    }
 
 
 STOCK_TRIGGERS_CACHE_FILE = os.path.join(os.path.dirname(__file__), "data", "stock_triggers_cache.json")
@@ -2502,8 +2622,17 @@ def _kr_report(code: str) -> Optional[Dict[str, Any]]:
     if high52 and low52 and high52 > low52:
         range_pos = round((price - low52) / (high52 - low52) * 100, 1)
 
+    stock_name_kr = base.get("stockName") or code
+    dart_disclosures = _fetch_dart_disclosures(
+        code,
+        max_items=5,
+        stock_name=stock_name_kr,
+        auto_summarize=True,
+    )
+    dart_digest = _build_dart_disclosures_digest(stock_name_kr, dart_disclosures)
+
     return {
-        "stock_name": base.get("stockName") or code,
+        "stock_name": stock_name_kr,
         "stock_code": code,
         "category": "kr_stock",
         "price": price,
@@ -2534,7 +2663,8 @@ def _kr_report(code: str) -> Optional[Dict[str, Any]]:
         },
         "broker_reports": broker_reports,
         "news": news,
-        "disclosures": _fetch_dart_disclosures(code, max_items=5),
+        "disclosures": dart_disclosures,
+        "disclosures_digest": dart_digest,
         "business_summary": business_summary,
         "financial_table": financial_table,
         "technicals": technicals,
