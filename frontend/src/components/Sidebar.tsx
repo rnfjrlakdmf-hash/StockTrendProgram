@@ -11,7 +11,21 @@ import { requestPayment } from "@/lib/payment";
 import { useAuth, isAdminEmail } from "@/context/AuthContext";
 import LoginModal from "./LoginModal";
 
-const navigationGroups = [
+const navigationGroups: {
+    groupName: string;
+    adminOnlyGroup?: boolean;
+    items: any[];
+}[] = [
+    {
+        groupName: "👑 대표이사 전용 집무실",
+        adminOnlyGroup: true,
+        items: [
+            { name: "대표이사 집무실 · 임원회의", href: "/ceo-office", icon: Crown, desc: "5인의 AI 임원진이 대면 보고하고 종목별 끝장 토론 및 리포트 결재를 올리는 대표이사 전용 시스템입니다.", badge: "대표전용", adminOnly: true, nofollow: true },
+            { name: "AI 매매 전략 자율 연습장", href: "/ceo-office?tab=lab", icon: FlaskConical, desc: "매매 규칙을 5년 주가로 시험하고 스스로 규칙을 교정하는 AI 매매 전략 랩입니다.", badge: "전략랩", adminOnly: true, nofollow: true },
+            { name: "AI 자동매매 사령부", href: "/admin/auto-trade", icon: Zap, desc: "실시간 계좌 보호 사이드카·가상/실전 자동매매 및 전략랩 45초 감시 제어판입니다.", badge: "AUTO", adminOnly: true, nofollow: true },
+            { name: "관리자 센터", href: "/admin", icon: Shield, desc: "시스템 운영 현황, 사용자·푸시·방문자 리포트를 관리하는 관리자 센터입니다.", badge: "ADMIN", adminOnly: true, nofollow: true },
+        ]
+    },
     {
         groupName: "금융 리서치 & 교육 아카데미",
         items: [
@@ -24,8 +38,6 @@ const navigationGroups = [
             { name: "스마트 주식 계산기", href: "/calculator", icon: Calculator, desc: "분할매수 평단가 시뮬레이션과 배당소득세(15.4%)·ISA 절세 배당금 현금흐름을 계산합니다.", badge: "무료" },
             { name: "서비스 소개 · 편집 원칙", href: "/about", icon: UserCheck, desc: "스마트 투자 비서 운영팀, 공공데이터 출처 및 4단계 팩트체크 편집 기준을 안내합니다." },
             { name: "문의 및 정정 요청", href: "/contact", icon: MessageSquare, desc: "콘텐츠 오류 정정 요청 및 서비스 이용 문의를 접수합니다." },
-            { name: "대표이사 집무실 · 임원회의", href: "/ceo-office", icon: Crown, desc: "5인의 AI 임원진이 대면 보고하고 종목별 끝장 토론 및 리포트 결재를 올리는 대표이사 전용 시스템입니다.", badge: "대표전용", adminOnly: true, nofollow: true },
-            { name: "AI 매매 전략 자율 연습장", href: "/ceo-office?tab=lab", icon: FlaskConical, desc: "매매 규칙을 5년 주가로 시험하고 스스로 규칙을 교정하는 AI 매매 전략 랩입니다.", badge: "스스로교정", adminOnly: true, nofollow: true },
         ]
     },
     {
@@ -70,6 +82,7 @@ export default function Sidebar() {
             (p) => pathname === p || pathname?.startsWith(`${p}/`)
         );
         return {
+            "👑 대표이사 전용 집무실": true,
             "금융 리서치 & 교육 아카데미": true,
             "실시간 시세 & 데이터 도구": isToolPath,
             "내 투자 도구 (로그인)": isPersonalPath,
@@ -538,21 +551,40 @@ export default function Sidebar() {
 
                     {/* 2. Category Navigation Menu */}
                     <nav className="space-y-4">
-                        {navigationGroups.map((group) => {
+                        {navigationGroups
+                            .filter((group) => !group.adminOnlyGroup || isAdminEmail(user?.email))
+                            .map((group) => {
                             const isOpen = openGroups[group.groupName] ?? true;
+                            const isCeoGroup = Boolean(group.adminOnlyGroup);
                             return (
-                                <div key={group.groupName} className="space-y-1">
+                                <div
+                                    key={group.groupName}
+                                    className={isCeoGroup
+                                        ? "space-y-1.5 rounded-2xl p-2 bg-gradient-to-b from-amber-500/10 via-amber-950/15 to-transparent border border-amber-400/30 shadow-md"
+                                        : "space-y-1"
+                                    }
+                                >
                                     <button
                                         onClick={() => toggleGroup(group.groupName)}
-                                        className="flex items-center justify-between px-3 py-2 w-full text-left group hover:bg-white/5 rounded-2xl transition-colors cursor-pointer"
+                                        className={`flex items-center justify-between px-3 py-2 w-full text-left group rounded-xl transition-colors cursor-pointer ${
+                                            isCeoGroup ? "hover:bg-amber-400/10" : "hover:bg-white/5 rounded-2xl"
+                                        }`}
                                     >
-                                        <span className="text-[11px] font-black text-zinc-400 uppercase tracking-wider group-hover:text-orange-400 transition-colors">
+                                        <span className={`text-[11px] font-black uppercase tracking-wider transition-colors ${
+                                            isCeoGroup
+                                                ? "text-amber-300 group-hover:text-amber-200"
+                                                : "text-zinc-400 group-hover:text-orange-400"
+                                        }`}>
                                             {group.groupName}
                                         </span>
                                         {isOpen ? (
-                                            <ChevronDown className="w-3.5 h-3.5 text-zinc-500 group-hover:text-orange-400 transition-colors" />
+                                            <ChevronDown className={`w-3.5 h-3.5 transition-colors ${
+                                                isCeoGroup ? "text-amber-400" : "text-zinc-500 group-hover:text-orange-400"
+                                            }`} />
                                         ) : (
-                                            <ChevronRight className="w-3.5 h-3.5 text-zinc-500 group-hover:text-orange-400 transition-colors" />
+                                            <ChevronRight className={`w-3.5 h-3.5 transition-colors ${
+                                                isCeoGroup ? "text-amber-400" : "text-zinc-500 group-hover:text-orange-400"
+                                            }`} />
                                         )}
                                     </button>
                                     
@@ -567,15 +599,21 @@ export default function Sidebar() {
                                                         href={item.href}
                                                         rel={item.nofollow ? "nofollow" : undefined}
                                                         onClick={() => setIsMobileOpen(false)}
-                                                        className={`flex items-center justify-between px-3.5 py-3 rounded-2xl text-[13px] transition-all font-semibold group relative ${
+                                                        className={`flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-[13px] transition-all font-semibold group relative ${
                                                             isActive
                                                                 ? 'bg-gradient-to-r from-orange-500/20 via-amber-500/15 to-transparent text-amber-200 font-black border border-orange-500/40 shadow-lg shadow-orange-500/5'
+                                                                : isCeoGroup
+                                                                ? 'text-amber-100/90 hover:text-white hover:bg-amber-400/10 border border-transparent'
                                                                 : 'text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent'
                                                         }`}
                                                     >
                                                         <div className="flex items-center gap-3 min-w-0">
                                                             <item.icon className={`h-4 w-4 shrink-0 transition-colors ${
-                                                                isActive ? 'text-orange-400' : 'text-zinc-500 group-hover:text-amber-300'
+                                                                isActive
+                                                                    ? 'text-orange-400'
+                                                                    : isCeoGroup
+                                                                    ? 'text-amber-400 group-hover:text-amber-300'
+                                                                    : 'text-zinc-500 group-hover:text-amber-300'
                                                             }`} />
                                                             <span className="truncate">{item.name}</span>
                                                         </div>
@@ -583,7 +621,10 @@ export default function Sidebar() {
                                                         {/* Feature Badge */}
                                                         {item.badge && (
                                                             <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md shrink-0 shadow-sm ${
-                                                                item.badge === 'VIP' ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-black font-black' :
+                                                                item.badge === 'VIP' || item.badge === '대표전용' ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-black font-black' :
+                                                                item.badge === 'AUTO' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' :
+                                                                item.badge === 'ADMIN' ? 'bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/35' :
+                                                                item.badge === '전략랩' ? 'bg-purple-500/20 text-purple-200 border border-purple-400/35' :
                                                                 item.badge === 'HOT' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' :
                                                                 item.badge === 'LIVE' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 animate-pulse' :
                                                                 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
@@ -599,18 +640,6 @@ export default function Sidebar() {
                                 </div>
                             );
                         })}
-
-                        {/* Admin Link */}
-                        {(user?.email?.toLowerCase() === "rnfjr@gmail.com" || user?.email?.toLowerCase() === "rnfjrlakdmf@gmail.com") && (
-                            <Link
-                                href="/admin"
-                                onClick={() => setIsMobileOpen(false)}
-                                className="flex items-center gap-2.5 rounded-2xl px-3.5 py-3 text-xs font-bold bg-fuchsia-950/40 text-fuchsia-300 border border-fuchsia-500/30 transition-all hover:bg-fuchsia-900/50 hover:text-fuchsia-200 mt-2"
-                            >
-                                <Shield className="h-4 w-4 text-fuchsia-400" />
-                                <span>관리자 센터 👑</span>
-                            </Link>
-                        )}
                     </nav>
 
                     {/* 4. Watchlist Preview Section */}
