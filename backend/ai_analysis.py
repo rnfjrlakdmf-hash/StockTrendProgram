@@ -125,50 +125,53 @@ def generate_with_retry(prompt: str, json_mode: bool = True, timeout: int = 40, 
         """Helper function to generate content with a specific model"""
         config = {"response_mime_type": "application/json", "temperature": temperature} if json_mode else {"temperature": temperature}
         model = genai.GenerativeModel(model_name, generation_config=config)
-        return model.generate_content(prompt)
+        return model.generate_content(prompt, request_options={"timeout": timeout})
     
     for model_name in models_to_try:
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         try:
-            # Use ThreadPoolExecutor with timeout
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(_generate, model_name)
-                try:
-                    response = future.result(timeout=timeout)
-                    # [비용 추적] 토큰 사용량을 Firestore에 비동기 기록
-                    def _save_usage(resp=response, m=model_name):
-                        try:
-                            import pytz
-                            from datetime import datetime
-                            from firebase_admin import firestore as fs
-                            kst = pytz.timezone('Asia/Seoul')
-                            now = datetime.now(kst)
-                            usage = resp.usage_metadata
-                            input_tokens = getattr(usage, 'prompt_token_count', 0) or 0
-                            output_tokens = getattr(usage, 'candidates_token_count', 0) or 0
-                            db = fs.client()
-                            today_str = now.strftime('%Y-%m-%d')
-                            doc_id = f"{today_str}_{m}"
-                            db.collection('gemini_usage_daily').document(doc_id).set({
-                                'date': today_str,
-                                'model': m,
-                                'input_tokens': fs.Increment(input_tokens),
-                                'output_tokens': fs.Increment(output_tokens),
-                                'calls': fs.Increment(1),
-                                'last_updated': fs.SERVER_TIMESTAMP
-                            }, merge=True)
-                        except Exception:
-                            pass
-                    import threading
-                    threading.Thread(target=_save_usage, daemon=True).start()
-                    return response
-                except concurrent.futures.TimeoutError:
-                    print(f"[WARNING] Model {model_name} timed out after {timeout}s")
-                    last_error = TimeoutError(f"Gemini API call timed out after {timeout} seconds")
-                    continue
+            # Use ThreadPoolExecutor with non-blocking shutdown on timeout so fallback starts immediately
+            future = executor.submit(_generate, model_name)
+            try:
+                response = future.result(timeout=timeout)
+                # [비용 추적] 토큰 사용량을 Firestore에 비동기 기록
+                def _save_usage(resp=response, m=model_name):
+                    try:
+                        import pytz
+                        from datetime import datetime
+                        from firebase_admin import firestore as fs
+                        kst = pytz.timezone('Asia/Seoul')
+                        now = datetime.now(kst)
+                        usage = resp.usage_metadata
+                        input_tokens = getattr(usage, 'prompt_token_count', 0) or 0
+                        output_tokens = getattr(usage, 'candidates_token_count', 0) or 0
+                        db = fs.client()
+                        today_str = now.strftime('%Y-%m-%d')
+                        doc_id = f"{today_str}_{m}"
+                        db.collection('gemini_usage_daily').document(doc_id).set({
+                            'date': today_str,
+                            'model': m,
+                            'input_tokens': fs.Increment(input_tokens),
+                            'output_tokens': fs.Increment(output_tokens),
+                            'calls': fs.Increment(1),
+                            'last_updated': fs.SERVER_TIMESTAMP
+                        }, merge=True)
+                    except Exception:
+                        pass
+                import threading
+                threading.Thread(target=_save_usage, daemon=True).start()
+                return response
+            except concurrent.futures.TimeoutError:
+                print(f"[WARNING] Model {model_name} timed out after {timeout}s")
+                future.cancel()
+                last_error = TimeoutError(f"Gemini API call timed out after {timeout} seconds")
+                continue
         except Exception as e:
             print(f"[WARNING] Model {model_name} failed: {e}")
             last_error = e
             continue
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
             
     raise last_error
 

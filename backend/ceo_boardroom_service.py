@@ -9,6 +9,7 @@
 import os
 import re
 import json
+import time
 import threading
 import concurrent.futures
 from datetime import datetime, timezone, timedelta
@@ -192,7 +193,7 @@ def _gather_live_meeting_facts(target: str) -> Dict[str, Any]:
         report_fut = None
         if mode == "stock":
             from watchlist_research_service import build_watchlist_research
-            report_fut = ex.submit(build_watchlist_research, None, [resolved])
+            report_fut = ex.submit(build_watchlist_research, None, [resolved], True)
 
         macro = macro_fut.result()
         stock_report = None
@@ -534,7 +535,9 @@ def run_live_executive_meeting(
     eff_question = (ceo_question or "").strip()
     is_followup = bool(previous_meeting and eff_question)
 
+    t_start = time.time()
     facts = _gather_live_meeting_facts(eff_target)
+    t_facts = time.time() - t_start
     t_name = facts["target_name"]
     t_code = facts["target_code"]
     user_holding = _compute_user_holding_metrics(facts, avg_buy_price, holding_qty, purchases, capital_krw)
@@ -740,15 +743,16 @@ def run_live_executive_meeting(
 """
 
     meeting_obj: Optional[Dict[str, Any]] = None
+    t_llm_start = time.time()
     if os.environ.get("GEMINI_API_KEY"):
         try:
             from ai_analysis import generate_with_retry, safe_json_loads
             resp = generate_with_retry(
                 prompt,
                 json_mode=True,
-                timeout=35,
+                timeout=20,
                 temperature=0.35,
-                models_to_try=["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
+                models_to_try=["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"],
             )
             if resp:
                 raw_txt = resp.text if hasattr(resp, "text") else str(resp)
@@ -757,6 +761,8 @@ def run_live_executive_meeting(
                     meeting_obj = parsed
         except Exception as e:
             print(f"[BoardroomLive] Gemini meeting error ({t_name}): {e}")
+    t_llm = time.time() - t_llm_start
+    print(f"[BoardroomLive] Done ({t_name}): total={time.time() - t_start:.2f}s (facts={t_facts:.2f}s, llm={t_llm:.2f}s, ai_ok={bool(meeting_obj)})")
 
     if not meeting_obj:
         # AI 장애 시에도 실시간 팩트 기반 안전 회의록 반환

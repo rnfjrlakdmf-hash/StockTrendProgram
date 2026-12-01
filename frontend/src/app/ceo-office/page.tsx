@@ -5309,8 +5309,8 @@ export default function CeoOfficePage() {
                     purchases: Array.isArray(effPurchases) && effPurchases.length > 0 ? effPurchases : null,
                 }),
             });
-            const data = await res.json();
-            if (data?.status === 'success' && data?.meeting) {
+            const data = await res.json().catch(() => null);
+            if (res.ok && data?.status === 'success' && data?.meeting) {
                 setLiveMeeting(data.meeting);
                 setLiveMeetingTarget(data.meeting.target_name || effTarget);
                 setLiveMeetingHistory((prev) => [data.meeting, ...prev.filter((m) => m.meeting_id !== data.meeting.meeting_id)].slice(0, 10));
@@ -5321,7 +5321,16 @@ export default function CeoOfficePage() {
                     boardroomDebateRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }, 150);
             } else {
-                setLiveMeetingError('임원회의 소집 중 일시적 응답 오류가 발생했습니다. 다시 시도해 주세요.');
+                const serverMsg = String(data?.message || data?.detail || '').trim();
+                if (res.status === 503 || res.status === 504 || /timeout|aborted/i.test(serverMsg)) {
+                    setLiveMeetingError('AI 임원회의 응답 대기 시간이 초과되었습니다. 아래 [다시 소집] 버튼을 눌러 바로 다시 진행해 주세요.');
+                } else if (res.status === 403) {
+                    setLiveMeetingError('대표이사 접속 권한 확인이 필요합니다. 로그인 상태를 확인한 뒤 다시 시도해 주세요.');
+                } else if (serverMsg) {
+                    setLiveMeetingError(`임원회의 소집 중 오류가 발생했습니다 (${serverMsg}). 다시 시도해 주세요.`);
+                } else {
+                    setLiveMeetingError(`임원회의 소집 중 일시적 응답 오류가 발생했습니다 (HTTP ${res.status}). 다시 시도해 주세요.`);
+                }
             }
         } catch (err) {
             console.error('Live executive meeting error:', err);
@@ -10113,8 +10122,16 @@ export default function CeoOfficePage() {
                                             )}
 
                                             {liveMeetingError && (
-                                                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-xs font-bold">
-                                                    ⚠️ {liveMeetingError}
+                                                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+                                                    <span>⚠️ {liveMeetingError}</span>
+                                                    <button
+                                                        type="button"
+                                                        disabled={liveMeetingLoading}
+                                                        onClick={() => handleStartLiveMeeting({ forceRefresh: true })}
+                                                        className="px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/40 text-rose-100 text-[11px] font-black cursor-pointer shrink-0 transition-all"
+                                                    >
+                                                        ↻ 다시 소집
+                                                    </button>
                                                 </div>
                                             )}
                                         </div>

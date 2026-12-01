@@ -189,7 +189,7 @@ def _summarize_broker_report_easy(
             prompt,
             json_mode=True,
             timeout=12,
-            models_to_try=["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"],
+            models_to_try=["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"],
         )
         if resp:
             raw_out = resp.text if hasattr(resp, "text") else str(resp)
@@ -848,7 +848,7 @@ def summarize_dart_disclosure(
                 prompt,
                 json_mode=True,
                 timeout=14,
-                models_to_try=["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"],
+                models_to_try=["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"],
             )
             if resp:
                 raw_text = resp.text if hasattr(resp, "text") else str(resp)
@@ -2694,7 +2694,7 @@ def _build_drop_and_global_impact_intel(r: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _kr_report(code: str) -> Optional[Dict[str, Any]]:
+def _kr_report(code: str, fast_mode: bool = False) -> Optional[Dict[str, Any]]:
     base = requests.get(f"https://m.stock.naver.com/api/stock/{code}/basic", headers=HEADERS, timeout=6).json()
     integ = requests.get(f"https://m.stock.naver.com/api/stock/{code}/integration", headers=HEADERS, timeout=6).json()
 
@@ -2731,16 +2731,129 @@ def _kr_report(code: str) -> Optional[Dict[str, Any]]:
     o_sum3 = sum(flow["organ"]) if flow["organ"] else None
     foreign_ratio = deals[0].get("foreignerHoldRatio") if deals else totals.get("외인소진율")
 
-    # 종목별 실제 발간된 증권사 리서치 리포트 수집 + 초보자 쉬운 번역본 자동 연동
-    stock_name_kr_early = base.get("stockName") or code
+    stock_name_kr = base.get("stockName") or code
     raw_researches = integ.get("researches") or []
-    broker_reports = _fetch_naver_stock_researches(
-        code,
-        raw_researches,
-        stock_name=stock_name_kr_early,
-        auto_summarize=True,
-    )
-    broker_reports_digest = _build_broker_reports_digest(stock_name_kr_early, broker_reports)
+    do_auto_sum = not fast_mode
+
+    def _task_news():
+        items = []
+        seen_titles = set()
+        try:
+            nj = requests.get(f"https://m.stock.naver.com/api/news/stock/{code}?pageSize=8&page=1", headers=HEADERS, timeout=6).json()
+            for cluster in (nj or []):
+                for it in cluster.get("items", []):
+                    oid, aid = it.get("officeId"), it.get("articleId")
+                    t_full = html.unescape((it.get("titleFull") or it.get("title") or "").strip())
+                    if not t_full or t_full in seen_titles:
+                        continue
+                    seen_titles.add(t_full)
+                    dt_raw = str(it.get("datetime") or "")
+                    dt_fmt = f"{dt_raw[:4]}.{dt_raw[4:6]}.{dt_raw[6:8]}" if len(dt_raw) >= 8 else dt_raw
+                    items.append({
+                        "title": t_full,
+                        "press": it.get("officeName"),
+                        "datetime": dt_fmt,
+                        "url": f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else None,
+                    })
+                    if len(items) >= 5:
+                        break
+                if len(items) >= 5:
+                    break
+        except Exception as e:
+            print(f"[WatchlistResearch] news error {code}: {e}")
+        return items
+
+    def _task_finance():
+        b_sum = []
+        f_tab = {"years": [], "rows": []}
+        try:
+            f_res = requests.get(f"https://m.stock.naver.com/api/stock/{code}/finance/annual", headers=HEADERS, timeout=6).json()
+            corp = f_res.get("corporationSummary", {})
+            for i in range(1, 6):
+                c_text = corp.get(f"comment{i}")
+                if c_text and str(c_text).strip():
+                    b_sum.append(str(c_text).strip())
+
+            finfo = f_res.get("financeInfo", {})
+            tr_titles = finfo.get("trTitleList", [])
+            if tr_titles:
+                f_tab["years"] = [t.get("title", "") for t in tr_titles]
+                keys = [t.get("key", "") for t in tr_titles]
+                for r in finfo.get("rowList", []):
+                    r_title = r.get("title")
+                    cols = r.get("columns", {})
+                    values = [cols.get(k, {}).get("value", "-") for k in keys]
+                    f_tab["rows"].append({
+                        "title": r_title,
+                        "values": values
+                    })
+        except Exception as e:
+            print(f"[WatchlistResearch] finance annual error {code}: {e}")
+        return b_sum, f_tab
+
+    def _task_technicals():
+        tech_out = {
+            "ma20": None, "ma50": None, "ma120": None,
+            "ma20_gap": None, "ma50_gap": None, "ma120_gap": None,
+            "trend_signal": "중립 횡보"
+        }
+        try:
+            import yfinance as yf
+            import pandas as pd
+            mkt_status = base.get("marketStatus") or ""
+            mkt_suffix = ".KQ" if "KOSDAQ" in mkt_status or (totals.get("시장구분") or "") == "코스닥" else ".KS"
+            t_hist = yf.Ticker(f"{code}{mkt_suffix}").history(period="6mo")
+            if t_hist.empty and mkt_suffix == ".KS":
+                t_hist = yf.Ticker(f"{code}.KQ").history(period="6mo")
+            elif t_hist.empty and mkt_suffix == ".KQ":
+                t_hist = yf.Ticker(f"{code}.KS").history(period="6mo")
+
+            if not t_hist.empty and len(t_hist) >= 10:
+                c_series = t_hist["Close"]
+                cur_p = float(c_series.iloc[-1])
+                m20 = float(c_series.rolling(20).mean().iloc[-1]) if len(c_series) >= 20 else None
+                m50 = float(c_series.rolling(50).mean().iloc[-1]) if len(c_series) >= 50 else None
+                m120 = float(c_series.rolling(120).mean().iloc[-1]) if len(c_series) >= 120 else None
+
+                tech_out["ma20"] = round(m20, 1) if m20 and not pd.isna(m20) else None
+                tech_out["ma50"] = round(m50, 1) if m50 and not pd.isna(m50) else None
+                tech_out["ma120"] = round(m120, 1) if m120 and not pd.isna(m120) else None
+
+                if tech_out["ma20"]:
+                    tech_out["ma20_gap"] = round((cur_p - tech_out["ma20"]) / tech_out["ma20"] * 100, 2)
+                if tech_out["ma50"]:
+                    tech_out["ma50_gap"] = round((cur_p - tech_out["ma50"]) / tech_out["ma50"] * 100, 2)
+                if tech_out["ma120"]:
+                    tech_out["ma120_gap"] = round((cur_p - tech_out["ma120"]) / tech_out["ma120"] * 100, 2)
+
+                if tech_out["ma20"] and tech_out["ma50"] and cur_p > tech_out["ma20"] > tech_out["ma50"]:
+                    tech_out["trend_signal"] = "상승 정배열 (골든크로스 지속)"
+                elif tech_out["ma120"] and abs(cur_p - tech_out["ma120"]) / tech_out["ma120"] < 0.03:
+                    tech_out["trend_signal"] = "120일 중기 생명선 지지 안착"
+                elif tech_out["ma20"] and cur_p < tech_out["ma20"]:
+                    tech_out["trend_signal"] = "단기 20일선 눌림목 반등 시도"
+                else:
+                    tech_out["trend_signal"] = "안정적 박스권 매물 소화"
+        except Exception as e:
+            print(f"[WatchlistResearch] technicals error {code}: {e}")
+        return tech_out
+
+    # 증권사 리포트 · 뉴스 · 재무제표 · 기술적 이평선 · DART 공시 5종을 병렬 수집하여 응답 속도 극대화
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        fut_br = ex.submit(_fetch_naver_stock_researches, code, raw_researches, stock_name_kr, do_auto_sum)
+        fut_news = ex.submit(_task_news)
+        fut_fin = ex.submit(_task_finance)
+        fut_tech = ex.submit(_task_technicals)
+        fut_dart = ex.submit(_fetch_dart_disclosures, code, 5, stock_name_kr, do_auto_sum)
+
+        broker_reports = fut_br.result()
+        news = fut_news.result()
+        business_summary, financial_table = fut_fin.result()
+        technicals = fut_tech.result()
+        dart_disclosures = fut_dart.result()
+
+    broker_reports_digest = _build_broker_reports_digest(stock_name_kr, broker_reports)
+    dart_digest = _build_dart_disclosures_digest(stock_name_kr, dart_disclosures)
 
     # 증권사 컨센서스 (없으면 최신 리포트 목표가 또는 52주 고점 참고치 연동)
     cons = integ.get("consensusInfo") or {}
@@ -2770,118 +2883,9 @@ def _kr_report(code: str) -> Optional[Dict[str, Any]]:
         target_mean_str = "실적 분석 중"
         target_source_note = "재무 지표 기준 평가"
 
-    # 최신 뉴스 (모든 클러스터를 순회하여 최대 5건 수집)
-    news = []
-    seen_titles = set()
-    try:
-        nj = requests.get(f"https://m.stock.naver.com/api/news/stock/{code}?pageSize=8&page=1", headers=HEADERS, timeout=6).json()
-        for cluster in (nj or []):
-            for it in cluster.get("items", []):
-                oid, aid = it.get("officeId"), it.get("articleId")
-                t_full = html.unescape((it.get("titleFull") or it.get("title") or "").strip())
-                if not t_full or t_full in seen_titles:
-                    continue
-                seen_titles.add(t_full)
-                dt_raw = str(it.get("datetime") or "")
-                dt_fmt = f"{dt_raw[:4]}.{dt_raw[4:6]}.{dt_raw[6:8]}" if len(dt_raw) >= 8 else dt_raw
-                news.append({
-                    "title": t_full,
-                    "press": it.get("officeName"),
-                    "datetime": dt_fmt,
-                    "url": f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else None,
-                })
-                if len(news) >= 5:
-                    break
-            if len(news) >= 5:
-                break
-    except Exception as e:
-        print(f"[WatchlistResearch] news error {code}: {e}")
-
-    # 1. 기업 비즈니스 모델(BM) 및 4개년 재무제표 팩트체크
-    business_summary = []
-    financial_table = {"years": [], "rows": []}
-    try:
-        f_res = requests.get(f"https://m.stock.naver.com/api/stock/{code}/finance/annual", headers=HEADERS, timeout=6).json()
-        corp = f_res.get("corporationSummary", {})
-        for i in range(1, 6):
-            c_text = corp.get(f"comment{i}")
-            if c_text and str(c_text).strip():
-                business_summary.append(str(c_text).strip())
-        
-        finfo = f_res.get("financeInfo", {})
-        tr_titles = finfo.get("trTitleList", [])
-        if tr_titles:
-            financial_table["years"] = [t.get("title", "") for t in tr_titles]
-            keys = [t.get("key", "") for t in tr_titles]
-            for r in finfo.get("rowList", []):
-                r_title = r.get("title")
-                cols = r.get("columns", {})
-                values = [cols.get(k, {}).get("value", "-") for k in keys]
-                financial_table["rows"].append({
-                    "title": r_title,
-                    "values": values
-                })
-    except Exception as e:
-        print(f"[WatchlistResearch] finance annual error {code}: {e}")
-
-    # 2. 이동평균선 기술적 분석 (MA20, MA50, MA120)
-    technicals = {
-        "ma20": None, "ma50": None, "ma120": None,
-        "ma20_gap": None, "ma50_gap": None, "ma120_gap": None,
-        "trend_signal": "중립 횡보"
-    }
-    try:
-        import yfinance as yf
-        import pandas as pd
-        mkt_status = base.get("marketStatus") or ""
-        mkt_suffix = ".KQ" if "KOSDAQ" in mkt_status or (totals.get("시장구분") or "") == "코스닥" else ".KS"
-        t_hist = yf.Ticker(f"{code}{mkt_suffix}").history(period="6mo")
-        if t_hist.empty and mkt_suffix == ".KS":
-            t_hist = yf.Ticker(f"{code}.KQ").history(period="6mo")
-        elif t_hist.empty and mkt_suffix == ".KQ":
-            t_hist = yf.Ticker(f"{code}.KS").history(period="6mo")
-            
-        if not t_hist.empty and len(t_hist) >= 10:
-            c_series = t_hist["Close"]
-            cur_p = float(c_series.iloc[-1])
-            m20 = float(c_series.rolling(20).mean().iloc[-1]) if len(c_series) >= 20 else None
-            m50 = float(c_series.rolling(50).mean().iloc[-1]) if len(c_series) >= 50 else None
-            m120 = float(c_series.rolling(120).mean().iloc[-1]) if len(c_series) >= 120 else None
-
-            technicals["ma20"] = round(m20, 1) if m20 and not pd.isna(m20) else None
-            technicals["ma50"] = round(m50, 1) if m50 and not pd.isna(m50) else None
-            technicals["ma120"] = round(m120, 1) if m120 and not pd.isna(m120) else None
-
-            if technicals["ma20"]:
-                technicals["ma20_gap"] = round((cur_p - technicals["ma20"]) / technicals["ma20"] * 100, 2)
-            if technicals["ma50"]:
-                technicals["ma50_gap"] = round((cur_p - technicals["ma50"]) / technicals["ma50"] * 100, 2)
-            if technicals["ma120"]:
-                technicals["ma120_gap"] = round((cur_p - technicals["ma120"]) / technicals["ma120"] * 100, 2)
-
-            if technicals["ma20"] and technicals["ma50"] and cur_p > technicals["ma20"] > technicals["ma50"]:
-                technicals["trend_signal"] = "상승 정배열 (골든크로스 지속)"
-            elif technicals["ma120"] and abs(cur_p - technicals["ma120"]) / technicals["ma120"] < 0.03:
-                technicals["trend_signal"] = "120일 중기 생명선 지지 안착"
-            elif technicals["ma20"] and cur_p < technicals["ma20"]:
-                technicals["trend_signal"] = "단기 20일선 눌림목 반등 시도"
-            else:
-                technicals["trend_signal"] = "안정적 박스권 매물 소화"
-    except Exception as e:
-        print(f"[WatchlistResearch] technicals error {code}: {e}")
-
     range_pos = None
     if high52 and low52 and high52 > low52:
         range_pos = round((price - low52) / (high52 - low52) * 100, 1)
-
-    stock_name_kr = base.get("stockName") or code
-    dart_disclosures = _fetch_dart_disclosures(
-        code,
-        max_items=5,
-        stock_name=stock_name_kr,
-        auto_summarize=True,
-    )
-    dart_digest = _build_dart_disclosures_digest(stock_name_kr, dart_disclosures)
 
     return {
         "stock_name": stock_name_kr,
@@ -3161,18 +3165,23 @@ def _headline(r: Dict[str, Any], op: Dict[str, Any]) -> str:
     return f"현재가 {r['price_str']} ({move}) · 종합 의견: {op['label']}{br_str}"
 
 
-def build_watchlist_research(user_id: Optional[str] = None, requested_symbols: Optional[List[str]] = None) -> Dict[str, Any]:
+def build_watchlist_research(
+    user_id: Optional[str] = None,
+    requested_symbols: Optional[List[str]] = None,
+    fast_mode: bool = False,
+) -> Dict[str, Any]:
     symbols = _resolve_symbols(user_id, requested_symbols)
     now = datetime.now(KST)
 
     def work(sym: str) -> Optional[Dict[str, Any]]:
         try:
-            r = _kr_report(sym) if re.match(r"^\d{6}$", sym) else _us_report(sym.upper())
+            r = _kr_report(sym, fast_mode=fast_mode) if re.match(r"^\d{6}$", sym) else _us_report(sym.upper())
             if not r:
                 return None
             r["opinion"] = _build_opinion(r)
             r["headline"] = _headline(r, r["opinion"])
-            r["drop_impact_intel"] = _build_drop_and_global_impact_intel(r)
+            if not fast_mode:
+                r["drop_impact_intel"] = _build_drop_and_global_impact_intel(r)
             return r
         except Exception as e:
             print(f"[WatchlistResearch] {sym} failed: {e}")
