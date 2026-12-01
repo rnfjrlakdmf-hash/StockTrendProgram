@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { API_BASE_URL } from '@/lib/config';
+import { useAuth } from '@/context/AuthContext';
 import {
     Sparkles, Play, CheckCircle2, AlertTriangle, ShieldAlert,
     RefreshCw, Sliders, FileText, Bot, Zap, Info, ShieldCheck,
@@ -134,11 +135,75 @@ interface LabLogItem {
     trade_mode?: string;
 }
 
-interface StrategyLabWidgetProps {
-    onDeploySuccess?: (symbol: string) => void;
+interface BasketStockItem {
+    symbol: string;
+    name: string;
+    source: 'watchlist' | 'recommended' | 'custom';
 }
 
-export default function StrategyLabWidget({ onDeploySuccess }: StrategyLabWidgetProps) {
+interface BatchTuneItem {
+    rank: number;
+    status: string;
+    input: string;
+    symbol: string;
+    stock_name: string;
+    strategy_type?: 'SAFE_DIP' | 'BREAKOUT' | 'SIMPLE_DIP';
+    strategy_name?: string;
+    best_strategy_type?: 'SAFE_DIP' | 'BREAKOUT' | 'SIMPLE_DIP';
+    best_strategy_name?: string;
+    oos_1y_return_pct: number;
+    oos_1y_win_rate_pct: number;
+    oos_1y_trades?: number;
+    best_oos_1y_return_pct?: number;
+    best_oos_1y_win_rate_pct?: number;
+    best_oos_1y_trades?: number;
+    train_return_pct?: number;
+    train_win_rate_pct?: number;
+    bnh_return_pct?: number;
+    live_readiness?: 'PASS' | 'WATCH' | 'CAUTION';
+    rule_summary?: { buy_rule: string; sell_rule: string };
+    improved_rules?: { buy_dip: number; tp: number; sl: number; max_dd: number; vol_mult?: number };
+    strategy_config?: any;
+    full_result?: StrategyLabResponse;
+    error_message?: string;
+}
+
+interface StrategyLabWidgetProps {
+    onDeploySuccess?: (symbol: string) => void;
+    recommendedStocks?: { symbol: string; name: string }[];
+    defaultAllocationKrw?: number;
+}
+
+export default function StrategyLabWidget({
+    onDeploySuccess,
+    recommendedStocks = [],
+    defaultAllocationKrw = 100000,
+}: StrategyLabWidgetProps) {
+    const { user } = useAuth();
+    const detailResultRef = useRef<HTMLDivElement>(null);
+
+    // 0. 🧺 관심종목 + 자유 종목 다중 시뮬레이션 바구니 상태
+    const [watchlistStocks, setWatchlistStocks] = useState<BasketStockItem[]>([]);
+    const [watchlistLoading, setWatchlistLoading] = useState<boolean>(false);
+    const [simBasket, setSimBasket] = useState<BasketStockItem[]>([]);
+    const [basketSearch, setBasketSearch] = useState<string>('');
+    const [basketSearchResults, setBasketSearchResults] = useState<SearchStockItem[]>([]);
+    const [basketSearchLoading, setBasketSearchLoading] = useState<boolean>(false);
+    const [showBasketDropdown, setShowBasketDropdown] = useState<boolean>(false);
+    const basketSearchWrapRef = useRef<HTMLDivElement>(null);
+
+    const [batchLoading, setBatchLoading] = useState<boolean>(false);
+    const [batchError, setBatchError] = useState<string>('');
+    const [batchResults, setBatchResults] = useState<BatchTuneItem[]>([]);
+    const [batchSummary, setBatchSummary] = useState<{
+        count: number;
+        pass_count: number;
+        watch_count: number;
+        caution_count: number;
+        elapsed_sec: number;
+    } | null>(null);
+    const [quickDeployingSym, setQuickDeployingSym] = useState<string | null>(null);
+
     // 1. 종목 검색 & 입력 상태
     const [symbolInput, setSymbolInput] = useState('삼성전자');
     const [selectedLabel, setSelectedLabel] = useState('삼성전자 (005930)');
@@ -182,7 +247,7 @@ export default function StrategyLabWidget({ onDeploySuccess }: StrategyLabWidget
 
     // 3. 자동매매 등록 설정 (가상매매 vs 실전매매 분리)
     const [deployMode, setDeployMode] = useState<'PAPER' | 'REAL'>('PAPER');
-    const [allocationKrw, setAllocationKrw] = useState<number>(2000000);
+    const [allocationKrw, setAllocationKrw] = useState<number>(defaultAllocationKrw || 100000);
     const [realConfirmChecked, setRealConfirmChecked] = useState<boolean>(false);
     const [autoEnableRealMaster, setAutoEnableRealMaster] = useState<boolean>(true);
     const [deploying, setDeploying] = useState(false);
@@ -226,10 +291,216 @@ export default function StrategyLabWidget({ onDeploySuccess }: StrategyLabWidget
             if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
                 setShowDropdown(false);
             }
+            if (basketSearchWrapRef.current && !basketSearchWrapRef.current.contains(e.target as Node)) {
+                setShowBasketDropdown(false);
+            }
         };
         document.addEventListener('mousedown', handleClickOutside);
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
+
+    // 저장된 시뮬레이션 바구니 복원
+    useEffect(() => {
+        try {
+            const saved = localStorage.getItem('strategy_lab_basket_v1');
+            if (saved) {
+                const parsed = JSON.parse(saved);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    setSimBasket(parsed.slice(0, 10));
+                }
+            }
+        } catch {}
+    }, []);
+
+    const persistBasket = useCallback((next: BasketStockItem[]) => {
+        setSimBasket(next);
+        try {
+            localStorage.setItem('strategy_lab_basket_v1', JSON.stringify(next));
+        } catch {}
+    }, []);
+
+    const normalizeCode = (raw: string) =>
+        String(raw || '').replace(/\.KS$/i, '').replace(/\.KQ$/i, '').trim().toUpperCase();
+
+    const addStockToBasket = useCallback((item: BasketStockItem) => {
+        const code = normalizeCode(item.symbol);
+        if (!code) return;
+        setSimBasket((prev) => {
+            if (prev.some((x) => normalizeCode(x.symbol) === code)) return prev;
+            if (prev.length >= 10) {
+                alert('한 번에 최대 10종목까지 바구니에 담을 수 있습니다.');
+                return prev;
+            }
+            const next = [...prev, { ...item, symbol: code, name: item.name || code }];
+            try { localStorage.setItem('strategy_lab_basket_v1', JSON.stringify(next)); } catch {}
+            return next;
+        });
+    }, []);
+
+    const removeStockFromBasket = (symbol: string) => {
+        const code = normalizeCode(symbol);
+        const next = simBasket.filter((x) => normalizeCode(x.symbol) !== code);
+        persistBasket(next);
+    };
+
+    // 대표님 실제 관심종목(/api/watchlist) 불러오기
+    const fetchWatchlistForLab = useCallback(async (autoFillIfEmpty = false) => {
+        setWatchlistLoading(true);
+        try {
+            let loaded: BasketStockItem[] = [];
+            const uid = user?.id || (typeof window !== 'undefined' ? (localStorage.getItem('user_id') || localStorage.getItem('uid') || '') : '');
+            if (uid) {
+                const res = await fetch(`${API_BASE_URL}/api/watchlist`, {
+                    cache: 'no-store',
+                    headers: { 'X-User-ID': uid },
+                });
+                if (res.ok) {
+                    const json = await res.json();
+                    if (json?.status === 'success' && Array.isArray(json.data)) {
+                        loaded = json.data
+                            .map((it: any) => {
+                                const sym = normalizeCode(typeof it === 'string' ? it : (it?.symbol || it?.code || ''));
+                                const nm = typeof it === 'string' ? sym : (it?.name || sym);
+                                return sym ? { symbol: sym, name: nm, source: 'watchlist' as const } : null;
+                            })
+                            .filter(Boolean) as BasketStockItem[];
+                    }
+                }
+            }
+            if (loaded.length === 0 && typeof window !== 'undefined') {
+                try {
+                    const cached = JSON.parse(localStorage.getItem('cached_watchlist') || '[]');
+                    if (Array.isArray(cached)) {
+                        loaded = cached
+                            .map((it: any) => {
+                                const sym = normalizeCode(typeof it === 'string' ? it : (it?.symbol || it?.code || ''));
+                                const nm = typeof it === 'string' ? sym : (it?.name || sym);
+                                return sym ? { symbol: sym, name: nm, source: 'watchlist' as const } : null;
+                            })
+                            .filter(Boolean) as BasketStockItem[];
+                    }
+                } catch {}
+            }
+            setWatchlistStocks(loaded);
+            if (autoFillIfEmpty && loaded.length > 0) {
+                setSimBasket((prev) => {
+                    if (prev.length > 0) return prev;
+                    const init = loaded.slice(0, 10);
+                    try { localStorage.setItem('strategy_lab_basket_v1', JSON.stringify(init)); } catch {}
+                    return init;
+                });
+            }
+        } catch (e) {
+            console.error('Watchlist fetch for strategy lab error:', e);
+        } finally {
+            setWatchlistLoading(false);
+        }
+    }, [user]);
+
+    useEffect(() => {
+        fetchWatchlistForLab(true);
+    }, [fetchWatchlistForLab]);
+
+    // 바구니 전용 자유 종목 자동완성 검색
+    useEffect(() => {
+        const q = basketSearch.trim();
+        if (!q || !showBasketDropdown) {
+            setBasketSearchResults([]);
+            return;
+        }
+        const timer = setTimeout(async () => {
+            setBasketSearchLoading(true);
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/strategy-lab/search-stocks?q=${encodeURIComponent(q)}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    setBasketSearchResults(data.results || []);
+                }
+            } catch {}
+            finally {
+                setBasketSearchLoading(false);
+            }
+        }, 200);
+        return () => clearTimeout(timer);
+    }, [basketSearch, showBasketDropdown]);
+
+    // 바구니 전체 종목 동시 병렬 시뮬레이션 실행
+    const handleRunBatchSimulation = async () => {
+        if (simBasket.length === 0) {
+            alert('시뮬레이션 바구니에 종목을 1개 이상 담아주세요! (관심종목 담기 또는 자유 종목 검색)');
+            return;
+        }
+        setBatchLoading(true);
+        setBatchError('');
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/strategy-lab/batch-tune`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    symbols: simBasket.map((b) => b.symbol),
+                    strategy_type: strategyType,
+                    knife_filter: strategyType !== 'SIMPLE_DIP',
+                    vol_mult: Number(volMult),
+                    buy_dip: Number(buyDip),
+                    take_profit: Number(takeProfit),
+                    stop_loss: Number(stopLoss),
+                    max_dd: Number(maxDd),
+                    years: Number(years),
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok || data.status !== 'success') {
+                throw new Error(data.detail || data.message || '다중 시뮬레이션 실행에 실패했습니다.');
+            }
+            setBatchResults(data.results || []);
+            setBatchSummary({
+                count: data.count || 0,
+                pass_count: data.pass_count || 0,
+                watch_count: data.watch_count || 0,
+                caution_count: data.caution_count || 0,
+                elapsed_sec: data.elapsed_sec || 0,
+            });
+        } catch (err: any) {
+            setBatchError(err.message || '동시 시뮬레이션 중 오류가 발생했습니다.');
+        } finally {
+            setBatchLoading(false);
+        }
+    };
+
+    // 순위표에서 1클릭 가상매매(모의) 즉시 등록
+    const handleQuickDeployPaper = async (item: BatchTuneItem) => {
+        if (!item.strategy_config || !item.symbol) return;
+        setQuickDeployingSym(item.symbol);
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/strategy-lab/deploy`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    strategy_config: item.strategy_config,
+                    stock_name: item.stock_name || item.symbol,
+                    strategy_type: item.strategy_type || strategyType,
+                    vol_mult: item.improved_rules?.vol_mult || volMult,
+                    trade_mode: 'PAPER',
+                    allocation_krw: Number(allocationKrw || 100000),
+                    auto_enable_master: true,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok || data.status !== 'success') {
+                throw new Error(data.detail || data.message || '가상매매 등록 실패');
+            }
+            setDeploySuccess(data.message || `[${item.stock_name}] 가상매매(모의) 등록 완료!`);
+            setLastDeployedInfo(data);
+            setShowDeployModal(true);
+            setMonitorTab('PAPER');
+            await fetchMonitorStatus(false);
+            if (onDeploySuccess) onDeploySuccess(item.symbol);
+        } catch (err: any) {
+            alert('가상매매 등록 오류: ' + err.message);
+        } finally {
+            setQuickDeployingSym(null);
+        }
+    };
 
     // 실시간 감시 전략 현황 조회
     const fetchMonitorStatus = async (forceRefresh = true) => {
@@ -779,6 +1050,415 @@ export default function StrategyLabWidget({ onDeploySuccess }: StrategyLabWidget
                 </div>
             </div>
 
+            {/* 🧺 0.5. 내 관심종목 + 자유 종목 한 번에 동시 시뮬레이션 바구니 & 1위~N위 성적표 순위판 */}
+            <div className="bg-gradient-to-br from-[#0e1528] via-[#0b101d] to-[#13112a] border-2 border-amber-400/40 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-400/20 text-amber-300 border border-amber-400/40">
+                                ⭐ 관심종목 + 자유 종목 통합 시뮬레이션
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+                                최대 10종목 동시 채점 · 추가 비용 0원
+                            </span>
+                        </div>
+                        <h3 className="text-base sm:text-lg font-black text-white mt-1.5 flex items-center gap-2">
+                            <span>🧺</span>
+                            <span>관심종목 &amp; 내가 찍은 종목 한 번에 동시 시험 (1위~N위 성적표)</span>
+                        </h3>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                            내 관심종목은 물론, 궁금한 국내·미국 종목을 자유롭게 담아 한 번에 지난 {years}년 + 최근 1년 모의고사를 돌려 <strong className="text-amber-300">수익 잘 나는 1등 종목</strong>을 바로 골라낼 수 있습니다.
+                        </p>
+                    </div>
+                </div>
+
+                {/* 빠른 담기 버튼 3종 (관심종목 / 대표실 추천 / 초기화) */}
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        disabled={watchlistLoading}
+                        onClick={() => {
+                            if (watchlistStocks.length === 0) {
+                                fetchWatchlistForLab(true);
+                                return;
+                            }
+                            const merged = [...simBasket];
+                            for (const w of watchlistStocks) {
+                                if (merged.length >= 10) break;
+                                if (!merged.some((x) => normalizeCode(x.symbol) === normalizeCode(w.symbol))) {
+                                    merged.push(w);
+                                }
+                            }
+                            persistBasket(merged);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-xs font-black cursor-pointer transition-all flex items-center gap-1.5"
+                    >
+                        <RefreshCw className={`w-3 h-3 ${watchlistLoading ? 'animate-spin' : ''}`} />
+                        <span>⭐ 내 관심종목 전부 담기 ({watchlistStocks.length}개)</span>
+                    </button>
+
+                    {recommendedStocks.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const merged = [...simBasket];
+                                for (const r of recommendedStocks.slice(0, 6)) {
+                                    if (merged.length >= 10) break;
+                                    const c = normalizeCode(r.symbol);
+                                    if (c && !merged.some((x) => normalizeCode(x.symbol) === c)) {
+                                        merged.push({ symbol: c, name: r.name || c, source: 'recommended' });
+                                    }
+                                }
+                                persistBasket(merged);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 text-xs font-black cursor-pointer transition-all"
+                        >
+                            🏛️ 오늘 대표실 추천 종목 담기
+                        </button>
+                    )}
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const sample = [
+                                { symbol: '005930', name: '삼성전자', source: 'custom' as const },
+                                { symbol: '000660', name: 'SK하이닉스', source: 'custom' as const },
+                                { symbol: '005380', name: '현대차', source: 'custom' as const },
+                                { symbol: 'NVDA', name: '엔비디아', source: 'custom' as const },
+                                { symbol: 'TSLA', name: '테슬라', source: 'custom' as const },
+                            ];
+                            const merged = [...simBasket];
+                            for (const s of sample) {
+                                if (merged.length >= 10) break;
+                                if (!merged.some((x) => normalizeCode(x.symbol) === s.symbol)) merged.push(s);
+                            }
+                            persistBasket(merged);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-zinc-200 text-xs font-bold cursor-pointer transition-all"
+                    >
+                        ✨ 인기 5종목 맛보기 담기
+                    </button>
+
+                    {simBasket.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                persistBasket([]);
+                                setBatchResults([]);
+                                setBatchSummary(null);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-bold cursor-pointer ml-auto"
+                        >
+                            🗑️ 바구니 비우기
+                        </button>
+                    )}
+                </div>
+
+                {/* 자유 종목 검색 추가 바 */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-start">
+                    <div ref={basketSearchWrapRef} className="md:col-span-7 relative">
+                        <div className="flex gap-1.5">
+                            <div className="relative flex-1">
+                                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                    type="text"
+                                    value={basketSearch}
+                                    onFocus={() => setShowBasketDropdown(true)}
+                                    onChange={(e) => {
+                                        setBasketSearch(e.target.value);
+                                        setShowBasketDropdown(true);
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && basketSearch.trim()) {
+                                            e.preventDefault();
+                                            const first = basketSearchResults[0];
+                                            if (first) {
+                                                addStockToBasket({ symbol: first.symbol, name: first.name, source: 'custom' });
+                                            } else {
+                                                addStockToBasket({ symbol: basketSearch.trim(), name: basketSearch.trim(), source: 'custom' });
+                                            }
+                                            setBasketSearch('');
+                                            setShowBasketDropdown(false);
+                                        }
+                                    }}
+                                    placeholder="관심종목 외 자유 종목 검색·추가 (예: 삼성중공업, 파라다이스, NVDA, SOXL)"
+                                    className="w-full pl-8 pr-3 py-2.5 rounded-xl bg-black/55 border border-white/15 focus:border-amber-400 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none"
+                                />
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (!basketSearch.trim()) return;
+                                    const first = basketSearchResults[0];
+                                    if (first) {
+                                        addStockToBasket({ symbol: first.symbol, name: first.name, source: 'custom' });
+                                    } else {
+                                        addStockToBasket({ symbol: basketSearch.trim(), name: basketSearch.trim(), source: 'custom' });
+                                    }
+                                    setBasketSearch('');
+                                    setShowBasketDropdown(false);
+                                }}
+                                className="px-3.5 py-2.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/45 text-amber-200 text-xs font-black cursor-pointer shrink-0"
+                            >
+                                + 바구니 담기
+                            </button>
+                        </div>
+
+                        {/* 자동완성 드롭다운 */}
+                        {showBasketDropdown && basketSearch.trim().length > 0 && (
+                            <div className="absolute left-0 right-0 top-full mt-1.5 z-40 bg-[#0f172a] border border-amber-400/45 rounded-xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto">
+                                {basketSearchLoading ? (
+                                    <div className="px-3.5 py-2.5 text-xs text-zinc-400 flex items-center gap-2">
+                                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                                        <span>국내·해외 전 종목 검색 중...</span>
+                                    </div>
+                                ) : basketSearchResults.length === 0 ? (
+                                    <div className="px-3.5 py-2.5 text-xs text-zinc-400">
+                                        검색 결과 없음 — [+ 바구니 담기]를 누르면 입력한 종목명 그대로 추가합니다.
+                                    </div>
+                                ) : (
+                                    basketSearchResults.map((item) => (
+                                        <button
+                                            key={`b-${item.market}-${item.symbol}`}
+                                            type="button"
+                                            onClick={() => {
+                                                addStockToBasket({ symbol: item.symbol, name: item.name, source: 'custom' });
+                                                setBasketSearch('');
+                                                setShowBasketDropdown(false);
+                                            }}
+                                            className="w-full text-left px-3.5 py-2 hover:bg-amber-500/20 border-b border-white/5 last:border-b-0 flex items-center justify-between gap-2 cursor-pointer"
+                                        >
+                                            <div className="min-w-0">
+                                                <div className="text-xs font-bold text-white truncate">{item.name}</div>
+                                                <div className="text-[10px] font-mono text-zinc-400">{item.symbol}</div>
+                                            </div>
+                                            <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[10px] font-black shrink-0">
+                                                + 담기 ({item.market})
+                                            </span>
+                                        </button>
+                                    ))
+                                )}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="md:col-span-5">
+                        <button
+                            type="button"
+                            disabled={batchLoading || simBasket.length === 0}
+                            onClick={handleRunBatchSimulation}
+                            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs sm:text-sm shadow-lg shadow-amber-500/20 transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                        >
+                            {batchLoading ? (
+                                <>
+                                    <RefreshCw className="w-4 h-4 animate-spin" />
+                                    <span>{simBasket.length}개 종목 동시 시뮬레이션 채점 중...</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Play className="w-4 h-4 fill-slate-950" />
+                                    <span>🚀 바구니 ({simBasket.length}종목) 한 번에 동시 시뮬레이션</span>
+                                </>
+                            )}
+                        </button>
+                    </div>
+                </div>
+
+                {/* 바구니에 담긴 종목 칩 목록 */}
+                <div className="bg-black/40 border border-white/10 rounded-xl p-3">
+                    {simBasket.length === 0 ? (
+                        <div className="text-xs text-zinc-400 text-center py-2">
+                            아직 바구니가 비어 있습니다. 위에서 <strong>[⭐ 내 관심종목 전부 담기]</strong>를 누르거나 궁금한 종목을 검색해 담아보세요!
+                        </div>
+                    ) : (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-black text-zinc-400 mr-1">
+                                🧺 담은 종목 ({simBasket.length}/10):
+                            </span>
+                            {simBasket.map((b) => (
+                                <span
+                                    key={b.symbol}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold ${
+                                        b.source === 'watchlist'
+                                            ? 'bg-amber-500/15 border-amber-400/40 text-amber-100'
+                                            : b.source === 'recommended'
+                                            ? 'bg-sky-500/15 border-sky-400/40 text-sky-100'
+                                            : 'bg-violet-500/15 border-violet-400/40 text-violet-100'
+                                    }`}
+                                >
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSymbolInput(b.symbol);
+                                            setSelectedLabel(`${b.name} (${b.symbol})`);
+                                        }}
+                                        className="cursor-pointer hover:underline"
+                                        title="단일 종목 입력칸에 바로 채우기"
+                                    >
+                                        {b.source === 'watchlist' ? '⭐ ' : b.source === 'recommended' ? '🏛️ ' : '🔍 '}
+                                        {b.name} <span className="text-[10px] font-mono opacity-75">({b.symbol})</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => removeStockFromBasket(b.symbol)}
+                                        className="text-zinc-400 hover:text-rose-300 font-black ml-0.5 cursor-pointer"
+                                        title="바구니에서 빼기"
+                                    >
+                                        ×
+                                    </button>
+                                </span>
+                            ))}
+                        </div>
+                    )}
+                </div>
+
+                {batchError && (
+                    <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-xs font-bold">
+                        ⚠️ {batchError}
+                    </div>
+                )}
+
+                {/* 🏆 동시 시뮬레이션 1위~N위 성적표 순위판 */}
+                {batchResults.length > 0 && (
+                    <div className="space-y-3 pt-2 border-t border-white/15">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-sm font-black text-white flex items-center gap-2">
+                                <span>🏆</span>
+                                <span>동시 시뮬레이션 성적표 순위 ({batchResults.length}종목 · 최근 1년 블라인드 모의고사 기준)</span>
+                            </div>
+                            {batchSummary && (
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-black">
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                                        🟢 합격 {batchSummary.pass_count}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                                        🟡 보류 {batchSummary.watch_count}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/40">
+                                        🔴 주의 {batchSummary.caution_count}
+                                    </span>
+                                    <span className="text-zinc-400 font-mono">⏱️ {batchSummary.elapsed_sec}초</span>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="space-y-2">
+                            {batchResults.map((item) => {
+                                const isOk = item.status === 'success';
+                                const isPass = item.live_readiness === 'PASS';
+                                const isWatch = item.live_readiness === 'WATCH';
+                                const bestRet = item.best_oos_1y_return_pct ?? item.oos_1y_return_pct ?? 0;
+                                const bestWin = item.best_oos_1y_win_rate_pct ?? item.oos_1y_win_rate_pct ?? 0;
+                                const bestTr = item.best_oos_1y_trades ?? item.oos_1y_trades ?? 0;
+                                const medal = item.rank === 1 ? '🥇' : item.rank === 2 ? '🥈' : item.rank === 3 ? '🥉' : `${item.rank}위`;
+
+                                return (
+                                    <div
+                                        key={`${item.symbol}-${item.rank}`}
+                                        className={`rounded-2xl border p-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3 items-center transition-all ${
+                                            !isOk
+                                                ? 'bg-zinc-900/50 border-white/10 opacity-70'
+                                                : isPass
+                                                ? 'bg-emerald-950/25 border-emerald-500/40 hover:border-emerald-400/70'
+                                                : isWatch
+                                                ? 'bg-amber-950/20 border-amber-500/30 hover:border-amber-400/60'
+                                                : 'bg-rose-950/15 border-rose-500/25'
+                                        }`}
+                                    >
+                                        {/* 순위 + 종목명 + 신호등 */}
+                                        <div className="lg:col-span-3 flex items-center gap-2.5 min-w-0">
+                                            <span className="text-base font-black shrink-0 w-8 text-center">{medal}</span>
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <span className="text-sm font-black text-white truncate">{item.stock_name}</span>
+                                                    <span className="text-[10.5px] font-mono text-zinc-400">{item.symbol}</span>
+                                                </div>
+                                                <div className="mt-0.5">
+                                                    {!isOk ? (
+                                                        <span className="text-[10.5px] text-rose-300 font-bold">⚠️ {item.error_message}</span>
+                                                    ) : isPass ? (
+                                                        <span className="px-2 py-0.5 rounded-md bg-emerald-400 text-slate-950 text-[10px] font-black">
+                                                            🟢 합격 · 가상매매 추천
+                                                        </span>
+                                                    ) : isWatch ? (
+                                                        <span className="px-2 py-0.5 rounded-md bg-amber-400/25 text-amber-200 border border-amber-400/40 text-[10px] font-black">
+                                                            🟡 보류 · 지켜보기
+                                                        </span>
+                                                    ) : (
+                                                        <span className="px-2 py-0.5 rounded-md bg-rose-500/25 text-rose-200 border border-rose-400/40 text-[10px] font-black">
+                                                            🔴 주의 · 매매 비추천
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* 최고 궁합 전략 + 최근 1년 성적 */}
+                                        {isOk && (
+                                            <>
+                                                <div className="lg:col-span-3 bg-black/40 rounded-xl px-3 py-2 border border-white/10">
+                                                    <div className="text-[10px] text-zinc-400 font-bold">🏆 이 종목 최고 궁합 전략</div>
+                                                    <div className="text-xs font-black text-amber-300 mt-0.5 truncate">
+                                                        {item.best_strategy_name || item.strategy_name || '칼날방지 눌림목'}
+                                                    </div>
+                                                    <div className="text-[10px] text-zinc-400 truncate mt-0.5">
+                                                        {item.rule_summary?.sell_rule || ''}
+                                                    </div>
+                                                </div>
+
+                                                <div className="lg:col-span-3 grid grid-cols-2 gap-2 text-center">
+                                                    <div className="bg-black/45 rounded-xl p-2 border border-white/10">
+                                                        <div className="text-[9.5px] text-zinc-400 font-bold">최근 1년 수익률</div>
+                                                        <div className={`text-sm font-black font-mono mt-0.5 ${bestRet >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                                            {bestRet > 0 ? '+' : ''}{bestRet}%
+                                                        </div>
+                                                    </div>
+                                                    <div className="bg-black/45 rounded-xl p-2 border border-white/10">
+                                                        <div className="text-[9.5px] text-zinc-400 font-bold">승률 · 매매수</div>
+                                                        <div className="text-sm font-black font-mono text-white mt-0.5">
+                                                            {bestWin}% <span className="text-[10px] text-zinc-400">({bestTr}회)</span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div className="lg:col-span-3 flex items-center justify-end gap-1.5 flex-wrap">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (item.full_result) {
+                                                                setResult(item.full_result);
+                                                                setSymbolInput(item.symbol);
+                                                                setSelectedLabel(`${item.stock_name} (${item.symbol})`);
+                                                                setTimeout(() => {
+                                                                    detailResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                                                }, 120);
+                                                            }
+                                                        }}
+                                                        className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-black cursor-pointer transition-all"
+                                                    >
+                                                        🔍 상세 성적표
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={quickDeployingSym === item.symbol}
+                                                        onClick={() => handleQuickDeployPaper(item)}
+                                                        className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 text-[11px] font-black cursor-pointer transition-all disabled:opacity-50"
+                                                    >
+                                                        {quickDeployingSym === item.symbol
+                                                            ? '⏳ 등록 중...'
+                                                            : `🧪 가상매매 (${Math.round((allocationKrw || 100000) / 10000)}만)`}
+                                                    </button>
+                                                </div>
+                                            </>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+            </div>
+
             {/* 1. 종목 검색 & 실전 전략 선택 패널 */}
             <div className="bg-[#0b101d] border border-white/10 rounded-2xl p-5 sm:p-7 shadow-xl space-y-5">
                 <div className="space-y-4">
@@ -1121,7 +1801,7 @@ export default function StrategyLabWidget({ onDeploySuccess }: StrategyLabWidget
 
             {/* 결과 리포트 영역 */}
             {result && (
-                <div className="space-y-6 animate-fade-in">
+                <div ref={detailResultRef} className="space-y-6 animate-fade-in scroll-mt-6">
                     {/* 🏆 0. 3대 전략 동일 구간 자동 비교표 (단순 하락 vs 🛡️ 칼날방지 눌림목 vs 🚀 거래량·수급 돌파) */}
                     {Array.isArray(result.strategy_comparison) && result.strategy_comparison.length > 0 && (
                         <div className="bg-gradient-to-br from-[#0d1528] via-[#0b101d] to-[#120e24] border-2 border-amber-400/35 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">

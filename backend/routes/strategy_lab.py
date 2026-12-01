@@ -8,6 +8,8 @@ AI 매매 전략 자율 연습장 & 튜너 라우터
 from fastapi import APIRouter, Body, Query, HTTPException
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone, timedelta
+import concurrent.futures
+import time
 import re
 import requests
 
@@ -392,6 +394,150 @@ def api_tune_strategy(payload: Dict[str, Any] = Body(...)):
     return res
 
 
+@router.post("/batch-tune")
+def api_batch_tune_strategies(payload: Dict[str, Any] = Body(...)):
+    """
+    대표님 관심종목 + 자유 선택 종목(최대 10개)을 병렬로 동시 시뮬레이션하여
+    최근 1년 블라인드 성적·승률·최적 궁합 전략 기준 1위~N위 성적표 순위판을 산출합니다. (추가 AI 비용 0원)
+    """
+    t0 = time.time()
+    raw_list = payload.get("symbols") or []
+    if not isinstance(raw_list, list) or not raw_list:
+        raise HTTPException(status_code=400, detail="시뮬레이션할 종목 리스트(symbols)를 1개 이상 선택해 주세요.")
+
+    # 중복 제거 및 최대 10종목 제한 (초고속 응답 보장)
+    cleaned_targets: List[str] = []
+    seen_targets = set()
+    for item in raw_list:
+        s = str(item or "").strip()
+        if not s:
+            continue
+        k = s.replace(" ", "").upper()
+        if k not in seen_targets:
+            seen_targets.add(k)
+            cleaned_targets.append(s)
+        if len(cleaned_targets) >= 10:
+            break
+
+    base_opts = {
+        "strategy_type": payload.get("strategy_type") or "SAFE_DIP",
+        "knife_filter": payload.get("knife_filter", True),
+        "vol_mult": payload.get("vol_mult") or 1.5,
+        "buy_dip": payload.get("buy_dip") or 3.0,
+        "take_profit": payload.get("take_profit") or 6.0,
+        "stop_loss": payload.get("stop_loss") or 4.5,
+        "max_dd": payload.get("max_dd") or 15.0,
+        "years": int(payload.get("years") or 5),
+    }
+
+    def _run_one(target_sym: str) -> Dict[str, Any]:
+        try:
+            one_payload = dict(base_opts)
+            one_payload["symbol"] = target_sym
+            res = api_tune_strategy(one_payload)
+            if not isinstance(res, dict) or res.get("status") != "success":
+                return {
+                    "status": "error",
+                    "input": target_sym,
+                    "symbol": target_sym,
+                    "stock_name": target_sym,
+                    "error_message": (res or {}).get("message") or "과거 주가 데이터가 부족하거나 조회할 수 없습니다.",
+                    "live_readiness": "CAUTION",
+                    "oos_1y_return_pct": -999.0,
+                    "oos_1y_win_rate_pct": 0.0,
+                }
+
+            oos_after = (res.get("out_of_sample_1year") or {}).get("after_tune") or {}
+            oos_ret = float(oos_after.get("return_pct") or 0.0)
+            oos_win = float(oos_after.get("win_rate_pct") or 0.0)
+            oos_tr = int(oos_after.get("trades") or 0)
+
+            comp_list = res.get("strategy_comparison") or []
+            best_comp = next((c for c in comp_list if c.get("is_best_match")), None)
+            if not best_comp and comp_list:
+                best_comp = max(comp_list, key=lambda c: float(c.get("oos_return_pct") or -999))
+
+            steps = res.get("tuning_steps") or []
+            best_step = next((s for s in steps if s.get("is_best")), steps[-1] if steps else {})
+            best_metrics = best_step.get("metrics") or {}
+
+            readiness = str(
+                (res.get("out_of_sample_1year") or {}).get("live_readiness")
+                or res.get("live_readiness")
+                or "WATCH"
+            ).upper()
+            # 선택한 전략보다 다른 전략 궁합이 합격 기준을 통과하면 PASS 후보로 승격 표시
+            best_match_pass = bool(best_comp and best_comp.get("pass_live_criteria"))
+            eff_readiness = "PASS" if (readiness == "PASS" or best_match_pass) else readiness
+
+            return {
+                "status": "success",
+                "input": target_sym,
+                "symbol": res.get("resolved_symbol") or res.get("symbol") or target_sym,
+                "stock_name": res.get("stock_name") or target_sym,
+                "strategy_type": res.get("strategy_type") or base_opts["strategy_type"],
+                "strategy_name": res.get("strategy_name") or "",
+                "best_strategy_type": (best_comp or {}).get("strategy_type") or res.get("recommended_strategy") or res.get("strategy_type"),
+                "best_strategy_name": (best_comp or {}).get("short_name") or (best_comp or {}).get("name") or res.get("strategy_name") or "",
+                "oos_1y_return_pct": round(oos_ret, 2),
+                "oos_1y_win_rate_pct": round(oos_win, 1),
+                "oos_1y_trades": oos_tr,
+                "best_oos_1y_return_pct": round(float((best_comp or {}).get("oos_return_pct", oos_ret)), 2),
+                "best_oos_1y_win_rate_pct": round(float((best_comp or {}).get("oos_win_rate_pct", oos_win)), 1),
+                "best_oos_1y_trades": int((best_comp or {}).get("oos_trades", oos_tr)),
+                "train_return_pct": round(float(best_metrics.get("total_return_pct") or 0.0), 2),
+                "train_win_rate_pct": round(float(best_metrics.get("win_rate_pct") or 0.0), 1),
+                "bnh_return_pct": round(float(res.get("benchmark_buy_and_hold_return_pct") or 0.0), 2),
+                "live_readiness": eff_readiness,
+                "rule_summary": res.get("rule_summary") or {},
+                "improved_rules": res.get("improved_rules") or {},
+                "strategy_config": res.get("strategy_config") or {},
+                "full_result": res,
+            }
+        except Exception as e:
+            return {
+                "status": "error",
+                "input": target_sym,
+                "symbol": target_sym,
+                "stock_name": target_sym,
+                "error_message": str(e)[:120],
+                "live_readiness": "CAUTION",
+                "oos_1y_return_pct": -999.0,
+                "oos_1y_win_rate_pct": 0.0,
+            }
+
+    results: List[Dict[str, Any]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(cleaned_targets))) as ex:
+        for item_res in ex.map(_run_one, cleaned_targets):
+            results.append(item_res)
+
+    # 합격(PASS) → 보류(WATCH) → 주의(CAUTION) → 에러 순 + 최근 1년 최고 궁합 수익률 높은 순 정렬
+    tier_rank = {"PASS": 0, "WATCH": 1, "CAUTION": 2}
+    results.sort(
+        key=lambda r: (
+            0 if r.get("status") == "success" else 1,
+            tier_rank.get(str(r.get("live_readiness") or "CAUTION"), 2),
+            -float(r.get("best_oos_1y_return_pct", r.get("oos_1y_return_pct", -999))),
+            -float(r.get("best_oos_1y_win_rate_pct", r.get("oos_1y_win_rate_pct", 0))),
+        )
+    )
+
+    for idx, r in enumerate(results):
+        r["rank"] = idx + 1
+
+    ok_items = [r for r in results if r.get("status") == "success"]
+    return {
+        "status": "success",
+        "count": len(results),
+        "success_count": len(ok_items),
+        "pass_count": sum(1 for r in ok_items if r.get("live_readiness") == "PASS"),
+        "watch_count": sum(1 for r in ok_items if r.get("live_readiness") == "WATCH"),
+        "caution_count": sum(1 for r in ok_items if r.get("live_readiness") == "CAUTION"),
+        "elapsed_sec": round(time.time() - t0, 2),
+        "results": results,
+    }
+
+
 @router.post("/deploy")
 def api_deploy_strategy_to_bot(payload: Dict[str, Any] = Body(...)):
     """
@@ -406,8 +552,8 @@ def api_deploy_strategy_to_bot(payload: Dict[str, Any] = Body(...)):
     stock_name = str(payload.get("stock_name") or config.get("stock_name") or _get_display_name(sym, sym)).strip()
     trade_mode = str(payload.get("trade_mode") or config.get("trade_mode") or "PAPER").strip().upper()
     trade_mode = "REAL" if trade_mode in ("REAL", "KIS_REAL") else "PAPER"
-    default_alloc = 500000 if trade_mode == "REAL" else 2000000
-    allocation_krw = max(50000, int(payload.get("allocation_krw") or config.get("allocation_krw") or default_alloc))
+    default_alloc = 100000
+    allocation_krw = max(10000, int(payload.get("allocation_krw") or config.get("allocation_krw") or default_alloc))
     auto_enable_master = bool(payload.get("auto_enable_master", False))
 
     buy_dip = abs(float(config.get("buy_dip_threshold_pct", 3.0)))

@@ -12540,8 +12540,14 @@ export default function CeoOfficePage() {
                                 </div>
                             )}{activeTab === 'strategy_lab' && (
                                 <StrategyLabWidget
+                                    defaultAllocationKrw={riskCapital || 100000}
+                                    recommendedStocks={autoApprovals
+                                        .filter((d) => (d.category_type === 'kr_stock' || d.category_type === 'us_stock') && Boolean(d.stock_code))
+                                        .slice(0, 8)
+                                        .map((d) => ({ symbol: String(d.stock_code), name: d.stock_name }))}
                                     onDeploySuccess={() => {
                                         fetchTradingDesk();
+                                        fetchAutoTraderStatus(true);
                                     }}
                                 />
                             )}{activeTab === 'history' && (
