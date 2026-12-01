@@ -539,43 +539,43 @@ def _score_event_for_sector(
             if is_released:
                 if outcome == "growth_strong":
                     score, verdict = 34, "BULL"
-                    reason = f"한국 수출 호조({actual_str})가 확인되어 {stock_name} 같은 주력 수출주 실적과 외국인 매수세에 직접 호재입니다."
+                    reason = f"한국 수출이 잘 나왔다({actual_str})는 소식 덕분에 {stock_name} 같은 수출 기업 실적 기대와 외국인 매수가 붙는 직접 호재입니다."
                 else:
                     score, verdict = -30, "BEAR"
-                    reason = f"한국 수출 부진({actual_str})으로 수출주 실적 우려가 커져 단기 매물이 나올 수 있는 악재입니다."
+                    reason = f"한국 수출이 부진해({actual_str}) 수출 기업 실적 걱정으로 주식을 파는 물량이 나올 수 있는 악재입니다."
             else:
                 score, verdict = 10, "BULL"
-                if_high = "수출 증가율이 예상보다 높게 나오면 외국인 매수 유입(직접 호재)"
-                if_low = "수출이 예상보다 꺾이면 실적 둔화 우려로 단기 조정 주의"
-                reason = f"{stock_name} 실적과 직결되는 수출 지표입니다. 발표치 강세 시 바로 수혜를 받습니다."
+                if_high = "수출이 예상보다 잘 나오면 → 외국인이 주식을 사러 들어오는 직접 호재!"
+                if_low = "수출이 예상보다 부진하면 → 실적 걱정으로 주가가 잠깐 내려갈 수 있어 조심"
+                reason = f"{stock_name} 매출과 바로 연결되는 수출 성적표입니다. 숫자가 잘 나오면 바로 힘이 붙습니다."
         elif sec_id in ("nuclear_power", "defense", "cosmetic_consumer", "chemical_steel", "airline_shipping"):
             sensitivity = 2
             if is_released:
                 if outcome == "growth_strong":
                     score, verdict = 20, "BULL"
-                    reason = f"한국 수출 호조({actual_str})로 무역흑자와 환율 안정이 이어져 외국인 수급에 긍정적인 호재입니다."
+                    reason = f"한국 수출이 잘 나와({actual_str}) 환율이 안정되고, 외국인이 한국 주식을 편하게 살 수 있는 긍정적인 흐름입니다."
                 else:
                     score, verdict = -16, "BEAR"
-                    reason = f"수출 둔화({actual_str}) 시 원화 약세(환율 상승)와 경기 우려가 겹쳐 주의가 필요합니다."
+                    reason = f"수출이 주춤하면({actual_str}) 환율이 오르고 외국인이 한국 주식을 팔 수 있어 조심해야 합니다."
             else:
                 score, verdict = 5, "NEUTRAL"
-                if_high = "수출 호조 시 환율 안정·외인 수급 개선으로 호재"
-                if_low = "수출 부진 시 원화 약세·경기 우려로 변동성 확대"
-                reason = "한국 수출 흐름이 원/달러 환율과 외인 수급에 영향을 줍니다."
+                if_high = "수출이 잘 나오면 → 환율이 안정되고 외국인이 주식을 사러 들어와 호재"
+                if_low = "수출이 부진하면 → 환율이 올라 주가가 위아래로 출렁일 수 있어 조심"
+                reason = "한국 수출이 잘 나와야 환율이 안정되고 외국인 자금도 잘 들어옵니다."
         else:
             sensitivity = 1
             if is_released:
                 if outcome == "growth_strong":
                     score, verdict = 10, "BULL"
-                    reason = f"국내 수출 호조({actual_str})로 증시 전반 투자심리와 환율이 안정되어 잔잔한 긍정 효과입니다."
+                    reason = f"국내 수출이 잘 나와({actual_str}) 한국 증시 전체 분위기와 환율이 안정되는 잔잔한 호재입니다."
                 else:
                     score, verdict = -8, "NEUTRAL"
-                    reason = f"수출 부진 시 코스피 전반 투심이 다소 위축될 수 있으나 직접 타격은 제한적입니다."
+                    reason = f"수출이 부진하면 한국 증시 전체가 눈치를 볼 수 있지만, {stock_name}에 직접 타격은 크지 않습니다."
             else:
                 score, verdict = 0, "NEUTRAL"
-                if_high = "수출 호조 시 국내 증시 전반 투심 개선"
-                if_low = "수출 부진 시 지수 약세 동반 눈치보기"
-                reason = "업종 직접 연결은 낮지만 국내 증시 수급 분위기에 간접 영향을 줍니다."
+                if_high = "수출이 잘 나오면 → 한국 증시 전체 분위기가 밝아짐"
+                if_low = "수출이 부진하면 → 시장 전체가 눈치 보며 쉬어갈 수 있음"
+                reason = "업종에 직접 걸리는 지표는 아니지만, 한국 증시 전체 분위기에 살짝 영향을 줍니다."
 
     # ── 2) 미국 ISM 제조업 PMI · 공장주문 · 건설지출 ──
     elif cat == "US_ISM_MFG":
@@ -584,60 +584,60 @@ def _score_event_for_sector(
             if is_released:
                 if outcome == "growth_strong":
                     score, verdict = 32, "BULL"
-                    reason = f"미국 제조업 체감경기 반등({actual_str})으로 글로벌 설비투자·수주 기대가 커져 {stock_name}에 강한 호재입니다."
+                    reason = f"미국 공장 경기가 살아나고 있어({actual_str}) 전 세계 주문·수출이 늘어날 기대가 커진 {stock_name} 강한 호재입니다."
                 elif outcome == "rate_pressure":
                     score, verdict = 8, "NEUTRAL"
-                    reason = f"미국 제조업이 예상보다 강해 업황은 좋지만, 금리 상승 부담이 동시에 작용해 혼조세입니다."
+                    reason = f"미국 공장 경기가 예상보다 세서 일감 기대는 좋지만, 금리가 오를 걱정도 함께 나와 호재·악재가 반반입니다."
                 else:
                     score, verdict = -28, "BEAR"
-                    reason = f"미국 제조업 위축({actual_str})은 글로벌 발주·수출 수요 둔화 신호로 단기 악재입니다."
+                    reason = f"미국 공장 경기가 식고 있어({actual_str}) 해외 주문이 줄어들까 걱정되는 단기 악재입니다."
             else:
                 score, verdict = 12, "BULL"
-                if_high = "예상보다 높게(50선 근접·돌파) 나오면 글로벌 수주·수출 기대감으로 강한 호재!"
-                if_low = "예상보다 낮게 꺾이면 경기 둔화 우려로 제조·수출주 단기 조정 주의"
-                reason = f"오늘 밤 발표되는 미국 제조업 경기는 {stock_name} 수주·수출과 직접 맞물리는 핵심 이벤트입니다."
+                if_high = "예상보다 높게 나오면 → 전 세계 공장 주문·수출 기대감으로 강한 호재!"
+                if_low = "예상보다 낮게 꺾이면 → 경기 둔화 걱정으로 수출·제조주 잠깐 하락 주의"
+                reason = f"오늘 밤 발표되는 미국 공장 경기 지표는 {stock_name} 주문·수출과 바로 연결되는 핵심 일정입니다."
         elif sec_id in ("bio_health", "battery_ev", "internet_platform", "robot_tech"):
             sensitivity = 2
             if is_released:
                 if outcome == "rate_pressure":
                     score, verdict = -22, "BEAR"
-                    reason = f"미국 제조업 과열({actual_str})로 금리 인하가 늦어질 수 있어 성장주({stock_name})엔 단기 부담입니다."
+                    reason = f"미국 공장이 너무 뜨거워({actual_str}) 금리 인하가 늦어질 수 있어, 이자에 민감한 {stock_name}에 단기 부담입니다."
                 elif outcome == "growth_strong":
                     score, verdict = 14, "BULL"
-                    reason = f"미국 경기가 과열 없이 바닥을 다지며 반등({actual_str})해 증시 전반 온기가 확산되는 긍정 신호입니다."
+                    reason = f"미국 경기가 과열 없이 적당히 바닥을 다지고 살아나({actual_str}) 증시 전체에 온기가 도는 좋은 신호입니다."
                 else:
                     score, verdict = -6, "NEUTRAL"
-                    reason = f"제조업 둔화는 경기 우려가 있지만 금리 하락 기대가 완충해 영향이 엇갈립니다."
+                    reason = f"공장 경기가 식으면 경기 걱정은 되지만, 반대로 금리가 내려갈 기대도 생겨 영향이 반반입니다."
             else:
                 score, verdict = 0, "NEUTRAL"
-                if_high = "너무 뜨겁게 나오면 미 국채금리가 올라 성장주·바이오엔 단기 압박 주의"
-                if_low = "예상에 딱 부합하거나 완만하면 금리 안정 속 골디락스 호재"
-                reason = f"제조업 숫자가 너무 과열되면 금리가 올라 {stock_name} 같은 성장주가 흔들릴 수 있어 발표 수치 확인이 필요합니다."
+                if_high = "숫자가 너무 높게 나오면 → 미국 금리가 올라 성장주·바이오가 잠깐 눌릴 수 있어 조심"
+                if_low = "예상대로 무난하게 나오면 → 금리 걱정 없이 주가가 오르기 딱 좋은 분위기(호재)"
+                reason = f"숫자가 너무 뜨거우면 금리가 올라 {stock_name} 주가가 흔들릴 수 있으니 발표 숫자를 보고 움직이는 게 좋습니다."
         elif sec_id == "casino_travel":
             sensitivity = 1
             if is_released:
                 if outcome == "growth_strong":
                     score, verdict = 8, "BULL"
-                    reason = f"카지노·여행 본업과 직접 연결은 적지만 미국 경기 연착륙 신호로 환율·외인 수급이 안정되는 간접 호재입니다."
+                    reason = f"카지노·여행 장사와 직접 상관은 적지만, 미국 경기가 안정돼 환율이 차분해지는 잔잔한 호재입니다."
                 else:
                     score, verdict = -6, "NEUTRAL"
-                    reason = "직접 매출 영향은 적으나 발표 후 달러·엔화 환율 흔들림 정도만 체크하면 됩니다."
+                    reason = "직접 매출 영향은 작고, 발표 후 달러·엔화 환율이 크게 출렁이는지만 확인하면 됩니다."
             else:
                 score, verdict = 0, "NEUTRAL"
-                if_high = "적당히 좋게 나오면 증시 안정(간접 긍정), 너무 과열돼 달러 급등 시 외인 수급 부담"
-                if_low = "지표 부진 시 환율 출렁임 체크(본업 직접 영향은 작음)"
-                reason = f"{stock_name} 본업(관광·카지노)보다 발표 직후 원/달러·엔화 환율 움직임을 보는 게 핵심입니다."
+                if_high = "적당히 좋게 나오면 증시 안심(약한 호재), 너무 뜨거워 환율이 뛰면 외국인이 잠깐 팔 수 있어 조심"
+                if_low = "예상보다 낮게 나오면 환율이 출렁이는지만 체크 (카지노 본업 직접 영향은 작음)"
+                reason = f"{stock_name} 장사 자체보다 발표 직후 달러·엔화 환율이 어떻게 움직이는지가 더 중요합니다."
         else:
             sensitivity = 2
             if is_released:
                 score = 16 if outcome == "growth_strong" else (-14 if outcome == "growth_weak" else 4)
                 verdict = "BULL" if score > 0 else ("BEAR" if score < 0 else "NEUTRAL")
-                reason = f"미국 제조업 지표({actual_str})가 글로벌 경기 흐름을 보여주며 증시 방향성에 영향을 줍니다."
+                reason = f"미국 공장 경기({actual_str})가 전 세계 경기 체력을 보여주며 오늘 증시 방향에 영향을 줍니다."
             else:
                 score, verdict = 4, "NEUTRAL"
-                if_high = "예상치 부합~소폭 상회 시 경기 연착륙 안도 호재"
-                if_low = "예상치 크게 하회 시 글로벌 경기 둔화 우려로 변동성 확대"
-                reason = "글로벌 경기 체력을 가늠하는 지표로, 예상치에 무난히 부합하는지가 핵심입니다."
+                if_high = "예상대로~살짝 높게 나오면 → 경기가 잘 버틴다는 안심 신호(호재)"
+                if_low = "예상보다 크게 낮게 나오면 → 경기 걱정으로 주가가 출렁일 수 있어 조심"
+                reason = "전 세계 경기가 튼튼한지 확인하는 지표로, 예상치와 비슷하게 무난히 나오는지가 핵심입니다."
 
     # ── 3) 미국 고용·JOLTs·ADP·비농업고용(NFP)·실업수당 ──
     elif cat == "US_LABOR":
@@ -646,52 +646,52 @@ def _score_event_for_sector(
             if is_released:
                 if outcome in ("rate_relief", "goldilocks_bull"):
                     score, verdict = 30, "BULL"
-                    reason = f"미국 고용 과열이 진정({actual_str})되어 연준 금리 인하 기대가 커졌습니다! 금리에 민감한 {stock_name}에 뚜렷한 호재입니다."
+                    reason = f"미국 일자리 과열이 진정되어({actual_str}) 미국이 금리를 내려줄 기대가 커졌습니다! 금리에 민감한 {stock_name}에 확실한 호재입니다."
                 elif outcome == "rate_pressure":
                     score, verdict = -30, "BEAR"
-                    reason = f"고용 과열({actual_str})로 금리 인하 지연 우려가 커져 성장주({stock_name}) 밸류에이션에 악재입니다."
+                    reason = f"미국 일자리가 너무 뜨거워({actual_str}) 금리 인하가 미뤄질 걱정이 커졌습니다. 금리에 민감한 {stock_name}에 악재입니다."
                 else:
                     score, verdict = -18, "BEAR"
-                    reason = f"고용 급랭({actual_str})은 미국 경기 침체 공포를 자극해 단기 투매 주의 구간입니다."
+                    reason = f"미국 일자리가 갑자기 확 식어({actual_str}) 경기 침체 공포로 주식을 던지는 사람이 나올 수 있어 조심해야 합니다."
             else:
                 score, verdict = 4, "NEUTRAL"
-                if_high = "구인·고용이 예상보다 너무 높으면 → 금리 상승 압박(성장주 단기 악재 주의)"
-                if_low = "예상치 부합 또는 완만히 식으면 → 금리 안정·인하 기대감(강한 호재!)"
-                reason = f"금리 방향을 좌우하는 핵심 고용 지표라 {stock_name} 주가가 발표 직후 가장 민감하게 반응합니다."
+                if_high = "일자리가 예상보다 너무 많으면 → 금리를 못 내릴까 봐 걱정돼 성장주가 잠깐 떨어질 수 있음(주의)"
+                if_low = "예상대로 적당히 식으면 → 금리가 내려갈 기대감이 커져 강한 호재!"
+                reason = f"미국 금리 방향을 결정하는 핵심 일자리 지표라 {stock_name} 주가가 발표 직후 가장 크게 반응합니다."
         elif is_finance:
             sensitivity = 2
             if is_released:
                 if outcome in ("goldilocks_bull", "rate_pressure"):
                     score, verdict = 18, "BULL"
-                    reason = f"탄탄한 고용({actual_str})으로 대출 부실 우려가 낮고 금리 방어력이 유지되어 금융주에 우호적입니다."
+                    reason = f"일자리가 탄탄해({actual_str}) 대출 떼일 걱정이 적고 은행 이자 수익도 잘 지켜지는 좋은 흐름입니다."
                 elif outcome == "growth_weak":
                     score, verdict = -20, "BEAR"
-                    reason = f"고용 급랭 시 경기 침체와 금리 급락 우려로 은행 이자마진에 부담이 될 수 있습니다."
+                    reason = f"일자리가 확 줄면 경기 침체와 금리 급락 걱정으로 은행 이자 수익이 줄어들 수 있어 주의하세요."
                 else:
                     score, verdict = 6, "NEUTRAL"
-                    reason = f"고용이 완만히 진정되어 금융주 전반은 무난한 중립 흐름입니다."
+                    reason = f"일자리가 무난하게 차분해져 은행·금융주엔 큰 흔들림 없는 중립 흐름입니다."
             else:
                 score, verdict = 2, "NEUTRAL"
-                if_high = "고용 견조 시 금리 하방 지지·부실 우려 완화로 금융주 방어력 우수"
-                if_low = "고용 급감 시 금리 급락 우려로 금융주 단기 약세 가능"
-                reason = "은행·금융주는 고용 급랭(경기침체)만 피하면 안정적입니다."
+                if_high = "일자리가 탄탄하면 → 금리가 버텨주고 대출 부실 걱정이 줄어 은행주에 유리"
+                if_low = "일자리가 갑자기 확 줄면 → 금리 급락 걱정으로 은행주가 잠깐 약해질 수 있음"
+                reason = "은행·금융주는 일자리가 갑자기 무너지는 경기 침체만 아니면 안정적입니다."
         else:
             sensitivity = 2
             if is_released:
                 if outcome in ("goldilocks_bull", "rate_relief"):
                     score, verdict = 18, "BULL"
-                    reason = f"고용 지표({actual_str})가 과열도 침체도 아닌 안정권이라 환율 안정·외인 수급에 긍정적입니다."
+                    reason = f"미국 일자리({actual_str})가 뜨겁지도 차갑지도 않은 딱 좋은 상태라 환율이 안정되고 외국인이 사기 좋은 호재입니다."
                 elif outcome == "rate_pressure":
                     score, verdict = -14, "BEAR"
-                    reason = f"고용 과열로 달러 강세(환율 상승)가 나타나면 외국인 매물이 나올 수 있어 주의하세요."
+                    reason = f"일자리가 너무 뜨거워 환율이 오르면, 외국인이 한국 주식을 잠깐 팔고 나갈 수 있어 조심해야 합니다."
                 else:
                     score, verdict = -16, "BEAR"
-                    reason = f"고용 둔화 폭이 커 경기 침체 우려가 불거지면 수출·경기민감주도 흔들릴 수 있습니다."
+                    reason = f"일자리가 크게 줄어 경기 침체 걱정이 커지면 한국 증시도 함께 흔들릴 수 있습니다."
             else:
                 score, verdict = 2, "NEUTRAL"
-                if_high = "고용이 너무 뜨거우면 달러 강세(환율 상승)로 외국인 수급 단기 경계"
-                if_low = "고용이 예상치에 맞춰 적당히 식으면 환율 안정·증시 랠리 호재"
-                reason = "발표 후 미 국채금리와 원/달러 환율 변동성을 결정짓는 핵심 일정입니다."
+                if_high = "일자리가 너무 많으면 → 금리 걱정으로 환율이 올라 외국인이 한국 주식을 잠깐 팔 수 있어 조심!"
+                if_low = "일자리가 예상대로 적당히 식으면 → 환율이 안정되고 외국인이 주식을 사러 들어오는 호재!"
+                reason = "발표 결과에 따라 환율과 외국인 매수·매도가 갈리는 중요한 일정입니다."
 
     # ── 4) 미국 물가(CPI · PPI · PCE) & 연준(FOMC) ──
     elif cat in ("US_INFLATION", "US_FED_RATE"):
@@ -700,40 +700,40 @@ def _score_event_for_sector(
             if is_released:
                 if outcome in ("rate_relief", "goldilocks_bull"):
                     score, verdict = 36, "BULL"
-                    reason = f"물가 안정·금리 완화 신호({actual_str})가 확인되어 {stock_name} 같은 성장주·기술주에 최고급 호재입니다!"
+                    reason = f"물가가 잡히고 금리가 내려갈 신호({actual_str})가 확인되어 {stock_name} 같은 성장주·기술주에 최고급 호재입니다!"
                 else:
                     score, verdict = -34, "BEAR"
-                    reason = f"물가 경계·매파 신호({actual_str})로 금리가 튀어 오르며 고밸류 성장주에 직격 악재입니다."
+                    reason = f"물가가 안 잡히고 금리 부담이 커져({actual_str}) 이자에 민감한 성장주가 직격탄을 맞기 쉬운 악재입니다."
             else:
                 score, verdict = -4, "NEUTRAL"
-                if_high = "물가 상회·매파 발언 시 → 미 국채금리 급등으로 성장주 직격 조정 주의!"
-                if_low = "물가 둔화·비둘기파 발언 시 → 금리 급락과 함께 강한 반등 랠리 호재!"
-                reason = f"{stock_name} 주가 변동성이 가장 크게 터지는 빅이벤트입니다. 발표 전 몰빵 금지!"
+                if_high = "물가가 높게 나오거나 금리에 깐깐한 발언 시 → 미국 금리가 튀어 성장주 급락 주의!"
+                if_low = "물가가 낮게 나오거나 금리 인하 기대 발언 시 → 이자 부담이 줄어 강한 반등 호재!"
+                reason = f"{stock_name} 주가가 위아래로 가장 크게 움직이는 빅이벤트입니다. 발표 전 몰빵 금지!"
         elif is_finance:
             sensitivity = 2
             if is_released:
                 score = 12 if outcome in ("goldilocks_bull", "rate_pressure") else 4
                 verdict = "BULL" if score >= 12 else "NEUTRAL"
-                reason = f"금리 급락 없이 질서 있게 움직이면 금융주 수익성과 배당 매력은 탄탄하게 방어됩니다."
+                reason = f"금리가 급락하지 않고 차분하게 움직이면 은행 이자 수익과 배당 매력은 든든하게 지켜집니다."
             else:
                 score, verdict = 0, "NEUTRAL"
-                if_high = "고금리 유지 시 은행 이자수익 방어에 상대적 유리"
-                if_low = "급격한 금리 인하 시 은행 마진 축소 우려로 단기 숨고르기"
-                reason = "물가·금리 발표 시 성장주와 반대로 움직이는 방어 성격이 강합니다."
+                if_high = "금리가 높게 유지되면 → 은행 이자 수익이 잘 지켜져 상대적으로 유리"
+                if_low = "금리가 갑자기 확 내려가면 → 은행 이자 마진이 줄까 봐 잠깐 쉬어갈 수 있음"
+                reason = "물가·금리 발표 날에는 성장주가 흔들려도 은행주는 비교적 든든하게 버티는 편입니다."
         else:
             sensitivity = 2
             if is_released:
                 if outcome in ("rate_relief", "goldilocks_bull"):
                     score, verdict = 22, "BULL"
-                    reason = f"물가·금리 안도({actual_str})로 달러 약세(원화 강세)와 외국인 매수세가 유입되는 호재입니다."
+                    reason = f"물가·금리 걱정이 덜어져({actual_str}) 환율이 내려가고 외국인이 한국 주식을 사러 들어오는 호재입니다."
                 else:
                     score, verdict = -22, "BEAR"
-                    reason = f"물가 경계·금리 부담({actual_str})으로 환율이 오르면 외국인 매도가 나올 수 있어 주의가 필요합니다."
+                    reason = f"물가·금리 걱정({actual_str})으로 환율이 오르면 외국인이 한국 주식을 팔고 나갈 수 있어 조심해야 합니다."
             else:
                 score, verdict = -2, "NEUTRAL"
-                if_high = "물가 상회·매파 기조 시 달러 급등 및 외국인 매물 출회 주의"
-                if_low = "물가 안정·완화 기조 시 환율 하락과 함께 외국인 수급 유입 호재"
-                reason = "환율과 외국인 자금 흐름을 좌우하는 핵심 이벤트입니다."
+                if_high = "물가가 높게 나오면 → 환율이 뛰면서 외국인이 주식을 팔 수 있어 조심!"
+                if_low = "물가가 안정되면 → 환율이 내려가고 외국인이 주식을 사러 들어오는 호재!"
+                reason = "환율과 외국인이 주식을 살지 팔지를 좌우하는 핵심 이벤트입니다."
 
     # ── 5) 미국 소비·서비스 PMI · 소매판매 ──
     elif cat == "US_ISM_SVC":
@@ -742,25 +742,25 @@ def _score_event_for_sector(
             if is_released:
                 if outcome == "growth_strong":
                     score, verdict = 28, "BULL"
-                    reason = f"미국 소비·서비스 경기 탄탄({actual_str}) 확인으로 대미 수출·소비재({stock_name}) 실적 기대가 커지는 호재입니다."
+                    reason = f"미국 사람들이 지갑을 잘 열고 있어({actual_str}) 미국 수출·소비 관련주({stock_name}) 실적 기대가 커지는 호재입니다."
                 else:
                     score, verdict = -24, "BEAR"
-                    reason = f"미국 소비 위축({actual_str})은 판매·수출 둔화로 이어져 단기 악재로 작용합니다."
+                    reason = f"미국 소비가 줄어들어({actual_str}) 물건이 덜 팔릴까 걱정되는 단기 악재입니다."
             else:
                 score, verdict = 8, "BULL"
-                if_high = "미국 소비가 탄탄하게 나오면 매출·수출 성장 기대감으로 호재"
-                if_low = "소비가 급격히 꺾이면 경기 침체 우려로 조정 주의"
-                reason = f"미국 소비 심리가 살아있어야 {stock_name} 수요도 강하게 이어집니다."
+                if_high = "미국 소비가 탄탄하게 나오면 → 매출·수출이 늘어날 기대감으로 호재!"
+                if_low = "소비가 갑자기 꺾이면 → 경기 침체 걱정으로 주가가 내려갈 수 있어 조심"
+                reason = f"미국 소비가 활발해야 {stock_name} 물건도 잘 팔리고 주가도 힘을 받습니다."
         else:
             sensitivity = 1
             if is_released:
                 score = 12 if outcome == "growth_strong" else -10
                 verdict = "BULL" if score > 0 else "BEAR"
-                reason = f"미국 서비스·소비 경기({actual_str})가 경기 침체 우려를 덜어주며 시장 심리를 지지합니다."
+                reason = f"미국 소비·서비스 경기({actual_str})가 경기 침체 걱정을 덜어주며 시장 분위기를 받쳐줍니다."
             else:
                 score, verdict = 2, "NEUTRAL"
-                if_high = "예상치 부합~상회 시 미국 경기 연착륙 안도 호재"
-                if_low = "예상치 하회 시 침체 우려로 시장 전반 경계감 확대"
+                if_high = "예상대로~살짝 높게 나오면 → 미국 경기가 튼튼하다는 안심 신호(호재)"
+                if_low = "예상보다 낮게 나오면 → 경기 침체 걱정으로 시장 전체가 눈치 보기"
                 reason = "미국 경제의 70%를 차지하는 소비 체력을 확인하는 지표입니다."
 
     # ── 6) 원유재고 · 국제유가 ──
@@ -770,40 +770,40 @@ def _score_event_for_sector(
             if is_released:
                 if outcome == "oil_drop":
                     score, verdict = 32, "BULL"
-                    reason = f"원유 공급 확대·유가 안정({actual_str})으로 연료·원자재 원가 부담이 확 줄어드는 직격 호재입니다!"
+                    reason = f"기름 공급이 넉넉해 유가가 안정({actual_str})되면서 연료·원자재 비용이 확 줄어드는 직격 호재입니다!"
                 else:
                     score, verdict = -32, "BEAR"
-                    reason = f"국제유가 상승 압력({actual_str})으로 원가 부담이 커져 마진이 깎이는 직격 악재입니다."
+                    reason = f"기름값이 오를 조짐({actual_str})이라 연료·원자재 비용이 커져 이익이 깎이는 직격 악재입니다."
             else:
                 score, verdict = 0, "NEUTRAL"
-                if_high = "유가 급등(재고 급감) 시 원가 폭등으로 직격 악재 주의!"
-                if_low = "유가 하락(재고 증가) 시 원가 절감으로 마진 개선 호재!"
-                reason = f"{stock_name}{_eun_neun(stock_name)} 기름값·원자재 가격에 영업이익이 직접 흔들리는 업종입니다."
+                if_high = "기름값이 급등하면 → 원가 부담이 확 커져 직격 악재 조심!"
+                if_low = "기름값이 내려가면 → 원가가 아껴져 이익이 늘어나는 호재!"
+                reason = f"{stock_name}{_eun_neun(stock_name)} 기름값·원자재 가격에 따라 남는 돈이 바로 달라지는 업종입니다."
         elif sec_id in ("shipbuilding", "battery_ev"):
             sensitivity = 2
             if is_released:
                 if outcome == "oil_spike":
                     score, verdict = 18, "BULL"
-                    reason = f"고유가 흐름은 친환경 선박·전기차 전환 수요를 자극해 상대적 호재입니다."
+                    reason = f"기름값이 비싸지면 친환경 선박·전기차로 바꾸려는 수요가 늘어나 상대적으로 호재입니다."
                 else:
                     score, verdict = -8, "NEUTRAL"
-                    reason = f"유가 하락으로 단기 모멘텀은 쉬어갈 수 있으나 인플레 완화 효과가 상쇄해 중립입니다."
+                    reason = f"기름값이 내려가 단기 매력은 살짝 줄지만, 물가가 안정되는 좋은 점도 있어 반반(중립)입니다."
             else:
                 score, verdict = 0, "NEUTRAL"
-                if_high = "유가 강세 시 친환경 선박·전기차 매력도 부각(상대 우호)"
-                if_low = "유가 하락 시 물가 안정은 좋으나 친환경 전환 급박감은 소폭 둔화"
-                reason = "유가 방향에 따라 친환경 전환 수요와 물가 안정 효과가 엇갈립니다."
+                if_high = "기름값이 오르면 → 친환경 선박·전기차 매력이 커져 상대적으로 유리"
+                if_low = "기름값이 내리면 → 물가 안정은 좋지만 친환경 전환 속도는 살짝 느려짐"
+                reason = "기름값 방향에 따라 친환경 수요와 물가 안정 효과가 서로 엇갈립니다."
         else:
             sensitivity = 1
             if is_released:
                 score = 12 if outcome == "oil_drop" else -12
                 verdict = "BULL" if score > 0 else "BEAR"
-                reason = f"유가 안정({actual_str})은 물가 부담을 낮춰 증시 전반에 우호적입니다." if score > 0 else f"유가 상승({actual_str})은 물가 자극 우려로 증시에 부담입니다."
+                reason = f"기름값이 안정되면({actual_str}) 물가 걱정이 줄어 주식시장 전체에 좋은 소식입니다." if score > 0 else f"기름값이 오르면({actual_str}) 물가 걱정이 커져 주식시장 전체에 부담입니다."
             else:
                 score, verdict = 0, "NEUTRAL"
-                if_high = "유가 급등 시 인플레 우려 자극으로 증시 부담"
-                if_low = "유가 하락 시 물가 안정·금리 완화 기대 호재"
-                reason = "물가와 금리 심리를 통해 간접 영향을 줍니다."
+                if_high = "기름값이 급등하면 → 물가가 다시 오를까 봐 증시 전체에 부담"
+                if_low = "기름값이 내려가면 → 물가 안정·금리 인하 기대감으로 호재"
+                reason = "기름값이 물가와 금리 심리를 통해 간접적으로 영향을 줍니다."
 
     # ── 7) 한국 물가 · 금통위 · 정책 · 기타 ──
     else:
@@ -811,15 +811,15 @@ def _score_event_for_sector(
         if is_released:
             if outcome in ("rate_relief", "goldilocks_bull", "growth_strong"):
                 score, verdict = 18 if sensitivity >= 2 else 10, "BULL"
-                reason = f"발표된 지표({actual_str})가 시장 예상에 부합·안정적으로 확인되어 수급과 투자심리에 긍정적입니다."
+                reason = f"발표된 지표({actual_str})가 예상대로 안정적으로 나와 외국인 자금과 투자 분위기에 좋은 소식입니다."
             else:
                 score, verdict = -16 if sensitivity >= 2 else -8, "BEAR"
-                reason = f"지표 결과({actual_str})가 다소 경계감을 주어 단기 변동성 관리가 필요합니다."
+                reason = f"지표 결과({actual_str})가 다소 아쉬워 주가가 잠깐 흔들릴 수 있으니 조심해야 합니다."
         else:
             score, verdict = 4, "NEUTRAL"
-            if_high = "예상치를 웃도는 우호적 결과 시 외국인 수급 유입 기대"
-            if_low = "예상치를 밑도는 부진 시 장중 변동성 확대 주의"
-            reason = f"발표 결과에 따라 국내 증시 수급과 {stock_name} 단기 탄력이 달라집니다."
+            if_high = "예상보다 좋게 나오면 → 외국인이 한국 주식을 사러 들어올 기대감"
+            if_low = "예상보다 아쉽게 나오면 → 장중 주가가 위아래로 출렁일 수 있어 조심"
+            reason = f"발표 결과에 따라 한국 증시 분위기와 {stock_name} 주가 탄력이 달라집니다."
 
     meta = EVENT_CATEGORY_META.get(cat, {"short_label": "경제일정", "icon": "🗓️"})
     return {
@@ -974,11 +974,11 @@ def analyze_watchlist_vs_calendar(
         # 핵심 태그 생성
         impact_tags: List[str] = []
         if is_focus_match:
-            impact_tags.append(f"⭐ 오늘 집중 수혜 섹터({matched_focus_sectors[0]})")
+            impact_tags.append(f"⭐ 오늘 집중 수혜 업종({matched_focus_sectors[0]})")
         if max_abs_sens >= 3:
-            impact_tags.append("🎯 오늘 지표 직접 민감")
+            impact_tags.append("🎯 오늘 지표에 바로 영향")
         elif max_abs_sens == 2:
-            impact_tags.append("🔄 환율·수급 연동")
+            impact_tags.append("🔄 환율·외국인 자금 영향")
         else:
             impact_tags.append("🛡️ 오늘 일정 영향 적음")
 
@@ -991,44 +991,44 @@ def analyze_watchlist_vs_calendar(
         if verdict == "BULL":
             if is_focus_match and top_ei:
                 one_liner = (
-                    f"오늘 집중 수혜 섹터({matched_focus_sectors[0]})에 딱 해당합니다! "
-                    f"[{top_ei['category_label']}] 흐름까지 맞물려 {name}에 뚜렷한 호재 구간입니다."
+                    f"오늘 주목받는 업종({matched_focus_sectors[0]})에 딱 해당합니다! "
+                    f"[{top_ei['category_label']}] 흐름까지 도와주어 {name}에 좋은 호재 구간입니다."
                 )
             elif top_ei:
                 one_liner = top_ei["reason"]
             else:
-                one_liner = f"오늘 경제일정 전반이 {name}({sec_prof['label']})에 우호적인 흐름입니다."
+                one_liner = f"오늘 경제일정 전체 분위기가 {name}({sec_prof['label']})에 좋은 쪽으로 작용합니다."
         elif verdict == "BEAR":
             if top_ei:
                 one_liner = top_ei["reason"]
             else:
-                one_liner = f"오늘 경제일정 발표 전후로 {name}({sec_prof['label']})에 변동성·매물 압력이 커질 수 있어 주의가 필요합니다."
+                one_liner = f"오늘 경제일정 발표 전후로 {name}({sec_prof['label']}) 주가가 흔들리며 파는 물량이 나올 수 있어 조심해야 합니다."
         else:
             if pending_high_eis:
                 pe = pending_high_eis[0]
                 t_txt = f"({pe['time']})" if pe.get("time") else ""
                 one_liner = (
                     f"{name}{_eun_neun(name)} 오늘 예정된 [{pe['event_name']}{t_txt}] 결과에 따라 호재/악재가 갈립니다. "
-                    f"발표 수치를 보고 움직이는 게 안전합니다."
+                    f"발표 숫자를 보고 움직이는 게 안전합니다."
                 )
             elif top_ei:
                 one_liner = top_ei["reason"]
             else:
-                one_liner = f"오늘 경제일정과 {name}({sec_prof['label']})의 직접 연결은 크지 않아, 종목 자체 수급과 지지선을 보는 편이 좋습니다."
+                one_liner = f"오늘 경제일정과 {name}({sec_prof['label']})의 직접 연결은 크지 않아, 주가 바닥 지지와 외국인·기관 매매를 보고 판단하면 됩니다."
 
         # 대표님 실전 행동 1줄 가이드
         if verdict == "BULL":
             if pending_cnt > 0:
-                action_tip = "호재 쪽이 유리하지만, 남은 미국 지표 발표 전 추격매수 금지 · 눌림목 지지선 확인 후 10만원 분할 접근"
+                action_tip = "호재 쪽이 유리하지만, 남은 미국 지표 나오기 전에 급하게 따라 사지 마시고 · 바닥 다질 때 10만원 안에서 조금씩 나눠 사기"
             else:
-                action_tip = "오늘 일정 호재 확인 완료! 급등 시 따라 사지 말고 5일/20일 지지선 눌림목에서 10만원 분할 매수 검토"
+                action_tip = "오늘 일정 호재 확인 완료! 급등할 때 따라 사지 마시고 주가가 잠깐 쉬어갈 때 10만원 안에서 나눠 사기 검토"
         elif verdict == "BEAR":
-            action_tip = "신규 몰빵·물타기 절대 금지! 지표 소화 후 바닥 지지력 확인 전까지 관망 및 -3.5% 손절선 점검"
+            action_tip = "섣부른 추가 매수·물타기 절대 금지! 지표 발표 후 바닥이 튼튼해질 때까지 기다리고 -3.5% 손절선 점검"
         else:
             if pending_high_eis:
-                action_tip = f"{pending_high_eis[0]['event_name']} 발표 전까지는 현금 보유 관망 · 발표 후 방향 확정 시 분할 대응"
+                action_tip = f"{pending_high_eis[0]['event_name']} 나오기 전까지는 현금 들고 지켜보기 · 발표 후 방향이 정해지면 나눠 사기"
             else:
-                action_tip = "거시 일정 영향은 제한적입니다. 종목 자체 바닥 지지력과 외국인·기관 수급을 기준으로 평소대로 대응하세요"
+                action_tip = "오늘 경제일정 영향은 적습니다. 종목 자체의 바닥 지지력과 외국인·기관이 사는지 파는지를 보고 평소대로 대응하세요"
 
         items_out.append({
             "symbol": sym,
@@ -1073,8 +1073,8 @@ def analyze_watchlist_vs_calendar(
         )
     elif len(bear_items) > 0 and top_caution:
         overall_summary = (
-            f"오늘({day_label}) 경제일정은 [{top_caution['name']}] 등 {len(bear_items)}개 관심종목에 변동성 부담을 줄 수 있습니다. "
-            f"발표 전 추격매수·물타기를 피하고 지지선 확인 후 대응하세요."
+            f"오늘({day_label}) 경제일정은 [{top_caution['name']}] 등 {len(bear_items)}개 관심종목이 크게 흔들릴 수 있어 주의가 필요합니다. "
+            f"지표 나오기 전에 급하게 사거나 물타지 마시고, 바닥을 확인한 뒤 움직이세요."
         )
     else:
         overall_summary = (
