@@ -73,32 +73,240 @@ def _clean_html_to_bullets(raw_html: str, max_bullets: int = 4) -> List[str]:
     return lines[:max_bullets]
 
 
-def _fetch_naver_stock_researches(code: str, raw_researches: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """종목에 발간된 최신 증권사 리서치 리포트 상세 본문과 PDF 링크를 가져옵니다."""
+BROKER_SUMMARY_CACHE_FILE = os.path.join(os.path.dirname(__file__), "data", "broker_easy_summary_cache.json")
+_BROKER_CACHE_LOCK = threading.Lock()
+
+
+def _load_broker_summary_cache() -> Dict[str, Any]:
+    with _BROKER_CACHE_LOCK:
+        if os.path.exists(BROKER_SUMMARY_CACHE_FILE):
+            try:
+                with open(BROKER_SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        return data
+            except Exception as e:
+                print(f"[BrokerSummary] Cache load error: {e}")
+        return {}
+
+
+def _upsert_broker_summary_cache(rid: str, summary: Dict[str, Any]) -> None:
+    """증권사 리포트 고유 ID(rid)별 초보자 쉬운 번역본을 스레드 안전·원자적으로 영구 저장합니다."""
+    if not rid or not isinstance(summary, dict):
+        return
+    with _BROKER_CACHE_LOCK:
+        try:
+            os.makedirs(os.path.dirname(BROKER_SUMMARY_CACHE_FILE), exist_ok=True)
+            latest: Dict[str, Any] = {}
+            if os.path.exists(BROKER_SUMMARY_CACHE_FILE):
+                try:
+                    with open(BROKER_SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                        if isinstance(loaded, dict):
+                            latest = loaded
+                except Exception:
+                    latest = {}
+            latest[str(rid)] = summary
+            tmp_path = f"{BROKER_SUMMARY_CACHE_FILE}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(latest, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, BROKER_SUMMARY_CACHE_FILE)
+        except Exception as e:
+            print(f"[BrokerSummary] Cache upsert error ({rid}): {e}")
+
+
+def _clean_html_to_plain(raw_html: str, max_chars: int = 2600) -> str:
+    if not raw_html:
+        return ""
+    txt = html.unescape(raw_html)
+    txt = re.sub(r"<(br|p|/p|div|/div|li|/li)[^>]*>", "\n", txt, flags=re.I)
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = re.sub(r"[ \t]+", " ", txt)
+    lines = [ln.strip() for ln in txt.splitlines() if len(ln.strip()) >= 4]
+    return "\n".join(lines)[:max_chars]
+
+
+def _summarize_broker_report_easy(
+    rid: str,
+    stock_name: str,
+    broker: str,
+    date_str: str,
+    title: str,
+    target_price: Optional[str],
+    opinion: str,
+    raw_text: str,
+) -> Optional[Dict[str, Any]]:
+    """증권사 애널리스트의 어려운 전문 리포트를 주식 초보자가 3초 만에 이해하는 쉬운 우리말 요약본 + 용어 뜻풀이로 번역합니다."""
+    rid_key = str(rid or "").strip()
+    if not rid_key or not os.environ.get("GEMINI_API_KEY") or not raw_text:
+        return None
+    cache = _load_broker_summary_cache()
+    if rid_key in cache and isinstance(cache[rid_key], dict) and cache[rid_key].get("easy_summary"):
+        return dict(cache[rid_key])
+
+    try:
+        from ai_analysis import generate_with_retry, safe_json_loads
+        prompt = f"""당신은 여의도 증권사 애널리스트가 쓴 어려운 전문 리포트를 주식 초보 대표님도 3초 만에 술술 이해하도록 쉬운 일상 우리말로 번역해 주는 수석 리서치 비서입니다.
+
+[리포트 기본 정보]
+- 종목명: {stock_name}
+- 증권사: {broker} ({date_str} 발간)
+- 제시 목표주가: {target_price or "미제시"}
+- 투자의견: {opinion}
+- 원문 제목: {title}
+
+[애널리스트 원문 내용]
+{raw_text[:2400]}
+
+[필수 작성 규칙]
+1. 반드시 위 원문에 실제로 나온 숫자와 사실만 사용하세요. 없는 숫자를 지어내지 마세요.
+2. YoY, QoQ, OPM, 컨센서스, 영업 레버리지, 드롭액, 홀드율, BPS, PBR, 환헷지, 어닝 서프라이즈 같은 어려운 영문·금융 전문용어는 절대 설명 없이 그대로 쓰지 말고, 초등학생·주식 초보도 바로 이해하는 쉬운 일상 우리말로 바꾸어 쓰세요!
+   - 예: YoY +22% → "작년 같은 기간보다 22% 늘어남"
+   - 예: 컨센서스 17.6% 상회 → "증권가 예상치보다 17.6%나 돈을 더 잘 벌었음"
+   - 예: OPM 18.2% → "100원 팔아 18.2원 남기는 높은 마진율"
+   - 예: 드롭액 → "손님들이 카지노에서 게임하려고 바꾼 칩 총액"
+   - 예: 홀드율 → "카지노가 손님과 게임해서 실제로 따낸 비율(승률)"
+   - 예: 영업 레버리지 → "고정비는 비슷한데 매출이 늘면서 순이익이 훨씬 크게 불어나는 효과"
+3. glossary(용어 1초 뜻풀이)에는 이 리포트 원문에 실제로 등장한 어려운 단어 중 초보자가 궁금해할 만한 것 2~3개만 골라 아주 짧고 쉽게 풀어주세요.
+4. 반드시 아래 JSON 형식으로만 응답하세요:
+{{
+  "verdict": "positive | neutral | negative 중 하나",
+  "verdict_badge": "🟢 실적 호조·긍정 | 🟢 성장 기대·매수 | 🟡 안정적·관망 | 🔴 목표가 하향·주의 중 적절한 짧은 배지",
+  "easy_title": "원문 제목과 핵심 결론을 주식 초보가 3초 만에 이해하는 쉬운 한 줄 제목 (25~55자)",
+  "easy_summary": "전문용어를 100% 쉬운 우리말로 바꿔서 비서가 대표님께 편하게 읽어드리듯 정리한 2~3문장 핵심 요약본 (실제 매출·이익·목표가 등 핵심 숫자 포함)",
+  "easy_points": [
+    "초보자 쉬운 핵심 포인트 1 (구체적 숫자 + 쉬운 설명)",
+    "초보자 쉬운 핵심 포인트 2 (구체적 숫자 + 쉬운 설명)",
+    "초보자 쉬운 핵심 포인트 3 (향후 전망 또는 주의 포인트)"
+  ],
+  "glossary": [
+    {{"term": "원문에 나온 어려운 용어 1", "meaning": "초보자 1줄 쉬운 뜻풀이"}},
+    {{"term": "원문에 나온 어려운 용어 2", "meaning": "초보자 1줄 쉬운 뜻풀이"}}
+  ]
+}}
+"""
+        resp = generate_with_retry(
+            prompt,
+            json_mode=True,
+            timeout=12,
+            models_to_try=["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"],
+        )
+        if resp:
+            raw_out = resp.text if hasattr(resp, "text") else str(resp)
+            parsed = safe_json_loads(raw_out)
+            if isinstance(parsed, dict) and parsed.get("easy_summary"):
+                v = str(parsed.get("verdict") or "neutral").lower()
+                if v not in ("positive", "negative", "neutral"):
+                    v = "neutral"
+                pts_clean = [str(p).strip() for p in (parsed.get("easy_points") or []) if str(p).strip()][:3]
+                gloss_clean = []
+                for g in (parsed.get("glossary") or [])[:4]:
+                    if isinstance(g, dict) and g.get("term") and g.get("meaning"):
+                        gloss_clean.append({
+                            "term": str(g["term"]).strip()[:24],
+                            "meaning": str(g["meaning"]).strip()[:80],
+                        })
+                result = {
+                    "verdict": v,
+                    "verdict_badge": str(parsed.get("verdict_badge") or "🟢 리포트 핵심 분석").strip(),
+                    "easy_title": str(parsed.get("easy_title") or title).strip(),
+                    "easy_summary": str(parsed.get("easy_summary") or "").strip(),
+                    "easy_points": pts_clean,
+                    "glossary": gloss_clean,
+                    "source": "broker_easy_ai",
+                    "summarized_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
+                }
+                _upsert_broker_summary_cache(rid_key, result)
+                return result
+    except Exception as e:
+        print(f"[BrokerSummary] Gemini translate error ({rid_key}): {e}")
+    return None
+
+
+def _build_broker_reports_digest(stock_name: str, broker_reports: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """종목의 최신 증권사 리포트 여러 건을 한눈에 비교·요약하는 초보자 종합 브리핑을 0원으로 생성합니다."""
+    if not broker_reports:
+        return None
+    targets: List[float] = []
+    brokers_with_tp: List[str] = []
+    for br in broker_reports:
+        tp_val = _num(br.get("target_price"))
+        if tp_val and tp_val > 0:
+            targets.append(tp_val)
+            brokers_with_tp.append(f"{br.get('broker')} {br.get('target_price')}")
+
+    min_tp = min(targets) if targets else None
+    max_tp = max(targets) if targets else None
+    avg_tp = sum(targets) / len(targets) if targets else None
+
+    headlines = []
+    for i, br in enumerate(broker_reports[:3]):
+        es = br.get("easy_summary") or {}
+        hl = (es.get("easy_title") or br.get("title") or "").strip().rstrip(".")
+        tp_note = f"(목표가 {br['target_price']})" if br.get("target_price") else ""
+        headlines.append(f"{i+1}) {br.get('broker')}{tp_note}: {hl}")
+
+    parts = [
+        f"최근 발간된 {stock_name} 증권사 분석 리포트 {len(broker_reports)}건의 어려운 전문용어를 초보자 눈높이에 맞춰 쉽게 정리했습니다."
+    ]
+    if headlines:
+        parts.append("핵심 요약은 " + " / ".join(headlines) + "입니다.")
+    if min_tp and max_tp and len(targets) >= 2:
+        spread_pct = (max_tp - min_tp) / min_tp * 100
+        if spread_pct >= 25:
+            parts.append(
+                f"증권사별 목표주가가 {_won(min_tp)}~{_won(max_tp)}(평균 {_won(avg_tp)})로 시각 차이가 크므로, "
+                f"가장 보수적인 목표가({_won(min_tp)})와 평균치({_won(avg_tp)})를 함께 보수적으로 참고하시는 것이 안전합니다."
+            )
+        else:
+            parts.append(f"증권사들이 제시한 목표주가는 {_won(min_tp)}~{_won(max_tp)}(평균 {_won(avg_tp)}) 범위로 대체로 비슷한 눈높이를 보이고 있습니다.")
+
+    return {
+        "count": len(broker_reports),
+        "min_target_str": _won(min_tp) if min_tp else None,
+        "max_target_str": _won(max_tp) if max_tp else None,
+        "avg_target_str": _won(avg_tp) if avg_tp else None,
+        "brokers_target_summary": " · ".join(brokers_with_tp),
+        "summary_text": " ".join(parts),
+    }
+
+
+def _fetch_naver_stock_researches(
+    code: str,
+    raw_researches: List[Dict[str, Any]],
+    stock_name: str = "",
+    auto_summarize: bool = True,
+) -> List[Dict[str, Any]]:
+    """종목에 발간된 최신 증권사 리서치 리포트 상세 본문, PDF 링크, 초보자 쉬운 번역 요약본을 함께 가져옵니다."""
     reports = []
+    raw_texts_by_rid: Dict[str, str] = {}
+    summary_cache = _load_broker_summary_cache()
+
     for item in (raw_researches or [])[:3]:
         rid = item.get("id")
         if not rid:
             continue
+        rid_str = str(rid)
         wdt = str(item.get("wdt") or "")
         date_fmt = f"{wdt[:4]}.{wdt[4:6]}.{wdt[6:8]}" if len(wdt) == 8 else wdt
-        broker = item.get("bnm") or "증권사 리서치"
-        title = item.get("tit") or "기업 분석 리포트"
+        broker = html.unescape(str(item.get("bnm") or "증권사 리서치")).strip()
+        title = html.unescape(str(item.get("tit") or "기업 분석 리포트")).strip()
         goal_price_str = None
         opinion_str = "분석 리포트"
         pdf_url = None
         bullets = []
+        plain_body = ""
 
         try:
             resp = requests.get(
-                f"https://m.stock.naver.com/api/research/company/{rid}",
+                f"https://m.stock.naver.com/api/research/company/{rid_str}",
                 headers=HEADERS,
                 timeout=4,
             )
             if resp.status_code == 200:
                 rc = resp.json().get("researchContent") or {}
-                broker = rc.get("brokerName") or broker
-                title = rc.get("title") or title
+                broker = html.unescape(str(rc.get("brokerName") or broker)).strip()
+                title = html.unescape(str(rc.get("title") or title)).strip()
                 if rc.get("writeDate"):
                     date_fmt = str(rc.get("writeDate")).replace("-", ".")
                 gp = _num(rc.get("goalPrice") or rc.get("targetPrice"))
@@ -110,10 +318,14 @@ def _fetch_naver_stock_researches(code: str, raw_researches: List[Dict[str, Any]
                 else:
                     opinion_str = "실적·모멘텀 분석"
                 pdf_url = rc.get("attachUrl")
-                bullets = _clean_html_to_bullets(rc.get("content") or "", max_bullets=4)
+                raw_html = rc.get("content") or ""
+                bullets = _clean_html_to_bullets(raw_html, max_bullets=4)
+                plain_body = _clean_html_to_plain(raw_html, max_chars=2600)
         except Exception as e:
-            print(f"[WatchlistResearch] research detail error {code}/{rid}: {e}")
+            print(f"[WatchlistResearch] research detail error {code}/{rid_str}: {e}")
 
+        raw_texts_by_rid[rid_str] = plain_body or "\n".join(bullets)
+        cached_easy = summary_cache.get(rid_str)
         reports.append({
             "id": rid,
             "broker": broker,
@@ -122,9 +334,42 @@ def _fetch_naver_stock_researches(code: str, raw_researches: List[Dict[str, Any]
             "target_price": goal_price_str,
             "opinion": opinion_str,
             "pdf_url": pdf_url,
-            "naver_url": f"https://m.stock.naver.com/investment/research/company/{rid}",
+            "naver_url": f"https://m.stock.naver.com/investment/research/company/{rid_str}",
             "summary_bullets": bullets,
+            "easy_summary": cached_easy if isinstance(cached_easy, dict) and cached_easy.get("easy_summary") else None,
         })
+
+    # 아직 초보자 쉬운 번역본이 캐시에 없는 리포트만 최초 1회 병렬 자동 번역 (리포트 ID 영구 캐시 → 이후 0원!)
+    if auto_summarize and reports:
+        missing_reps = [rep for rep in reports if not rep.get("easy_summary") and raw_texts_by_rid.get(str(rep["id"]))]
+        if missing_reps:
+            try:
+                with ThreadPoolExecutor(max_workers=3) as ex:
+                    fut_map = {
+                        ex.submit(
+                            _summarize_broker_report_easy,
+                            str(rep["id"]),
+                            stock_name or code,
+                            rep["broker"],
+                            rep["date"],
+                            rep["title"],
+                            rep.get("target_price"),
+                            rep.get("opinion") or "",
+                            raw_texts_by_rid.get(str(rep["id"]), ""),
+                        ): rep
+                        for rep in missing_reps
+                    }
+                    for fut in as_completed(fut_map):
+                        rep_ref = fut_map[fut]
+                        try:
+                            easy_res = fut.result()
+                            if easy_res:
+                                rep_ref["easy_summary"] = easy_res
+                        except Exception as fe:
+                            print(f"[BrokerSummary] Parallel translate error ({rep_ref.get('id')}): {fe}")
+            except Exception as e:
+                print(f"[BrokerSummary] Pool error for {code}: {e}")
+
     return reports
 
 
@@ -2486,9 +2731,16 @@ def _kr_report(code: str) -> Optional[Dict[str, Any]]:
     o_sum3 = sum(flow["organ"]) if flow["organ"] else None
     foreign_ratio = deals[0].get("foreignerHoldRatio") if deals else totals.get("외인소진율")
 
-    # 종목별 실제 발간된 증권사 리서치 리포트 수집
+    # 종목별 실제 발간된 증권사 리서치 리포트 수집 + 초보자 쉬운 번역본 자동 연동
+    stock_name_kr_early = base.get("stockName") or code
     raw_researches = integ.get("researches") or []
-    broker_reports = _fetch_naver_stock_researches(code, raw_researches)
+    broker_reports = _fetch_naver_stock_researches(
+        code,
+        raw_researches,
+        stock_name=stock_name_kr_early,
+        auto_summarize=True,
+    )
+    broker_reports_digest = _build_broker_reports_digest(stock_name_kr_early, broker_reports)
 
     # 증권사 컨센서스 (없으면 최신 리포트 목표가 또는 52주 고점 참고치 연동)
     cons = integ.get("consensusInfo") or {}
@@ -2662,6 +2914,7 @@ def _kr_report(code: str) -> Optional[Dict[str, Any]]:
             "note": target_source_note,
         },
         "broker_reports": broker_reports,
+        "broker_reports_digest": broker_reports_digest,
         "news": news,
         "disclosures": dart_disclosures,
         "disclosures_digest": dart_digest,
@@ -2784,6 +3037,7 @@ def _us_report(ticker: str) -> Optional[Dict[str, Any]]:
             "note": f"월가 {analyst_cnt}개 기관 평균" if analyst_cnt else None,
         },
         "broker_reports": broker_reports,
+        "broker_reports_digest": None,
         "news": news,
         "disclosures": [],
         "business_summary": business_summary,
@@ -2822,8 +3076,12 @@ def _build_opinion(r: Dict[str, Any]) -> Dict[str, Any]:
     if br_list:
         latest_br = br_list[0]
         pts += 1
-        good.append(f"[{latest_br['broker']} 최신 리포트 ({latest_br['date']})] \"{latest_br['title']}\" 분석 자료가 발간되었습니다")
-        if latest_br.get("summary_bullets"):
+        es = latest_br.get("easy_summary") or {}
+        br_title_easy = es.get("easy_title") or latest_br["title"]
+        good.append(f"[{latest_br['broker']} 최신 리포트 ({latest_br['date']})] \"{br_title_easy}\"")
+        if es.get("easy_points"):
+            good.append(f"리포트 핵심 쉬운 요약: {es['easy_points'][0]}")
+        elif latest_br.get("summary_bullets"):
             good.append(f"리포트 핵심 요점: {latest_br['summary_bullets'][0]}")
 
     up = r["consensus"]["upside_pct"]

@@ -4571,62 +4571,198 @@ export default function CeoOfficePage() {
             </div>
         );
 
-        // ── [섹션 G] 증권사 리포트 & 최신 뉴스 ──
+        // ── [섹션 G] 증권사 리포트 (초보자 쉬운 글 번역 & 용어 풀이) & 최신 뉴스 ──
+        const brokerDigest = r.broker_reports_digest || null;
         const reportsSection = (
             <div className="space-y-4">
                 <div className="bg-gradient-to-br from-amber-950/20 via-slate-900/90 to-zinc-950 border border-amber-500/35 rounded-2xl p-4 sm:p-5 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
-                        <div className="flex items-center gap-2">
-                            <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-black text-xs">📑 증권사 리서치 리포트 핵심 요약</span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-black text-xs">📑 증권사 리포트 초보자 쉬운 요약</span>
                             <span className="text-xs sm:text-sm font-black text-white">
                                 {brokerReports.length > 0
-                                    ? `${r.stock_name}에 대해 증권사 애널리스트가 발표한 실제 분석 리포트 (${brokerReports.length}건)`
+                                    ? `${r.stock_name} 증권사 분석 리포트 ${brokerReports.length}건 · 어려운 용어 없이 쉽게 읽기`
                                     : `${r.stock_name} AI 리서치센터 종합 밸류에이션 & 수급 분석`}
                             </span>
                         </div>
-                        <span className="text-[11px] text-amber-300/90 font-bold">원문 핵심 요약 &amp; PDF 제공</span>
+                        <span className="text-[11px] text-emerald-300 font-bold">
+                            {brokerReports.some((b: any) => b?.easy_summary) ? '✓ 전문용어 쉬운 한글 자동 번역 완료' : '원문 핵심 요약 & PDF 제공'}
+                        </span>
                     </div>
 
-                    {brokerReports.length > 0 ? (
-                        <div className="grid grid-cols-1 gap-3">
-                            {(brokerReports || []).map((br: any, bIdx: number) => (
-                                <div key={br.id || bIdx} className="bg-black/50 border border-white/10 hover:border-amber-500/40 rounded-xl p-4 transition-all space-y-2.5">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-black">🏢 {br.broker}</span>
-                                            <span className="text-xs font-mono text-gray-400">{br.date} 발간</span>
-                                            {br.target_price ? (
-                                                <span className="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-black font-mono">목표주가 {br.target_price}</span>
-                                            ) : (
-                                                <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-bold">{br.opinion || '실적·모멘텀 분석'}</span>
-                                            )}
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            {br.pdf_url && (
-                                                <a href={br.pdf_url} target="_blank" rel="noopener noreferrer" className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-black transition-all flex items-center gap-1">
-                                                    <span>📄 증권사 원문 PDF 보기</span>
-                                                </a>
-                                            )}
-                                            {br.naver_url && (
-                                                <a href={br.naver_url} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 text-[11px] font-bold transition-all">
-                                                    상세 원문 →
-                                                </a>
-                                            )}
-                                        </div>
-                                    </div>
-                                    <h5 className="text-sm sm:text-[15px] font-black text-white">&ldquo;{decodeHtmlText(br.title)}&rdquo;</h5>
-                                    {br.summary_bullets && br.summary_bullets.length > 0 && (
-                                        <ul className="space-y-1.5 pt-1 text-xs text-gray-200 leading-relaxed font-medium">
-                                            {(br.summary_bullets || []).map((line: string, lIdx: number) => (
-                                                <li key={lIdx} className="flex items-start gap-2">
-                                                    <span className="text-amber-400 font-black shrink-0 mt-0.5">•</span>
-                                                    <span>{decodeHtmlText(line)}</span>
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    )}
+                    {/* 📖 맨 위 초보자 종합 비교 요약 박스 */}
+                    {brokerReports.length > 0 && brokerDigest?.summary_text && (
+                        <div className="rounded-xl bg-gradient-to-br from-amber-950/45 via-slate-900/85 to-indigo-950/35 border border-amber-400/35 p-3.5 sm:p-4 space-y-2 shadow-md">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <span className="text-sm">📖</span>
+                                    <span className="text-xs sm:text-[13px] font-black text-white">
+                                        한눈에 읽는 증권사 {brokerReports.length}곳 종합 비교 (쉬운 정리)
+                                    </span>
                                 </div>
-                            ))}
+                                {brokerDigest.min_target_str && brokerDigest.max_target_str && (
+                                    <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] font-black">
+                                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40 font-mono">
+                                            🎯 목표가 {brokerDigest.min_target_str === brokerDigest.max_target_str
+                                                ? brokerDigest.min_target_str
+                                                : `${brokerDigest.min_target_str} ~ ${brokerDigest.max_target_str}`}
+                                        </span>
+                                        {brokerDigest.avg_target_str && brokerDigest.min_target_str !== brokerDigest.max_target_str && (
+                                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/35 font-mono">
+                                                평균 {brokerDigest.avg_target_str}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                            <p className="text-xs sm:text-[13px] text-zinc-100 leading-7 break-keep font-medium">
+                                {brokerDigest.summary_text}
+                            </p>
+                        </div>
+                    )}
+
+                    {brokerReports.length > 0 ? (
+                        <div className="grid grid-cols-1 gap-3.5">
+                            {(brokerReports || []).map((br: any, bIdx: number) => {
+                                const es = br.easy_summary || null;
+                                const esTone = es?.verdict || 'neutral';
+                                return (
+                                    <div key={br.id || bIdx} className="bg-black/50 border border-white/10 hover:border-amber-500/40 rounded-xl p-4 transition-all space-y-3">
+                                        {/* 카드 상단 메타 정보 */}
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-black">🏢 {br.broker}</span>
+                                                <span className="text-xs font-mono text-gray-400">{br.date} 발간</span>
+                                                {br.target_price ? (
+                                                    <span className="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-black font-mono">목표주가 {br.target_price}</span>
+                                                ) : (
+                                                    <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-bold">{br.opinion || '실적·모멘텀 분석'}</span>
+                                                )}
+                                                {es?.verdict_badge && (
+                                                    <span className={`px-2 py-0.5 rounded-md border text-[10.5px] font-black ${
+                                                        esTone === 'positive'
+                                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                                            : esTone === 'negative'
+                                                            ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                                            : 'bg-slate-500/20 text-slate-200 border-slate-400/35'
+                                                    }`}>
+                                                        {es.verdict_badge}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {es ? (
+                                            <div className="space-y-3">
+                                                {/* 1) 초보자 쉬운 제목 + 원제 */}
+                                                <div className="space-y-0.5">
+                                                    <h5 className="text-sm sm:text-[15px] font-black text-white leading-snug break-keep">
+                                                        📌 {es.easy_title}
+                                                    </h5>
+                                                    <div className="text-[11px] text-zinc-400 break-keep">
+                                                        원문 제목: &ldquo;{decodeHtmlText(br.title)}&rdquo;
+                                                    </div>
+                                                </div>
+
+                                                {/* 2) 초보자 쉬운 글 요약본 */}
+                                                {es.easy_summary && (
+                                                    <div className="rounded-lg bg-white/[0.04] border-l-2 border-amber-400/80 px-3.5 py-2.5 space-y-1">
+                                                        <div className="text-[10.5px] font-black text-amber-300">📝 쉬운 말로 풀어쓴 핵심 요약</div>
+                                                        <p className="text-xs sm:text-[13px] text-zinc-100 leading-7 break-keep">
+                                                            {es.easy_summary}
+                                                        </p>
+                                                    </div>
+                                                )}
+
+                                                {/* 3) 핵심 쉬운 포인트 3가지 */}
+                                                {Array.isArray(es.easy_points) && es.easy_points.length > 0 && (
+                                                    <ul className="space-y-1.5 text-xs text-zinc-200 leading-relaxed font-medium">
+                                                        {es.easy_points.map((pt: string, pIdx: number) => (
+                                                            <li key={pIdx} className="flex items-start gap-2">
+                                                                <span className="text-emerald-400 font-black shrink-0 mt-0.5">✓</span>
+                                                                <span className="break-keep">{pt}</span>
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                )}
+
+                                                {/* 4) 어려운 주식·업종 용어 1초 뜻풀이 칩 */}
+                                                {Array.isArray(es.glossary) && es.glossary.length > 0 && (
+                                                    <div className="rounded-lg bg-indigo-950/35 border border-indigo-400/25 p-2.5 space-y-1.5">
+                                                        <div className="text-[10.5px] font-black text-indigo-300">💡 이 리포트에 나온 어려운 용어 1초 뜻풀이</div>
+                                                        <div className="flex flex-wrap gap-1.5">
+                                                            {es.glossary.map((g: any, gIdx: number) => (
+                                                                <div key={gIdx} className="text-[11px] bg-black/50 border border-white/10 rounded-lg px-2.5 py-1 text-zinc-200 break-keep">
+                                                                    <strong className="text-cyan-300 mr-1">{g.term}</strong>
+                                                                    <span className="text-zinc-400">=</span> {g.meaning}
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {/* 5) 하단: 원문 애널리스트 문구 접기 + PDF/원문 조용한 링크 */}
+                                                <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+                                                    {br.summary_bullets && br.summary_bullets.length > 0 ? (
+                                                        <details className="text-[11px] text-zinc-400 flex-1 min-w-[200px]">
+                                                            <summary className="cursor-pointer hover:text-zinc-200 font-bold select-none">
+                                                                원문 애널리스트 문구 펼쳐보기 ({br.summary_bullets.length}줄)
+                                                            </summary>
+                                                            <ul className="space-y-1 pt-2 pl-2 text-[11px] text-zinc-400 leading-relaxed">
+                                                                {(br.summary_bullets || []).map((line: string, lIdx: number) => (
+                                                                    <li key={lIdx} className="flex items-start gap-1.5">
+                                                                        <span className="text-zinc-500 shrink-0">•</span>
+                                                                        <span>{decodeHtmlText(line)}</span>
+                                                                    </li>
+                                                                ))}
+                                                            </ul>
+                                                        </details>
+                                                    ) : <div />}
+
+                                                    <div className="flex items-center gap-2 shrink-0">
+                                                        {br.pdf_url && (
+                                                            <a href={br.pdf_url} target="_blank" rel="noopener noreferrer" className="text-[10.5px] text-amber-300/80 hover:text-amber-200 underline decoration-amber-400/50 transition-colors">
+                                                                📄 원문 PDF ↗
+                                                            </a>
+                                                        )}
+                                                        {br.naver_url && (
+                                                            <a href={br.naver_url} target="_blank" rel="noopener noreferrer" className="text-[10.5px] text-zinc-400 hover:text-zinc-200 underline decoration-zinc-600/60 transition-colors">
+                                                                네이버 상세 ↗
+                                                            </a>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="space-y-2.5">
+                                                <h5 className="text-sm sm:text-[15px] font-black text-white">&ldquo;{decodeHtmlText(br.title)}&rdquo;</h5>
+                                                {br.summary_bullets && br.summary_bullets.length > 0 && (
+                                                    <ul className="space-y-1.5 pt-1 text-xs text-gray-200 leading-relaxed font-medium">
+                                                        {(br.summary_bullets || []).map((line: string, lIdx: number) => (
+                                                            <li key={lIdx} className="flex items-start gap-2">
+                                                                <span className="text-amber-400 font-black shrink-0 mt-0.5">•</span>
+                                                                <span>{decodeHtmlText(line)}</span>
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                )}
+                                                <div className="flex items-center justify-end gap-2 pt-1">
+                                                    {br.pdf_url && (
+                                                        <a href={br.pdf_url} target="_blank" rel="noopener noreferrer" className="text-[11px] text-amber-300/80 hover:text-amber-200 underline">
+                                                            📄 원문 PDF ↗
+                                                        </a>
+                                                    )}
+                                                    {br.naver_url && (
+                                                        <a href={br.naver_url} target="_blank" rel="noopener noreferrer" className="text-[11px] text-zinc-400 hover:text-zinc-200 underline">
+                                                            상세 원문 ↗
+                                                        </a>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
                         </div>
                     ) : (
                         <div className="bg-black/45 border border-white/10 rounded-xl p-4 text-xs text-gray-200 space-y-1.5">
