@@ -2694,6 +2694,293 @@ def _build_drop_and_global_impact_intel(r: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _build_support_test_monitor(
+    price: float,
+    change_pct: float,
+    t_hist: Any,
+    technicals: Dict[str, Any],
+    flow: Optional[Dict[str, Any]] = None,
+    is_us: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """
+    최근 10거래일 실제 일봉(저가·종가·거래량)과 이동평균선(20일·50일·120일)·수급을 바탕으로
+    '바닥이 진짜 안 깨지고 버티는지(테스트 합격 / 채점 중 / 불합격 / 여유 구간)'를
+    추가 AI 비용 0원으로 실시간 자동 채점하는 초보자용 바닥 지지력 판독기입니다.
+    """
+    if not price or price <= 0:
+        return None
+
+    def _fmt(v: Optional[float]) -> str:
+        if v is None or v <= 0:
+            return "-"
+        return f"${v:,.2f}" if is_us else f"{int(round(v)):,}원"
+
+    ma20 = technicals.get("ma20")
+    ma50 = technicals.get("ma50")
+    ma120 = technicals.get("ma120")
+
+    low20 = None
+    high20 = None
+    recent_rows: List[Dict[str, float]] = []
+    avg_vol20 = None
+    last_vol = None
+
+    try:
+        if t_hist is not None and not getattr(t_hist, "empty", True) and len(t_hist) >= 5:
+            tail20 = t_hist.tail(20)
+            low20 = float(tail20["Low"].min())
+            high20 = float(tail20["High"].max())
+            if "Volume" in tail20.columns:
+                vols = tail20["Volume"].dropna()
+                if len(vols) >= 5:
+                    avg_vol20 = float(vols.mean())
+                    last_vol = float(vols.iloc[-1])
+            for _, row in t_hist.tail(10).iterrows():
+                try:
+                    recent_rows.append({
+                        "open": float(row["Open"]),
+                        "high": float(row["High"]),
+                        "low": float(row["Low"]),
+                        "close": float(row["Close"]),
+                    })
+                except Exception:
+                    pass
+    except Exception as e:
+        print(f"[SupportMonitor] hist parse error: {e}")
+
+    # 1) 바닥 후보선 정리 (초보자 쉬운 명칭 포함)
+    candidates: List[Dict[str, Any]] = []
+    if ma50 and ma50 > 0:
+        candidates.append({"key": "ma50", "name": "50일선", "easy_name": "최근 2달 반 평균가(50일선)", "price": float(ma50)})
+    if ma20 and ma20 > 0:
+        candidates.append({"key": "ma20", "name": "20일선", "easy_name": "최근 1달 평균가(20일선)", "price": float(ma20)})
+    if low20 and low20 > 0:
+        candidates.append({"key": "low20", "name": "최근 1달 최저가", "easy_name": "최근 한 달 최저 바닥가", "price": float(low20)})
+    if ma120 and ma120 > 0:
+        candidates.append({"key": "ma120", "name": "120일선", "easy_name": "최근 6개월 장기 생명선(120일선)", "price": float(ma120)})
+
+    if not candidates:
+        return None
+
+    # 현재가에서 가장 현실적으로 테스트 중인 핵심 바닥선 선택
+    # 우선순위: 50일선이 현재가 기준 -8% ~ +12% 안이면 중기 핵심 바닥선으로 우선 채택,
+    # 아니면 현재가 아래(-0.5% ~ +10%)에 가장 가까운 바닥선 -> 없으면 가장 가까운 후보선
+    key_floor = None
+    ma50_cand = next((c for c in candidates if c["key"] == "ma50"), None)
+    if ma50_cand:
+        g50 = (price - ma50_cand["price"]) / ma50_cand["price"] * 100
+        if -8.0 <= g50 <= 12.0:
+            key_floor = ma50_cand
+
+    if not key_floor:
+        below_or_near = [c for c in candidates if -4.0 <= ((price - c["price"]) / c["price"] * 100) <= 10.0]
+        if below_or_near:
+            key_floor = min(below_or_near, key=lambda c: abs(price - c["price"]))
+        else:
+            key_floor = min(candidates, key=lambda c: abs(price - c["price"]))
+
+    floor_p = float(key_floor["price"])
+    gap_pct = round((price - floor_p) / floor_p * 100, 2)
+
+    # 다음(2차) 예비 바닥선 선택
+    lower_cands = [c for c in candidates if c["price"] < floor_p * 0.985]
+    if lower_cands:
+        next_floor = max(lower_cands, key=lambda c: c["price"])
+    else:
+        next_floor = {
+            "key": "fallback_5pct",
+            "name": "2차 방어선(-5%)",
+            "easy_name": "바닥선 아래 -5% 2차 방어선",
+            "price": floor_p * 0.95,
+        }
+
+    # 합격 기준선(+1.8% 위 안착) / 불합격 경고선(-2.0% 아래 이탈)
+    confirm_p = floor_p * 1.018
+    break_p = floor_p * 0.980
+
+    # 2) 최근 10거래일 실제 바닥 테스트 채점 (터치 횟수, 방어 횟수, 밑꼬리 줍줍 횟수, 최근 이탈 횟수)
+    touch_count = 0
+    defend_count = 0
+    wick_rebound_days = 0
+    recent_crack_days = 0
+
+    for idx_r, row in enumerate(recent_rows):
+        lo = row["low"]
+        cl = row["close"]
+        if lo <= floor_p * 1.022 and lo >= floor_p * 0.94:
+            touch_count += 1
+            if cl >= floor_p * 0.990:
+                defend_count += 1
+        # 장중에 바닥선 근처(또는 살짝 아래)까지 내려갔다가 종가에 1.2% 이상 끌어올린 '밑꼬리 반발 매수'
+        if lo <= floor_p * 1.008 and cl >= floor_p * 0.992 and cl >= lo * 1.012:
+            wick_rebound_days += 1
+        # 최근 3거래일 중 바닥선 -1.5% 아래로 마감한 날
+        if idx_r >= max(0, len(recent_rows) - 3) and cl < floor_p * 0.985:
+            recent_crack_days += 1
+
+    # 3) 수급(큰손) 체크
+    f_today = flow.get("foreign_today") if isinstance(flow, dict) else None
+    o_today = flow.get("organ_today") if isinstance(flow, dict) else None
+    f_3d = flow.get("foreign_3d") if isinstance(flow, dict) else None
+    o_3d = flow.get("organ_3d") if isinstance(flow, dict) else None
+
+    if f_today is not None or o_today is not None:
+        ft = int(f_today or 0)
+        ot = int(o_today or 0)
+        if ft > 0 and ot > 0:
+            flow_ok = True
+            flow_state = "positive"
+            flow_text = f"외인 {ft:+,}주 · 기관 {ot:+,}주 동반 매수"
+            flow_easy = "큰손들이 바닥 근처에서 함께 사주고 있어 지지력이 든든합니다."
+        elif ft > 0 or ot > 0:
+            flow_ok = True
+            flow_state = "neutral"
+            buyer = "외국인" if ft > 0 else "기관"
+            flow_text = f"외인 {ft:+,}주 · 기관 {ot:+,}주 ({buyer} 유입)"
+            flow_easy = f"{buyer} 쪽에서 물량을 받아주며 하방을 방어하고 있습니다."
+        else:
+            flow_ok = False
+            flow_state = "negative"
+            flow_text = f"외인 {ft:+,}주 · 기관 {ot:+,}주 동반 매도"
+            flow_easy = "큰손들이 아직 물량을 내놓고 있어 바닥이 뚫리지 않는지 꼭 지켜봐야 합니다."
+    else:
+        # 미국주식 등 일별 주체 수급이 없는 경우 거래량 기반 수급 점검
+        vol_ratio = (last_vol / avg_vol20) if (last_vol and avg_vol20 and avg_vol20 > 0) else 1.0
+        if change_pct >= 0.3 and vol_ratio >= 1.1:
+            flow_ok = True
+            flow_state = "positive"
+            flow_text = f"반등 거래량 평소 대비 {vol_ratio:.1f}배 증가"
+            flow_easy = "바닥 부근에서 매수 거래량이 실리며 반등 힘이 확인됩니다."
+        elif change_pct <= -1.5 and vol_ratio >= 1.2:
+            flow_ok = False
+            flow_state = "negative"
+            flow_text = f"하락 거래량 평소 대비 {vol_ratio:.1f}배 증가"
+            flow_easy = "파는 거래량이 늘고 있어 하락세가 멈추는지 먼저 확인해야 합니다."
+        else:
+            flow_ok = True
+            flow_state = "neutral"
+            flow_text = f"거래량 평소 수준 ({vol_ratio:.1f}배)"
+            flow_easy = "과격한 투매 없이 매물을 소화하는 흐름입니다."
+
+    # 4) 4단계 신호등 최종 판정 (passed / testing / broken / safe_above)
+    double_dump_down = (flow_state == "negative" and change_pct < 0)
+
+    if gap_pct <= -2.0 or (gap_pct < -0.5 and change_pct <= -1.5) or (recent_crack_days >= 2 and gap_pct < -0.5):
+        status = "broken"
+        status_tone = "negative"
+        status_badge = "❌ 테스트 불합격 · 바닥 깨짐 주의"
+        status_short = "불합격 (바닥 이탈)"
+        one_liner = (
+            f"현재가({_fmt(price)})가 핵심 바닥선인 {key_floor['easy_name']}({_fmt(floor_p)}) 아래로 {abs(gap_pct):.1f}% 밀려 내려온 상태입니다. "
+            f"지금은 바닥이 뚫린 구간이므로 성급하게 물타기하거나 추격 매수하지 마시고, 다음 바닥선({next_floor['easy_name']} {_fmt(next_floor['price'])})에서 하락이 멈추는지 먼저 지켜보세요."
+        )
+        action_tip = f"물타기·신규 매수 보류 → {_fmt(confirm_p)} 위로 다시 회복하거나 다음 바닥({_fmt(next_floor['price'])}) 지지 확인 후 검토"
+    elif gap_pct > 4.0:
+        status = "safe_above"
+        status_tone = "safe"
+        status_badge = "🔵 여유 구간 · 바닥선보다 안정 위"
+        status_short = "여유 구간 (안전)"
+        one_liner = (
+            f"현재가({_fmt(price)})가 핵심 바닥선인 {key_floor['easy_name']}({_fmt(floor_p)})보다 +{gap_pct:.1f}% 위에 있어 당장 바닥이 깨질 걱정은 적습니다. "
+            f"다만 단기적으로 올라온 구간이므로 추격 매수보다 {_fmt(floor_p)}~{_fmt(confirm_p)} 부근 눌림목(잠깐 쉬어가는 세일 구간)을 노리는 것이 유리합니다."
+        )
+        action_tip = f"당장 바닥 이탈 위험 낮음 → 급등 추격 금지, {_fmt(floor_p)} 위 지지 유지 시 분할 보유"
+    elif gap_pct >= -0.3 and (defend_count >= 1 or wick_rebound_days >= 1) and (change_pct >= 0.3 or gap_pct >= 1.2) and not double_dump_down:
+        status = "passed"
+        status_tone = "positive"
+        status_badge = "✅ 테스트 합격 · 바닥 확인 후 반등"
+        status_short = "합격 (지지 성공)"
+        one_liner = (
+            f"최근 10거래일 동안 {key_floor['easy_name']}({_fmt(floor_p)}) 부근을 {max(touch_count, 1)}번 건드리고도 {max(defend_count, 1)}번 버텨낸 뒤, "
+            f"오늘 현재가({_fmt(price)}, {change_pct:+.2f}%)가 바닥 위에서 다시 고개를 들었습니다! "
+            f"1차 분할 매수를 검토할 수 있는 구간이며, {_fmt(break_p)} 아래로 다시 깨질 때만 방어(손절) 원칙을 지키세요."
+        )
+        action_tip = f"바닥 지지 확인 → 한 번에 몰빵 금지, 소액 분할 진입 + {_fmt(break_p)} 이탈 시 리스크 관리"
+    else:
+        status = "testing"
+        status_tone = "warning"
+        status_badge = "🟡 채점 중 · 바닥 힘겨루기"
+        status_short = "채점 중 (시험 구간)"
+        pos_desc = f"{gap_pct:+.1f}% 위치" if abs(gap_pct) >= 0.1 else "거의 딱 맞닿은 경계선"
+        one_liner = (
+            f"지금 현재가({_fmt(price)})가 핵심 바닥선인 {key_floor['easy_name']}({_fmt(floor_p)})의 {pos_desc}에서 "
+            f"'안 깨지고 버틸지' 얼음판을 밟아보듯 시험하는 중입니다. "
+            f"지금 당장 급하게 사기보다 {_fmt(confirm_p)} 위로 고개를 드는(합격)지, {_fmt(break_p)} 밑으로 뚫리는(불합격)지 하루이틀 지켜보시는 게 안전합니다."
+        )
+        action_tip = f"관망·지켜보기 → {_fmt(confirm_p)} 위 안착 시 합격 진입 / {_fmt(break_p)} 이탈 시 매수 보류"
+
+    # 5) 4개 자동 채점 항목 카드
+    if touch_count > 0:
+        c1_ok = defend_count >= max(1, touch_count - 1) and recent_crack_days == 0
+        c1_val = f"최근 10일 {touch_count}회 터치 · {defend_count}회 방어"
+        c1_note = "바닥선 근처를 건드려도 종가 기준 잘 버텨냈습니다." if c1_ok else "바닥선 부근에서 밀린 날이 있어 주의가 필요합니다."
+    else:
+        c1_ok = gap_pct >= 0
+        c1_val = "바닥선 위 안정 유지" if gap_pct >= 0 else "최근 바닥선 하회 구간"
+        c1_note = "최근 10일간 바닥선을 위협받지 않고 위에서 움직였습니다." if gap_pct >= 0 else "바닥선 아래로 내려와 재진입 여부를 확인해야 합니다."
+
+    c2_ok = wick_rebound_days >= 1
+    c2_val = f"밑꼬리 줍줍 {wick_rebound_days}회 포착" if wick_rebound_days > 0 else "뚜렷한 밑꼬리 대기 중"
+    c2_note = (
+        "장중에 바닥까지 눌렸을 때 누군가 밑에서 받아먹고 가격을 끌어올린 흔적이 확인됩니다."
+        if wick_rebound_days > 0
+        else "아직 바닥에서 강하게 치고 올라오는 저가 매수 흔적을 기다리는 중입니다."
+    )
+
+    c3_ok = change_pct >= 0.2 and gap_pct >= -0.3
+    c3_val = f"오늘 {change_pct:+.2f}% ({'고개 들기 시작' if c3_ok else ('바닥선 경계' if gap_pct >= -1.5 else '하방 압력')})"
+    c3_note = (
+        "바닥선 위에서 플러스로 고개를 들며 반등 신호를 보이고 있습니다."
+        if c3_ok
+        else "아직 확실한 반등 양봉이 나오지 않아 성급한 진입은 이릅니다."
+    )
+
+    checks = [
+        {"icon": "🧱", "label": "1. 바닥 방어 횟수", "passed": c1_ok, "value": c1_val, "easy_note": c1_note},
+        {"icon": "🧲", "label": "2. 밑꼬리(줍줍 흔적)", "passed": c2_ok, "value": c2_val, "easy_note": c2_note},
+        {"icon": "📈", "label": "3. 고개 들기(반등)", "passed": c3_ok, "value": c3_val, "easy_note": c3_note},
+        {"icon": "💰", "label": "4. 큰손(수급) 받쳐주기", "passed": flow_ok, "value": flow_text, "easy_note": flow_easy},
+    ]
+
+    # 6) 시각적 게이지 위치 계산 (0% = 불합격 경고선 이하, 50% = 핵심 바닥선, 100% = 합격 기준선 이상)
+    span_low = floor_p * 0.965
+    span_high = floor_p * 1.045
+    gauge_pct = round(max(4.0, min(96.0, (price - span_low) / (span_high - span_low) * 100)), 1)
+
+    return {
+        "status": status,
+        "status_tone": status_tone,
+        "status_badge": status_badge,
+        "status_short": status_short,
+        "key_floor_name": key_floor["name"],
+        "key_floor_easy_name": key_floor["easy_name"],
+        "key_floor_price": round(floor_p, 2),
+        "key_floor_str": _fmt(floor_p),
+        "next_floor_easy_name": next_floor["easy_name"],
+        "next_floor_str": _fmt(next_floor["price"]),
+        "confirm_rebound_price": round(confirm_p, 2),
+        "confirm_rebound_str": _fmt(confirm_p),
+        "break_warning_price": round(break_p, 2),
+        "break_warning_str": _fmt(break_p),
+        "current_price_str": _fmt(price),
+        "gap_pct": gap_pct,
+        "ma20_easy_str": _fmt(ma20),
+        "ma50_easy_str": _fmt(ma50),
+        "ma120_easy_str": _fmt(ma120),
+        "low20_str": _fmt(low20),
+        "high20_str": _fmt(high20),
+        "touch_count": touch_count,
+        "defend_count": defend_count,
+        "wick_rebound_days": wick_rebound_days,
+        "passed_checks": sum(1 for c in checks if c["passed"]),
+        "total_checks": len(checks),
+        "gauge_pct": gauge_pct,
+        "one_liner": one_liner,
+        "action_tip": action_tip,
+        "checks": checks,
+    }
+
+
 def _kr_report(code: str, fast_mode: bool = False) -> Optional[Dict[str, Any]]:
     base = requests.get(f"https://m.stock.naver.com/api/stock/{code}/basic", headers=HEADERS, timeout=6).json()
     integ = requests.get(f"https://m.stock.naver.com/api/stock/{code}/integration", headers=HEADERS, timeout=6).json()
@@ -2797,6 +3084,7 @@ def _kr_report(code: str, fast_mode: bool = False) -> Optional[Dict[str, Any]]:
             "ma20_gap": None, "ma50_gap": None, "ma120_gap": None,
             "trend_signal": "중립 횡보"
         }
+        t_hist = None
         try:
             import yfinance as yf
             import pandas as pd
@@ -2810,7 +3098,7 @@ def _kr_report(code: str, fast_mode: bool = False) -> Optional[Dict[str, Any]]:
 
             if not t_hist.empty and len(t_hist) >= 10:
                 c_series = t_hist["Close"]
-                cur_p = float(c_series.iloc[-1])
+                cur_p = float(price) if price and price > 0 else float(c_series.iloc[-1])
                 m20 = float(c_series.rolling(20).mean().iloc[-1]) if len(c_series) >= 20 else None
                 m50 = float(c_series.rolling(50).mean().iloc[-1]) if len(c_series) >= 50 else None
                 m120 = float(c_series.rolling(120).mean().iloc[-1]) if len(c_series) >= 120 else None
@@ -2836,7 +3124,7 @@ def _kr_report(code: str, fast_mode: bool = False) -> Optional[Dict[str, Any]]:
                     tech_out["trend_signal"] = "안정적 박스권 매물 소화"
         except Exception as e:
             print(f"[WatchlistResearch] technicals error {code}: {e}")
-        return tech_out
+        return tech_out, t_hist
 
     # 증권사 리포트 · 뉴스 · 재무제표 · 기술적 이평선 · DART 공시 5종을 병렬 수집하여 응답 속도 극대화
     with ThreadPoolExecutor(max_workers=5) as ex:
@@ -2849,8 +3137,23 @@ def _kr_report(code: str, fast_mode: bool = False) -> Optional[Dict[str, Any]]:
         broker_reports = fut_br.result()
         news = fut_news.result()
         business_summary, financial_table = fut_fin.result()
-        technicals = fut_tech.result()
+        technicals, t_hist = fut_tech.result()
         dart_disclosures = fut_dart.result()
+
+    flow_obj = {
+        "foreign_today": f_today, "organ_today": o_today, "individual_today": i_today,
+        "foreign_3d": f_sum3, "organ_3d": o_sum3,
+        "foreign_hold_ratio": foreign_ratio,
+        "unit": "주",
+    }
+    support_monitor = _build_support_test_monitor(
+        price=price,
+        change_pct=change_pct,
+        t_hist=t_hist,
+        technicals=technicals,
+        flow=flow_obj,
+        is_us=False,
+    )
 
     broker_reports_digest = _build_broker_reports_digest(stock_name_kr, broker_reports)
     dart_digest = _build_dart_disclosures_digest(stock_name_kr, dart_disclosures)
@@ -2903,12 +3206,7 @@ def _kr_report(code: str, fast_mode: bool = False) -> Optional[Dict[str, Any]]:
         "high52_str": _won(high52) if high52 else None,
         "low52_str": _won(low52) if low52 else None,
         "range_pos": range_pos,
-        "flow": {
-            "foreign_today": f_today, "organ_today": o_today, "individual_today": i_today,
-            "foreign_3d": f_sum3, "organ_3d": o_sum3,
-            "foreign_hold_ratio": foreign_ratio,
-            "unit": "주",
-        },
+        "flow": flow_obj,
         "consensus": {
             "target_mean": target_mean,
             "target_mean_str": target_mean_str,
@@ -2925,6 +3223,7 @@ def _kr_report(code: str, fast_mode: bool = False) -> Optional[Dict[str, Any]]:
         "business_summary": business_summary,
         "financial_table": financial_table,
         "technicals": technicals,
+        "support_monitor": support_monitor,
     }
 
 
@@ -2963,17 +3262,49 @@ def _us_report(ticker: str) -> Optional[Dict[str, Any]]:
         ]
     }
 
+    us_hist = None
+    m20_val = None
     m50 = info.get("fiftyDayAverage")
     m200 = info.get("twoHundredDayAverage")
+    try:
+        import pandas as pd
+        us_hist = t.history(period="6mo")
+        if us_hist is not None and not us_hist.empty and len(us_hist) >= 20:
+            c_s = us_hist["Close"]
+            m20_tmp = float(c_s.rolling(20).mean().iloc[-1])
+            if not pd.isna(m20_tmp):
+                m20_val = round(m20_tmp, 2)
+            if not m50 and len(c_s) >= 50:
+                m50_tmp = float(c_s.rolling(50).mean().iloc[-1])
+                if not pd.isna(m50_tmp):
+                    m50 = m50_tmp
+    except Exception as e:
+        print(f"[WatchlistResearch] US hist error {ticker}: {e}")
+
+    eff_m20 = m20_val if m20_val else (round(float(m50), 2) if m50 else None)
+    eff_m50 = round(float(m50), 2) if m50 else None
+    eff_m120 = round(float(m200), 2) if m200 else None
     technicals = {
-        "ma20": round(float(m50), 2) if m50 else None,
-        "ma50": round(float(m50), 2) if m50 else None,
-        "ma120": round(float(m200), 2) if m200 else None,
-        "ma20_gap": round((price - m50) / m50 * 100, 2) if m50 else None,
-        "ma50_gap": round((price - m50) / m50 * 100, 2) if m50 else None,
-        "ma120_gap": round((price - m200) / m200 * 100, 2) if m200 else None,
-        "trend_signal": "견고한 글로벌 우상향 추세"
+        "ma20": eff_m20,
+        "ma50": eff_m50,
+        "ma120": eff_m120,
+        "ma20_gap": round((price - eff_m20) / eff_m20 * 100, 2) if eff_m20 else None,
+        "ma50_gap": round((price - eff_m50) / eff_m50 * 100, 2) if eff_m50 else None,
+        "ma120_gap": round((price - eff_m120) / eff_m120 * 100, 2) if eff_m120 else None,
+        "trend_signal": (
+            "상승 정배열 (견고한 추세)"
+            if (eff_m20 and eff_m50 and price > eff_m20 > eff_m50)
+            else ("단기 20일선 눌림목 반등 시도" if (eff_m20 and price < eff_m20) else "안정적 박스권 매물 소화")
+        ),
     }
+    us_support_monitor = _build_support_test_monitor(
+        price=price,
+        change_pct=change_pct,
+        t_hist=us_hist,
+        technicals=technicals,
+        flow=None,
+        is_us=True,
+    )
 
     news = []
     try:
@@ -3047,6 +3378,7 @@ def _us_report(ticker: str) -> Optional[Dict[str, Any]]:
         "business_summary": business_summary,
         "financial_table": financial_table,
         "technicals": technicals,
+        "support_monitor": us_support_monitor,
     }
 
 

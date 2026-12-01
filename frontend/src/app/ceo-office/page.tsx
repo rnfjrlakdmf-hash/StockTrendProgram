@@ -3647,6 +3647,175 @@ type StockDetailTab = 'summary' | 'strategy' | 'dart' | 'fundamentals' | 'report
 
 export default function CeoOfficePage() {
 
+    const renderSupportTestMonitorCard = (sm: any, stockName?: string) => {
+        if (!sm || !sm.status_badge) return null;
+        const toneMap: Record<string, { border: string; bg: string; badge: string; pin: string }> = {
+            positive: {
+                border: 'border-emerald-400/50',
+                bg: 'from-emerald-950/45 via-slate-900/90 to-teal-950/35',
+                badge: 'bg-emerald-400 text-slate-950 border-emerald-300',
+                pin: 'bg-emerald-400 text-slate-950 border-emerald-200',
+            },
+            warning: {
+                border: 'border-amber-400/55',
+                bg: 'from-amber-950/40 via-slate-900/90 to-yellow-950/25',
+                badge: 'bg-amber-400 text-slate-950 border-amber-300',
+                pin: 'bg-amber-400 text-slate-950 border-amber-200',
+            },
+            negative: {
+                border: 'border-rose-500/55',
+                bg: 'from-rose-950/45 via-slate-900/90 to-red-950/30',
+                badge: 'bg-rose-500 text-white border-rose-300',
+                pin: 'bg-rose-500 text-white border-rose-200',
+            },
+            safe: {
+                border: 'border-sky-400/45',
+                bg: 'from-sky-950/40 via-slate-900/90 to-indigo-950/30',
+                badge: 'bg-sky-400 text-slate-950 border-sky-300',
+                pin: 'bg-sky-400 text-slate-950 border-sky-200',
+            },
+        };
+        const st = toneMap[sm.status_tone] || toneMap.warning;
+        const gaugePct = Math.max(4, Math.min(96, Number(sm.gauge_pct ?? 50)));
+        const checks: any[] = Array.isArray(sm.checks) ? sm.checks : [];
+
+        return (
+            <div className={`bg-gradient-to-br ${st.bg} border-2 ${st.border} rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xl`}>
+                {/* 상단 헤더 & 신호등 배지 */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-base">🛡️</span>
+                        <div>
+                            <div className="text-xs sm:text-sm font-black text-white">
+                                {stockName ? `${stockName} ` : ''}바닥 지지력 실시간 판독기
+                            </div>
+                            <div className="text-[10.5px] text-zinc-400 font-medium">
+                                최근 10일 일봉·이평선·수급 자동 채점 (바닥이 안 깨지고 버티는지 1초 확인)
+                            </div>
+                        </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`px-3 py-1 rounded-full border text-xs font-black shadow-sm ${st.badge}`}>
+                            {sm.status_badge}
+                        </span>
+                        <span className="px-2 py-1 rounded-full bg-black/50 border border-white/15 text-[11px] font-black text-zinc-200 font-mono">
+                            통과 {sm.passed_checks ?? 0}/{sm.total_checks ?? 4}
+                        </span>
+                    </div>
+                </div>
+
+                {/* 시각적 3구간 바닥 시험 눈금 바 (불합격 ← 바닥선 → 합격) */}
+                <div className="bg-black/45 border border-white/10 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="text-zinc-300">
+                            🎯 기준 바닥선: <strong className="text-amber-300">{sm.key_floor_easy_name} ({sm.key_floor_str})</strong>
+                        </span>
+                        <span className="font-mono text-zinc-300">
+                            현재가 <strong className="text-white">{sm.current_price_str}</strong>{' '}
+                            <span className={(sm.gap_pct || 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                                ({(sm.gap_pct || 0) >= 0 ? '+' : ''}{sm.gap_pct}%)
+                            </span>
+                        </span>
+                    </div>
+
+                    {/* 눈금 바 + 현재가 핀 */}
+                    <div className="relative pt-7 pb-1">
+                        <div
+                            className="absolute top-0 -translate-x-1/2 z-10 flex flex-col items-center transition-all duration-300"
+                            style={{ left: `${gaugePct}%` }}
+                        >
+                            <span className={`px-2 py-0.5 rounded-md border text-[10px] font-black whitespace-nowrap shadow-md ${st.pin}`}>
+                                👉 현재가 {sm.current_price_str}
+                            </span>
+                            <div className="w-0.5 h-2 bg-white/80" />
+                        </div>
+                        <div className="h-3 rounded-full overflow-hidden flex border border-white/15 bg-black/60">
+                            <div className="w-[34%] bg-gradient-to-r from-rose-600/80 to-rose-500/60" title="불합격(바닥 깨짐) 구간" />
+                            <div className="w-[32%] bg-gradient-to-r from-amber-500/75 to-yellow-400/75" title="채점 중(바닥 힘겨루기) 구간" />
+                            <div className="w-[34%] bg-gradient-to-r from-emerald-500/75 to-emerald-400/90" title="합격(바닥 확인·반등) 구간" />
+                        </div>
+                        <div className="grid grid-cols-3 gap-1 mt-1.5 text-[10.5px]">
+                            <div className="text-left">
+                                <div className="font-black text-rose-300">🚨 불합격 경고선</div>
+                                <div className="font-mono font-bold text-rose-200">{sm.break_warning_str}</div>
+                                <div className="text-[9.5px] text-zinc-400">아래로 밀리면 바닥 깨짐</div>
+                            </div>
+                            <div className="text-center">
+                                <div className="font-black text-amber-300">🛡️ 핵심 바닥선</div>
+                                <div className="font-mono font-bold text-amber-200">{sm.key_floor_str}</div>
+                                <div className="text-[9.5px] text-zinc-400">{sm.key_floor_name} 기준</div>
+                            </div>
+                            <div className="text-right">
+                                <div className="font-black text-emerald-300">✅ 합격 기준선</div>
+                                <div className="font-mono font-bold text-emerald-200">{sm.confirm_rebound_str}</div>
+                                <div className="text-[9.5px] text-zinc-400">위로 안착 시 반등 합격</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* 초보자 1초 쉬운 해설 + 1줄 행동 가이드 */}
+                <div className="bg-black/50 border-l-4 border-amber-400 rounded-xl p-3 space-y-1.5">
+                    <p className="text-xs sm:text-[13px] text-zinc-100 leading-relaxed font-semibold break-keep">
+                        {sm.one_liner}
+                    </p>
+                    {sm.action_tip && (
+                        <div className="text-[11px] font-black text-amber-300 pt-1 border-t border-white/10">
+                            🎯 1초 대응 가이드: <span className="text-white font-bold">{sm.action_tip}</span>
+                        </div>
+                    )}
+                </div>
+
+                {/* 4대 자동 채점 체크표 */}
+                {checks.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                        {checks.map((ck: any, idx: number) => (
+                            <div
+                                key={idx}
+                                className={`rounded-xl border p-2.5 space-y-1 ${
+                                    ck.passed
+                                        ? 'bg-emerald-950/30 border-emerald-500/35'
+                                        : 'bg-rose-950/25 border-rose-500/30'
+                                }`}
+                            >
+                                <div className="flex items-center justify-between gap-1 text-[10.5px] font-black">
+                                    <span className="text-zinc-200">{ck.icon} {ck.label}</span>
+                                    <span className={ck.passed ? 'text-emerald-300' : 'text-amber-300'}>
+                                        {ck.passed ? '✅ 통과' : '⚠️ 주의'}
+                                    </span>
+                                </div>
+                                <div className="text-[11.5px] font-bold text-white font-mono leading-snug">
+                                    {ck.value}
+                                </div>
+                                <p className="text-[10.5px] text-zinc-300 leading-snug break-keep">
+                                    {ck.easy_note}
+                                </p>
+                            </div>
+                        ))}
+                    </div>
+                )}
+
+                {/* 초보자 이평선 1초 참고표 */}
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-[10.5px] text-zinc-300">
+                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10">
+                        20일선(최근 1달 평균가): <strong className="text-white font-mono">{sm.ma20_easy_str}</strong>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10">
+                        50일선(2달 반 바닥선): <strong className="text-white font-mono">{sm.ma50_easy_str}</strong>
+                    </span>
+                    {sm.low20_str && sm.low20_str !== '-' && (
+                        <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10">
+                            최근 1달 최저가: <strong className="text-sky-300 font-mono">{sm.low20_str}</strong>
+                        </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10">
+                        다음 2차 바닥: <strong className="text-rose-300 font-mono">{sm.next_floor_str}</strong>
+                    </span>
+                </div>
+            </div>
+        );
+    };
+
     const renderResearchDetailPanels = (r: any, currentCapital: number, passedAudit?: StockRiskDiagnostic) => {
         const isKr = r.category === 'kr_stock';
         const bizSummary: string[] = r.business_summary || [];
@@ -3743,6 +3912,8 @@ export default function CeoOfficePage() {
             }
             return parts.join(' ');
         })();
+
+        const supportMonitorCard = renderSupportTestMonitorCard(r.support_monitor, r.stock_name);
 
         // ── [섹션 A] 오늘 왜 오르나요/떨어지나요? (실시간 3초 해답) ──
         const liveDiagSection = liveDiag ? (
@@ -4864,6 +5035,7 @@ export default function CeoOfficePage() {
                 {activeDetailTab === 'summary' && (
                     <div className="space-y-3.5">
                         {liveDiagSection}
+                        {supportMonitorCard}
 
                         <div className="bg-gradient-to-br from-rose-950/25 via-slate-900/90 to-zinc-950 border border-rose-500/35 rounded-2xl p-3.5 sm:p-4 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4960,7 +5132,12 @@ export default function CeoOfficePage() {
                     </div>
                 )}
 
-                {activeDetailTab === 'strategy' && strategySection}
+                {activeDetailTab === 'strategy' && (
+                    <div className="space-y-4">
+                        {supportMonitorCard}
+                        {strategySection}
+                    </div>
+                )}
                 {activeDetailTab === 'dart' && dartSection}
                 {activeDetailTab === 'fundamentals' && fundamentalsSection}
                 {activeDetailTab === 'reports' && reportsSection}
@@ -4968,6 +5145,7 @@ export default function CeoOfficePage() {
                 {showAll && (
                     <div className="space-y-4">
                         {liveDiagSection}
+                        {supportMonitorCard}
                         {flowSection}
                         {goodWarnSection}
                         {strategySection}
@@ -10278,6 +10456,9 @@ export default function CeoOfficePage() {
                                                     )}
                                                 </div>
 
+                                                {/* 🛡️ 실시간 바닥 지지력 판독기 (신호등 + 3구간 눈금 바 + 4대 자동 채점) */}
+                                                {liveMeeting.support_monitor && renderSupportTestMonitorCard(liveMeeting.support_monitor, liveMeeting.target_name)}
+
                                                 {/* B. 💮 최종 의결안 & 대표님 질문 3초 직답 + 새롭게 도출된 핵심 통찰 */}
                                                 <div className={`bg-gradient-to-br ${resBannerCls} border-2 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4`}>
                                                     <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/15">
@@ -10454,6 +10635,29 @@ export default function CeoOfficePage() {
                                                             );
                                                         })}
                                                     </div>
+
+                                                    {/* 📖 오늘 회의에 나온 어려운 주식 용어 1초 뜻풀이 */}
+                                                    {Array.isArray(liveMeeting.glossary) && liveMeeting.glossary.length > 0 && (
+                                                        <div className="bg-gradient-to-br from-sky-950/35 via-slate-900/80 to-indigo-950/35 border border-sky-400/35 rounded-2xl p-4 space-y-2.5">
+                                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                <div className="text-xs sm:text-sm font-black text-sky-200 flex items-center gap-1.5">
+                                                                    <span>📖</span>
+                                                                    <span>오늘 회의 어려운 주식 용어 1초 뜻풀이 (초보자 맞춤 사전)</span>
+                                                                </div>
+                                                                <span className="text-[10.5px] text-sky-300/80 font-bold">
+                                                                    방금 임원들이 언급한 핵심 용어만 골라 정리
+                                                                </span>
+                                                            </div>
+                                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                                {liveMeeting.glossary.map((g: any, gIdx: number) => (
+                                                                    <div key={gIdx} className="bg-black/45 border border-white/10 rounded-xl p-3 space-y-1">
+                                                                        <div className="text-xs font-black text-amber-300">📌 {g.term}</div>
+                                                                        <p className="text-[11.5px] text-zinc-200 leading-relaxed break-keep">{g.meaning}</p>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
 
                                                     {/* E. 🎤 대표이사 추가 반론·질문 개입 (2차 속개 회의!) */}
                                                     <div className="pt-4 border-t border-white/15 space-y-2.5">

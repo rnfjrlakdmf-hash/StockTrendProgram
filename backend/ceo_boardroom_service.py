@@ -264,6 +264,23 @@ def _gather_live_meeting_facts(target: str) -> Dict[str, Any]:
     ma50_val = tech.get("ma50")
     ma50_str = (f"{int(round(ma50_val)):,}원" if stock_report.get("category") == "kr_stock" else f"${ma50_val:,.2f}") if ma50_val else "-"
     top_disc_title = discs[0].get("title") if discs else (f"증권사 리포트 {len(brs)}건" if brs else "특이 공시 없음")
+    support_monitor = stock_report.get("support_monitor")
+
+    if isinstance(support_monitor, dict) and support_monitor.get("status_short"):
+        sm_tone = support_monitor.get("status_tone")
+        card4 = {
+            "label": "🛡️ 바닥 지지력 판독",
+            "value": support_monitor.get("status_short"),
+            "sub": f"{support_monitor.get('key_floor_name')} {support_monitor.get('key_floor_str')} · 체크 {support_monitor.get('passed_checks')}/{support_monitor.get('total_checks')}",
+            "tone": "positive" if sm_tone in ("positive", "safe") else ("negative" if sm_tone == "negative" else "neutral"),
+        }
+    else:
+        card4 = {
+            "label": "50일선 · 최신 공시",
+            "value": f"50일선 {ma50_str}",
+            "sub": f"{tech.get('trend_signal') or ''} · {top_disc_title[:18]}",
+            "tone": "neutral",
+        }
 
     return {
         "mode": "stock",
@@ -271,6 +288,7 @@ def _gather_live_meeting_facts(target: str) -> Dict[str, Any]:
         "target_code": stock_report.get("stock_code") or resolved,
         "macro": macro,
         "stock_report": stock_report,
+        "support_monitor": support_monitor,
         "fact_cards": [
             {
                 "label": "실시간 현재가",
@@ -290,12 +308,7 @@ def _gather_live_meeting_facts(target: str) -> Dict[str, Any]:
                 "sub": flow_sub,
                 "tone": flow_tone,
             },
-            {
-                "label": "50일선 · 최신 공시",
-                "value": f"50일선 {ma50_str}",
-                "sub": f"{tech.get('trend_signal') or ''} · {top_disc_title[:18]}",
-                "tone": "neutral",
-            },
+            card4,
         ],
     }
 
@@ -469,16 +482,32 @@ def _build_facts_prompt_text(
             h_lines.append(f"- 실제 분할 매수 기록: {p_desc}")
         holding_block = "\n\n[💼 대표이사 실제 보유 포지션 — 반드시 이 평단가·수익률 기준으로 보유자 맞춤 토론을 진행하세요!]\n" + "\n".join(h_lines)
 
+    sm = rep.get("support_monitor") or facts.get("support_monitor")
+    support_block = ""
+    if isinstance(sm, dict) and sm.get("status_badge"):
+        chk_lines = [
+            f"  * {c.get('label')}: {c.get('value')} ({'통과' if c.get('passed') else '주의'})"
+            for c in (sm.get("checks") or [])
+        ]
+        support_block = (
+            f"\n\n[🛡️ 바닥 지지력 실시간 판독기 자동 채점 결과 — 김도현 상무·최서연 CRO가 반드시 참고하세요!]\n"
+            f"- 현재 판정: {sm.get('status_badge')} (통과 {sm.get('passed_checks')}/{sm.get('total_checks')}개)\n"
+            f"- 핵심 바닥선: {sm.get('key_floor_easy_name')} {sm.get('key_floor_str')} (현재가 대비 {sm.get('gap_pct'):+.2f}%)\n"
+            f"- ✅ 합격 기준선(이 가격 위로 올라서면 바닥 지지 확정): {sm.get('confirm_rebound_str')}\n"
+            f"- 🚨 불합격 경고선(이 가격 아래로 밀리면 바닥 깨짐): {sm.get('break_warning_str')} (다음 바닥: {sm.get('next_floor_easy_name')} {sm.get('next_floor_str')})\n"
+            + "\n".join(chk_lines)
+        )
+
     return f"""[회의 대상 종목] {rep.get('stock_name')} ({rep.get('stock_code')}, {'국내주식' if rep.get('category') == 'kr_stock' else '미국주식'})
-[대표이사 실전 투자 기준금] {capital_krw:,}원{holding_block}
+[대표이사 실전 투자 기준금] {capital_krw:,}원{holding_block}{support_block}
 [실시간 시세·밸류에이션]
 - 현재가: {rep.get('price_str')} (등락률 {rep.get('change_pct'):+.2f}%, 거래대금 {rep.get('trading_value') or '-'})
 - 시가총액: {rep.get('market_cap') or '-'} | PER: {rep.get('per')}배 | PBR: {rep.get('pbr')}배 | EPS: {rep.get('eps')}
 - 52주 범위: {rep.get('low52_str')} ~ {rep.get('high52_str')} (현재 하단 대비 {rep.get('range_pos')}%)
 - 증권사 평균 목표가: {cons.get('target_mean_str')} (현재가 대비 {cons.get('upside_pct')}% 상승여력)
 
-[기술적 이동평균선 & 수급]
-- 20일선: {tech.get('ma20')} (괴리 {tech.get('ma20_gap')}%) | 50일선: {tech.get('ma50')} (괴리 {tech.get('ma50_gap')}%) | 120일선: {tech.get('ma120')} (괴리 {tech.get('ma120_gap')}%) | 추세: {tech.get('trend_signal')}
+[기술적 이동평균선(사람들 평균 본전가) & 수급]
+- 20일선(최근 1달 평균가): {tech.get('ma20')} (현재가와 차이 {tech.get('ma20_gap')}%) | 50일선(최근 2달 반 중기 바닥선): {tech.get('ma50')} (현재가와 차이 {tech.get('ma50_gap')}%) | 120일선(최근 6개월 장기 생명선): {tech.get('ma120')} (현재가와 차이 {tech.get('ma120_gap')}%) | 추세: {tech.get('trend_signal')}
 - 오늘 수급: 외국인 {fl.get('foreign_today')}주 | 기관 {fl.get('organ_today')}주 | 개인 {fl.get('individual_today')}주
 - 최근 3일 합계: 외국인 {fl.get('foreign_3d')}주 | 기관 {fl.get('organ_3d')}주 | 외국인 보유율: {fl.get('foreign_hold_ratio')}
 
@@ -558,7 +587,7 @@ def run_live_executive_meeting(
         }
 
     hold_key = f"_b{round(user_holding['avg_buy_price'], 2)}_q{round(user_holding['holding_qty'], 2)}" if user_holding else ""
-    cache_key = f"{today_str}_{t_code}_{int(capital_krw)}{hold_key}"
+    cache_key = f"v2_{today_str}_{t_code}_{int(capital_krw)}{hold_key}"
 
     if not is_followup and not eff_question and not force_refresh:
         cached = _load_meeting_cache().get(cache_key)
@@ -631,7 +660,18 @@ def run_live_executive_meeting(
 [필수 회의 규칙 — 매우 중요!]
 1. **진짜 찬반 충돌 구현**: 데이터가 엇갈릴 때(예: 대형 호재 공시 + 당일 외인/기관 대량 매도, 또는 단기 +5% 이상 급등, 또는 증권사 목표가 격차 50% 이상)는 **절대 만장일치로 끝내지 마세요!** 표결도 실제 논리에 따라 `buy`, `conditional`, `hold`, `avoid`로 자연스럽게 갈려야 합니다.
 2. **Round 2는 반드시 실명 반박 티키타카**: Round 2 발언자들은 반드시 앞선 임원의 이름을 직접 부르며("박 부사장님, 자사주 소각 호재는 인정하지만 오늘 외인이 -22만주 팔고 있지 않습니까?", "최 상무님 우려를 반영해 시초가 추격은 접고 15,800원 눌림목으로 낮추면 어떻습니까?") 실제 회의장처럼 주고받으세요.
-3. **쉬운 일상 우리말 필수**: 어려운 전문용어(YoY, OPM, 컨센서스, 레버리지, 드롭액 등)를 쓰더라도 바로 뒤에 쉬운 우리말 뜻을 붙이거나 아예 쉬운 말로 풀어 쓰세요.
+3. **주식 초보자도 3초 만에 이해하는 아주 쉬운 일상 우리말 필수 (매우 중요!)**:
+   - 절대 어려운 주식 은어나 영어 약어만 툭 던지지 마세요!
+   - 특히 이동평균선·차트·수급 용어를 쓸 때는 반드시 아래처럼 쉬운 말로 풀어서 말하세요:
+     * `20일선` → **"최근 한 달 평균 가격(20일선)"**
+     * `50일선` → **"최근 두 달 반 바닥선(50일선)"**
+     * `120일선` → **"최근 6개월 장기 바닥선(120일선)"**
+     * `괴리율 -4%` → **"한 달 평균 가격보다 4% 싸진 상태"**
+     * `눌림목` → **"잠깐 쉬어가는 세일 구간(눌림목)"**
+     * `지지력 테스트` → **"바닥이 안 깨지고 버틸지 시험하는 중"**
+     * `순매도 / 순매수` → **"팔아치우는 중 / 쓸어 담는 중"**
+     * `PER / PBR / OPM / 컨센서스 / 모멘텀` 등도 쓰더라도 바로 괄호나 쉬운 말로 풀어 설명하세요.
+   - 또한 현재가와 이평선 가격을 비교할 때 **숫자의 위/아래 방향을 정확히 검증**해서 말하세요 (예: 현재가 10,000원이 50일선 10,011원보다 11원 아래면 "바로 위"가 아니라 "딱 맞닿은 경계선"이라고 정확히 표현!).
 4. **대표님 투자 기준금({capital_krw:,}원) 반영**: 최종 행동 지침에는 대표님 기준금({capital_krw:,}원)으로 실제로 몇 주를 얼마 구간에서 살지, 손절가는 얼마인지 현실적인 숫자를 담아주세요.{holding_prompt_rule}
 6. 반드시 아래 JSON 형식으로만 응답하세요:
 {{
@@ -726,6 +766,11 @@ def run_live_executive_meeting(
     "이번 찬반 토론을 통해 새롭게 도출된 교차 통찰 1 (단순 뉴스 나열 금지, 서로 다른 데이터 충돌에서 나온 실전 결론)",
     "이번 찬반 토론을 통해 새롭게 도출된 교차 통찰 2",
     "이번 찬반 토론을 통해 새롭게 도출된 교차 통찰 3"
+  ],
+  "glossary": [
+    {{"term": "이번 회의 발언에 실제로 나온 어려운 주식 용어 1 (예: 50일선 (바닥선))", "meaning": "주식 초보 대표님이 1초 만에 이해할 수 있는 아주 쉬운 일상 비유 뜻풀이 (1문장)"}},
+    {{"term": "어려운 주식 용어 2 (예: 지지력 테스트)", "meaning": "쉬운 1문장 뜻풀이"}},
+    {{"term": "어려운 주식 용어 3 (예: 눌림목 / 순매도 / PER 등)", "meaning": "쉬운 1문장 뜻풀이"}}
   ],
   "resolution": {{
     "verdict_type": "buy | conditional | hold | avoid",
@@ -823,6 +868,48 @@ def run_live_executive_meeting(
     else:
         ai_ok = True
 
+    # 📖 오늘 회의에 나온 어려운 주식 용어 1초 뜻풀이 자동 정리 (AI 생성 + 핵심 용어 자동 보강)
+    raw_gloss = meeting_obj.get("glossary") or []
+    glossary_clean: List[Dict[str, str]] = []
+    seen_terms = set()
+    for g in raw_gloss:
+        if isinstance(g, dict) and g.get("term") and g.get("meaning"):
+            t_str = str(g["term"]).strip()[:36]
+            m_str = str(g["meaning"]).strip()[:130]
+            t_key = t_str.replace(" ", "").lower()
+            if t_key and t_key not in seen_terms:
+                seen_terms.add(t_key)
+                glossary_clean.append({"term": t_str, "meaning": m_str})
+        if len(glossary_clean) >= 5:
+            break
+
+    all_talk_txt = " ".join([
+        str(meeting_obj.get("meeting_title") or ""),
+        str((meeting_obj.get("resolution") or {}).get("ceo_direct_answer") or ""),
+        " ".join(
+            str(t.get("message") or "")
+            for rd in (meeting_obj.get("rounds") or [])
+            for t in (rd.get("turns") or [])
+        ),
+    ])
+    builtin_gloss = [
+        ("20일선", "20일선 (한 달 평균가)", "최근 약 한 달 동안 이 주식을 산 사람들의 평균 본전 가격입니다."),
+        ("50일선", "50일선 (두 달 반 바닥선)", "최근 두 달 반 동안 산 사람들의 평균 가격으로, 주가가 떨어질 때 버텨주는 바닥 쿠션 역할을 자주 합니다."),
+        ("120일선", "120일선 (6개월 생명선)", "최근 반년 동안 산 사람들의 평균 가격으로, 장기 추세가 살아있는지 가늠하는 기준선입니다."),
+        ("지지", "지지력 테스트 (바닥 시험)", "얼음판을 발로 톡톡 밟아보듯, 주가가 바닥선까지 내려왔을 때 안 깨지고 버티는지 시험해 보는 과정입니다."),
+        ("눌림목", "눌림목 (잠깐 쉬는 세일 구간)", "오르던 주가가 잠깐 숨을 고르며 살짝 내려온 구간을 말합니다."),
+        ("괴리율", "괴리율 (평균가와 가격 차이)", "현재 주가가 평균 가격(이평선)보다 몇 % 위나 아래에 떨어져 있는지를 보여주는 숫자입니다."),
+        ("순매도", "순매도 (큰손이 팔아치움)", "외국인이나 기관이 산 물량보다 판 물량이 훨씬 많아 주가를 아래로 누르는 상태입니다."),
+        ("PER", "PER (본전 회수 기간)", "회사가 지금처럼 돈을 벌 때 주가만큼 버는 데 몇 년 걸리는지 보여주며, 숫자가 낮을수록 저렴한 편입니다."),
+        ("PBR", "PBR (자산 대비 주가)", "회사가 가진 순자산(건물·현금 등)과 주가를 비교한 수치로, 1배 이하면 재산가치보다 싸다는 뜻입니다."),
+    ]
+    for kw, label, desc in builtin_gloss:
+        if len(glossary_clean) >= 4:
+            break
+        if kw in all_talk_txt and not any(kw.lower() in s for s in seen_terms):
+            seen_terms.add(kw.lower())
+            glossary_clean.append({"term": label, "meaning": desc})
+
     final_meeting = {
         "meeting_id": f"M-{now_kst.strftime('%Y%m%d-%H%M%S')}",
         "meeting_no": f"제{now_kst.strftime('%Y%m%d')}-{'속개' if is_followup else '심의'}호",
@@ -834,12 +921,14 @@ def run_live_executive_meeting(
         "is_followup": is_followup,
         "capital_krw": capital_krw,
         "user_holding": user_holding,
+        "support_monitor": facts.get("support_monitor"),
         "fact_cards": fact_cards,
         "meeting_title": meeting_obj.get("meeting_title") or f"[{t_name}] 5인 임원 실시간 투자심의위원회",
         "agenda_summary": meeting_obj.get("agenda_summary") or "",
         "rounds": meeting_obj.get("rounds") or [],
         "votes": meeting_obj.get("votes") or [],
         "new_insights": meeting_obj.get("new_insights") or [],
+        "glossary": glossary_clean,
         "resolution": meeting_obj.get("resolution") or {},
         "source": "live_gemini_boardroom" if ai_ok else "fallback",
         "cached": False,
