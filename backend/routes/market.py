@@ -8277,11 +8277,16 @@ def post_ceo_office_live_meeting(
     대표이사의 직접 질문을 바탕으로 1차 입장 발표 → 2차 실명 반박 격론 → 4인 공개 표결 → 최종 결의안을 실시간 도출합니다.
     """
     from ceo_boardroom_service import run_live_executive_meeting
+    raw_buy = payload.get("avg_buy_price")
+    raw_qty = payload.get("holding_qty")
     return run_live_executive_meeting(
         target=str(payload.get("target") or ""),
         ceo_question=str(payload.get("ceo_question") or ""),
         capital_krw=int(payload.get("capital_krw") or 100000),
         previous_meeting=payload.get("previous_meeting") if isinstance(payload.get("previous_meeting"), dict) else None,
         force_refresh=bool(payload.get("force_refresh", False)),
+        avg_buy_price=float(raw_buy) if raw_buy not in (None, "", 0, "0") else None,
+        holding_qty=float(raw_qty) if raw_qty not in (None, "", 0, "0") else None,
+        purchases=payload.get("purchases") if isinstance(payload.get("purchases"), list) else None,
     )
 

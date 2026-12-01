@@ -5113,27 +5113,177 @@ export default function CeoOfficePage() {
             .replace(/&gt;/g, '>');
     };
 
-    // 🏛️ [NEW] 실시간 5인 임원 투자심의위원회 (실제 찬반 격론·표결·속개 회의) 상태
+    // 🏛️ [NEW] 실시간 5인 임원 투자심의위원회 (실제 찬반 격론·표결·속개 회의 + 내 관심종목/매입가 연동) 상태
     const [liveMeetingTarget, setLiveMeetingTarget] = useState<string>('');
     const [liveMeetingQuestion, setLiveMeetingQuestion] = useState<string>('');
     const [liveMeetingFollowup, setLiveMeetingFollowup] = useState<string>('');
+    const [liveMeetingBuyPrice, setLiveMeetingBuyPrice] = useState<string>('');
+    const [liveMeetingQty, setLiveMeetingQty] = useState<string>('');
+    const [liveMeetingPurchases, setLiveMeetingPurchases] = useState<any[]>([]);
+    const [myWatchlistItems, setMyWatchlistItems] = useState<any[]>([]);
+    const [myWatchlistLoading, setMyWatchlistLoading] = useState<boolean>(false);
+    const [savedBoardroomHoldings, setSavedBoardroomHoldings] = useState<Record<string, { buyPrice: string; qty: string }>>({});
     const [liveMeeting, setLiveMeeting] = useState<any | null>(null);
     const [liveMeetingHistory, setLiveMeetingHistory] = useState<any[]>([]);
     const [liveMeetingLoading, setLiveMeetingLoading] = useState<boolean>(false);
     const [liveMeetingStage, setLiveMeetingStage] = useState<number>(1);
     const [liveMeetingError, setLiveMeetingError] = useState<string>('');
 
+    const normalizeWatchSym = (sym?: string | null) =>
+        String(sym || '').replace(/\.(KS|KQ|O)$/i, '').trim().toUpperCase();
+
+    const extractWatchlistHolding = useCallback((item: any) => {
+        const cleanSym = normalizeWatchSym(item?.symbol || item?.stock_code || item?.name);
+        const purchasesArr = Array.isArray(item?.purchases) ? item.purchases : [];
+        let avgPrice = 0;
+        let totalQty = 0;
+
+        if (purchasesArr.length > 0) {
+            let costSum = 0;
+            let qtySum = 0;
+            purchasesArr.forEach((p: any) => {
+                const bp = Number(p?.buy_price || 0);
+                const qt = Number(p?.quantity || 0);
+                if (bp > 0 && qt > 0) {
+                    costSum += bp * qt;
+                    qtySum += qt;
+                }
+            });
+            if (qtySum > 0) {
+                avgPrice = costSum / qtySum;
+                totalQty = qtySum;
+            }
+        }
+        if (avgPrice <= 0 && Number(item?.added_price || 0) > 0) {
+            avgPrice = Number(item.added_price);
+            totalQty = Number(item?.quantity || 0);
+        }
+        const saved = savedBoardroomHoldings[cleanSym];
+        if (avgPrice <= 0 && saved && Number(saved.buyPrice || 0) > 0) {
+            avgPrice = Number(saved.buyPrice);
+            totalQty = Number(saved.qty || 0);
+        }
+        return {
+            cleanSym,
+            avgPrice,
+            totalQty,
+            purchases: purchasesArr,
+        };
+    }, [savedBoardroomHoldings]);
+
+    const fetchMyWatchlistForBoardroom = useCallback(async () => {
+        if (typeof window !== 'undefined') {
+            try {
+                const savedRaw = localStorage.getItem('ceo_boardroom_my_holdings_v1');
+                if (savedRaw) {
+                    const parsedSaved = JSON.parse(savedRaw);
+                    if (parsedSaved && typeof parsedSaved === 'object') setSavedBoardroomHoldings(parsedSaved);
+                }
+                const cachedRaw = localStorage.getItem('cached_watchlist');
+                if (cachedRaw) {
+                    const cachedArr = JSON.parse(cachedRaw);
+                    if (Array.isArray(cachedArr) && cachedArr.length > 0) {
+                        setMyWatchlistItems(cachedArr);
+                    }
+                }
+            } catch (e) {}
+        }
+        const uid = user?.id || (user as any)?.uid || '';
+        if (!uid) return;
+        setMyWatchlistLoading(true);
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/watchlist`, {
+                cache: 'no-store',
+                headers: { 'X-User-ID': uid },
+            });
+            if (res.ok) {
+                const json = await res.json();
+                if (json?.status === 'success' && Array.isArray(json.data)) {
+                    const normalized = json.data.map((it: any) =>
+                        typeof it === 'string' ? { symbol: it, name: it } : it
+                    );
+                    setMyWatchlistItems(normalized);
+                    try {
+                        if (normalized.length > 0) {
+                            localStorage.setItem('cached_watchlist', JSON.stringify(normalized));
+                        }
+                    } catch (e) {}
+                }
+            }
+        } catch (err) {
+            console.error('Failed to fetch my watchlist for boardroom:', err);
+        } finally {
+            setMyWatchlistLoading(false);
+        }
+    }, [user]);
+
+    useEffect(() => {
+        if (activeTab === 'boardroom' || user) {
+            fetchMyWatchlistForBoardroom();
+        }
+    }, [activeTab, user, fetchMyWatchlistForBoardroom]);
+
+    const handleSelectWatchlistForMeeting = (item: any) => {
+        const { cleanSym, avgPrice, totalQty, purchases } = extractWatchlistHolding(item);
+        const displayCode = cleanSym || String(item?.name || '').trim();
+        const isUsSym = /^[A-Za-z]+$/.test(displayCode);
+        setLiveMeetingTarget(item?.name ? `${item.name} (${displayCode})` : displayCode);
+        if (avgPrice > 0) {
+            setLiveMeetingBuyPrice(isUsSym ? String(Number(avgPrice.toFixed(2))) : String(Math.round(avgPrice)));
+        } else {
+            setLiveMeetingBuyPrice('');
+        }
+        setLiveMeetingQty(totalQty > 0 ? String(totalQty) : '');
+        setLiveMeetingPurchases(purchases || []);
+    };
+
     const handleStartLiveMeeting = async (opts?: {
         target?: string;
         question?: string;
         isFollowup?: boolean;
         forceRefresh?: boolean;
+        avgBuyPrice?: number | null;
+        holdingQty?: number | null;
+        purchases?: any[];
     }) => {
         const isFollowup = Boolean(opts?.isFollowup && liveMeeting);
         const effTarget = (opts?.target !== undefined ? opts.target : (isFollowup ? (liveMeeting?.target_code || liveMeeting?.target_name || '') : liveMeetingTarget)).trim();
         const effQuestion = (opts?.question !== undefined ? opts.question : (isFollowup ? liveMeetingFollowup : liveMeetingQuestion)).trim();
 
         if (isFollowup && !effQuestion) return;
+
+        const parsedBuyPrice = opts?.avgBuyPrice !== undefined
+            ? opts.avgBuyPrice
+            : (isFollowup
+                ? (liveMeeting?.user_holding?.avg_buy_price ?? null)
+                : (Number(String(liveMeetingBuyPrice || '').replace(/,/g, '')) || null));
+        const parsedQty = opts?.holdingQty !== undefined
+            ? opts.holdingQty
+            : (isFollowup
+                ? (liveMeeting?.user_holding?.holding_qty ?? null)
+                : (Number(String(liveMeetingQty || '').replace(/,/g, '')) || null));
+        const effPurchases = opts?.purchases !== undefined
+            ? opts.purchases
+            : (isFollowup ? (liveMeeting?.user_holding?.purchases || []) : liveMeetingPurchases);
+
+        // 대표님이 직접 입력한 매입가·주수를 로컬에 기억해 다음 회의 시 자동 불러오기 지원
+        if (!isFollowup && effTarget && parsedBuyPrice && parsedBuyPrice > 0 && typeof window !== 'undefined') {
+            const mCode = effTarget.match(/\((\d{6}|[A-Za-z]{1,6})\)/);
+            const saveKey = normalizeWatchSym(mCode ? mCode[1] : effTarget);
+            if (saveKey) {
+                setSavedBoardroomHoldings((prev) => {
+                    const next = {
+                        ...prev,
+                        [saveKey]: {
+                            buyPrice: String(parsedBuyPrice),
+                            qty: parsedQty ? String(parsedQty) : '',
+                        },
+                    };
+                    try { localStorage.setItem('ceo_boardroom_my_holdings_v1', JSON.stringify(next)); } catch (e) {}
+                    return next;
+                });
+            }
+        }
 
         setLiveMeetingLoading(true);
         setLiveMeetingError('');
@@ -5154,6 +5304,9 @@ export default function CeoOfficePage() {
                     capital_krw: riskCapital,
                     previous_meeting: isFollowup ? liveMeeting : null,
                     force_refresh: Boolean(opts?.forceRefresh),
+                    avg_buy_price: parsedBuyPrice && parsedBuyPrice > 0 ? parsedBuyPrice : null,
+                    holding_qty: parsedQty && parsedQty > 0 ? parsedQty : null,
+                    purchases: Array.isArray(effPurchases) && effPurchases.length > 0 ? effPurchases : null,
                 }),
             });
             const data = await res.json();
@@ -9708,9 +9861,82 @@ export default function CeoOfficePage() {
                                                 </span>
                                             </div>
 
-                                            {/* 빠른 종목/안건 선택 칩 */}
+                                            {/* ⭐ 대표님 관심종목 자동 불러오기 & 매입 평단가 연동 박스 */}
+                                            <div className="rounded-2xl bg-black/45 border border-amber-400/35 p-3.5 space-y-2.5">
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                        <span className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[11px] font-black">
+                                                            ⭐ 내 관심종목 · 매입가 불러오기
+                                                        </span>
+                                                        <span className="text-xs font-bold text-amber-100">
+                                                            관심종목을 클릭하면 저장된 매입 평단가와 보유 주수가 자동으로 채워집니다
+                                                        </span>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        disabled={myWatchlistLoading}
+                                                        onClick={fetchMyWatchlistForBoardroom}
+                                                        className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-black cursor-pointer transition-all flex items-center gap-1"
+                                                    >
+                                                        <RefreshCw className={`w-3 h-3 ${myWatchlistLoading ? 'animate-spin' : ''}`} />
+                                                        <span>{myWatchlistLoading ? '불러오는 중...' : `관심종목 불러오기 (${myWatchlistItems.length}건)`}</span>
+                                                    </button>
+                                                </div>
+
+                                                {myWatchlistItems.length > 0 ? (
+                                                    <div className="flex flex-wrap gap-2">
+                                                        {myWatchlistItems.map((wItem: any, wIdx: number) => {
+                                                            const { cleanSym, avgPrice, totalQty, purchases } = extractWatchlistHolding(wItem);
+                                                            const isUsSym = /^[A-Za-z]+$/.test(cleanSym);
+                                                            const isSel = liveMeetingTarget.includes(cleanSym) || liveMeetingTarget === wItem?.name;
+                                                            const priceLabel = avgPrice > 0
+                                                                ? (isUsSym ? `$${avgPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : `${Math.round(avgPrice).toLocaleString()}원`)
+                                                                : null;
+                                                            return (
+                                                                <button
+                                                                    key={wItem.symbol || wIdx}
+                                                                    type="button"
+                                                                    disabled={liveMeetingLoading}
+                                                                    onClick={() => handleSelectWatchlistForMeeting(wItem)}
+                                                                    className={`px-3 py-1.5 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
+                                                                        isSel
+                                                                            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md'
+                                                                            : 'bg-white/[0.05] hover:bg-white/10 text-zinc-100 border-white/15'
+                                                                    }`}
+                                                                >
+                                                                    <span className="text-xs font-black">{wItem.name || cleanSym}</span>
+                                                                    {priceLabel ? (
+                                                                        <span className={`text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                                                                            isSel
+                                                                                ? 'bg-slate-950/20 text-slate-950'
+                                                                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                                                                        }`}>
+                                                                            매입 {priceLabel}{totalQty > 0 ? ` · ${totalQty}주` : ''}{purchases.length > 1 ? ` (${purchases.length}회)` : ''}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                                                            isSel ? 'bg-slate-950/15 text-slate-900' : 'bg-white/5 text-zinc-400'
+                                                                        }`}>
+                                                                            매입가 직접 입력
+                                                                        </span>
+                                                                    )}
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                ) : (
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 bg-black/30 rounded-xl px-3 py-2 border border-white/5">
+                                                        <span>등록된 관심종목이 아직 없거나 불러오기 전입니다. 아래에서 종목명과 내 매입가를 직접 입력하셔도 바로 토론할 수 있습니다!</span>
+                                                        <Link href="/watchlist" className="text-amber-300 hover:text-amber-200 font-black underline shrink-0">
+                                                            관심종목 관리 →
+                                                        </Link>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            {/* 오늘 상정 안건 빠른 선택 칩 */}
                                             <div className="space-y-1.5">
-                                                <div className="text-[11px] font-black text-zinc-400">⚡ 회의 안건 빠른 선택 (클릭 시 바로 입력)</div>
+                                                <div className="text-[11px] font-black text-zinc-400">⚡ 오늘 상정 안건 · 시장 시황 빠른 선택</div>
                                                 <div className="flex flex-wrap gap-1.5">
                                                     {quickBoardroomTargets.map((chip) => {
                                                         const isSel = liveMeetingTarget === chip.value || liveMeetingTarget === chip.label.replace(/^⭐\s*/, '');
@@ -9719,10 +9945,22 @@ export default function CeoOfficePage() {
                                                                 key={chip.label}
                                                                 type="button"
                                                                 disabled={liveMeetingLoading}
-                                                                onClick={() => setLiveMeetingTarget(chip.value)}
+                                                                onClick={() => {
+                                                                    setLiveMeetingTarget(chip.value);
+                                                                    const cleanKey = normalizeWatchSym(chip.value);
+                                                                    const matchedW = myWatchlistItems.find((x: any) => normalizeWatchSym(x?.symbol) === cleanKey || x?.name === chip.label.replace(/^⭐\s*/, ''));
+                                                                    if (matchedW) {
+                                                                        handleSelectWatchlistForMeeting(matchedW);
+                                                                    } else {
+                                                                        const saved = savedBoardroomHoldings[cleanKey];
+                                                                        setLiveMeetingBuyPrice(saved?.buyPrice || '');
+                                                                        setLiveMeetingQty(saved?.qty || '');
+                                                                        setLiveMeetingPurchases([]);
+                                                                    }
+                                                                }}
                                                                 className={`px-2.5 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                                                                     isSel
-                                                                        ? 'bg-amber-400 text-slate-950 border-amber-300 font-black shadow-sm'
+                                                                        ? 'bg-indigo-500 text-white border-indigo-400 font-black shadow-sm'
                                                                         : 'bg-white/5 hover:bg-white/10 text-zinc-200 border-white/10'
                                                                 }`}
                                                             >
@@ -9733,47 +9971,114 @@ export default function CeoOfficePage() {
                                                 </div>
                                             </div>
 
-                                            {/* 종목 + 대표님 질문 입력 폼 */}
+                                            {/* 종목 + 내 매입 평단가/수량 + 대표님 질문 입력 폼 */}
                                             <form
                                                 onSubmit={(e) => {
                                                     e.preventDefault();
                                                     handleStartLiveMeeting({ forceRefresh: Boolean(liveMeetingQuestion.trim()) });
                                                 }}
-                                                className="grid grid-cols-1 md:grid-cols-12 gap-2.5"
+                                                className="space-y-2.5"
                                             >
-                                                <input
-                                                    type="text"
-                                                    value={liveMeetingTarget}
-                                                    onChange={(e) => setLiveMeetingTarget(e.target.value)}
-                                                    placeholder="종목명/코드 (예: 삼성중공업, 파라다이스, NVDA, 전체 시장)"
-                                                    className="md:col-span-4 bg-[#070b14] border border-white/20 focus:border-amber-400 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none"
-                                                />
-                                                <input
-                                                    type="text"
-                                                    value={liveMeetingQuestion}
-                                                    onChange={(e) => setLiveMeetingQuestion(e.target.value)}
-                                                    placeholder="대표님 질문 (선택 — 예: 오늘 올랐는데 외인이 파네, 지금 사도 될까?)"
-                                                    className="md:col-span-5 bg-[#070b14] border border-white/20 focus:border-amber-400 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none"
-                                                />
-                                                <button
-                                                    type="submit"
-                                                    disabled={liveMeetingLoading}
-                                                    className="md:col-span-3 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs sm:text-sm transition-all cursor-pointer disabled:opacity-60 shadow-lg shadow-amber-500/20 flex items-center justify-center gap-1.5"
-                                                >
-                                                    <span>{liveMeetingLoading ? '⏳' : '🎙️'}</span>
-                                                    <span>{liveMeetingLoading ? '임원회의 진행 중...' : '실시간 임원회의 소집'}</span>
-                                                </button>
+                                                <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
+                                                    <div className="md:col-span-4">
+                                                        <label className="block text-[10.5px] font-bold text-zinc-400 mb-1">토론 종목명 / 코드</label>
+                                                        <input
+                                                            type="text"
+                                                            value={liveMeetingTarget}
+                                                            onChange={(e) => setLiveMeetingTarget(e.target.value)}
+                                                            placeholder="예: 삼성중공업, 파라다이스, NVDA, 전체 시장"
+                                                            className="w-full bg-[#070b14] border border-white/20 focus:border-amber-400 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none"
+                                                        />
+                                                    </div>
+                                                    <div className="md:col-span-3">
+                                                        <label className="block text-[10.5px] font-bold text-emerald-300 mb-1">💼 내 매입 평단가 (선택 · 원 또는 $)</label>
+                                                        <input
+                                                            type="number"
+                                                            step="any"
+                                                            value={liveMeetingBuyPrice}
+                                                            onChange={(e) => setLiveMeetingBuyPrice(e.target.value)}
+                                                            placeholder="예: 18500 (미보유 시 비움)"
+                                                            className="w-full bg-[#070b14] border border-emerald-400/35 focus:border-emerald-400 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-emerald-200 font-mono placeholder-zinc-500 focus:outline-none"
+                                                        />
+                                                    </div>
+                                                    <div className="md:col-span-2">
+                                                        <label className="block text-[10.5px] font-bold text-emerald-300 mb-1">보유 수량 (주)</label>
+                                                        <input
+                                                            type="number"
+                                                            step="any"
+                                                            value={liveMeetingQty}
+                                                            onChange={(e) => setLiveMeetingQty(e.target.value)}
+                                                            placeholder="예: 10"
+                                                            className="w-full bg-[#070b14] border border-emerald-400/35 focus:border-emerald-400 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-emerald-200 font-mono placeholder-zinc-500 focus:outline-none"
+                                                        />
+                                                    </div>
+                                                    <div className="md:col-span-3 flex items-end gap-1.5">
+                                                        <div className={`flex-1 px-2.5 py-2.5 rounded-xl border text-[11px] font-black text-center ${
+                                                            Number(liveMeetingBuyPrice || 0) > 0
+                                                                ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                                                                : 'bg-white/5 border-white/10 text-zinc-400'
+                                                        }`}>
+                                                            {Number(liveMeetingBuyPrice || 0) > 0 ? '💼 보유자 맞춤 토론' : '🔍 신규 진입 토론'}
+                                                        </div>
+                                                        {(liveMeetingBuyPrice || liveMeetingQty) && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setLiveMeetingBuyPrice('');
+                                                                    setLiveMeetingQty('');
+                                                                    setLiveMeetingPurchases([]);
+                                                                }}
+                                                                className="px-2.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white border border-white/10 text-[11px] font-bold cursor-pointer"
+                                                                title="매입가 초기화 (신규 진입 모드로 전환)"
+                                                            >
+                                                                초기화
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
+                                                    <input
+                                                        type="text"
+                                                        value={liveMeetingQuestion}
+                                                        onChange={(e) => setLiveMeetingQuestion(e.target.value)}
+                                                        placeholder={
+                                                            Number(liveMeetingBuyPrice || 0) > 0
+                                                                ? '대표님 질문 (선택 — 비워두면 내 매입가 기준 홀딩·물타기·익절·손절 자동 격론!)'
+                                                                : '대표님 질문 (선택 — 예: 오늘 올랐는데 외인이 파네, 지금 사도 될까?)'
+                                                        }
+                                                        className="md:col-span-9 bg-[#070b14] border border-white/20 focus:border-amber-400 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none"
+                                                    />
+                                                    <button
+                                                        type="submit"
+                                                        disabled={liveMeetingLoading}
+                                                        className="md:col-span-3 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs sm:text-sm transition-all cursor-pointer disabled:opacity-60 shadow-lg shadow-amber-500/20 flex items-center justify-center gap-1.5"
+                                                    >
+                                                        <span>{liveMeetingLoading ? '⏳' : '🎙️'}</span>
+                                                        <span>{liveMeetingLoading ? '임원회의 진행 중...' : '실시간 임원회의 소집'}</span>
+                                                    </button>
+                                                </div>
                                             </form>
 
-                                            {/* 빠른 대표님 질문 프리셋 칩 */}
+                                            {/* 빠른 대표님 질문 프리셋 칩 (매입가 입력 여부에 따라 보유자/신규 자동 전환!) */}
                                             <div className="flex flex-wrap items-center gap-1.5">
-                                                <span className="text-[11px] font-bold text-zinc-400 mr-1">💬 질문 예시:</span>
-                                                {[
-                                                    '지금 바로 분할 매수 들어가도 될까, 아니면 눌림목을 기다릴까?',
-                                                    '호재 공시·리포트랑 오늘 외인·기관 수급이 엇갈리는지 점검해 줘',
-                                                    '증권사 목표가가 제각각인데 어느 쪽 의견이 현실적인지 토론해 줘',
-                                                    '지금 들어갔다가 물릴 위험이 제일 큰 리스크 1가지가 뭐야?',
-                                                ].map((q) => (
+                                                <span className="text-[11px] font-bold text-zinc-400 mr-1">
+                                                    {Number(liveMeetingBuyPrice || 0) > 0 ? '💼 보유자 질문 예시:' : '💬 질문 예시:'}
+                                                </span>
+                                                {(Number(liveMeetingBuyPrice || 0) > 0
+                                                    ? [
+                                                        '내 매입 평단가 기준으로 지금 홀딩할까, 물타기할까, 익절·손절할까?',
+                                                        '지금 가격에서 물타기(추가 매수)하면 평단가 낮추기에 유리할까?',
+                                                        '목표가까지 끝까지 버틸까, 아니면 반등 시 절반 분할 매도할까?',
+                                                        '내 매입가 대비 절대 지켜야 할 손절·리스크 기준선을 정해 줘',
+                                                    ]
+                                                    : [
+                                                        '지금 바로 분할 매수 들어가도 될까, 아니면 눌림목을 기다릴까?',
+                                                        '호재 공시·리포트랑 오늘 외인·기관 수급이 엇갈리는지 점검해 줘',
+                                                        '증권사 목표가가 제각각인데 어느 쪽 의견이 현실적인지 토론해 줘',
+                                                        '지금 들어갔다가 물릴 위험이 제일 큰 리스크 1가지가 뭐야?',
+                                                    ]
+                                                ).map((q) => (
                                                     <button
                                                         key={q}
                                                         type="button"
@@ -9895,6 +10200,48 @@ export default function CeoOfficePage() {
                                                             <span>{liveMeeting.ceo_question}</span>
                                                         </div>
                                                     </div>
+
+                                                    {/* 💼 대표님 실제 보유 포지션 요약 바 (매입가 연동 회의일 때 표시) */}
+                                                    {liveMeeting.user_holding && (
+                                                        <div className={`rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                                                            (liveMeeting.user_holding.pnl_pct || 0) >= 0
+                                                                ? 'bg-emerald-950/35 border-emerald-400/40'
+                                                                : 'bg-rose-950/35 border-rose-400/40'
+                                                        }`}>
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[11px]">
+                                                                    💼 내 보유 포지션 기준 심의
+                                                                </span>
+                                                                <span className="font-mono font-black text-white">
+                                                                    매입 평단 {liveMeeting.user_holding.avg_buy_price_str}
+                                                                </span>
+                                                                <span className="text-zinc-300 font-bold">
+                                                                    · {liveMeeting.user_holding.holding_qty_str}
+                                                                </span>
+                                                                {liveMeeting.user_holding.invested_amt_str && (
+                                                                    <span className="text-zinc-400 font-mono">
+                                                                        (원금 {liveMeeting.user_holding.invested_amt_str})
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="flex flex-wrap items-center gap-2 font-mono font-black">
+                                                                <span className={(liveMeeting.user_holding.pnl_pct || 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                                                                    현재 손익 {liveMeeting.user_holding.pnl_pct_str}
+                                                                    {liveMeeting.user_holding.pnl_amt_str ? ` (${liveMeeting.user_holding.pnl_amt_str})` : ''}
+                                                                </span>
+                                                                {liveMeeting.user_holding.breakeven_need_pct > 0 && (
+                                                                    <span className="text-[11px] px-2 py-0.5 rounded bg-black/40 text-amber-200 border border-amber-400/30">
+                                                                        본전까지 +{liveMeeting.user_holding.breakeven_need_pct}%
+                                                                    </span>
+                                                                )}
+                                                                {liveMeeting.user_holding.water_sim && (
+                                                                    <span className="text-[11px] px-2 py-0.5 rounded bg-black/40 text-cyan-200 border border-cyan-400/30">
+                                                                        물타기({liveMeeting.user_holding.water_sim.add_shares}주) 시 평단 {liveMeeting.user_holding.water_sim.new_avg_price_str}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    )}
 
                                                     {/* 회의 테이블 위에 올려진 실시간 팩트 카드 4개 */}
                                                     {Array.isArray(liveMeeting.fact_cards) && liveMeeting.fact_cards.length > 0 && (

@@ -299,7 +299,100 @@ def _gather_live_meeting_facts(target: str) -> Dict[str, Any]:
     }
 
 
-def _build_facts_prompt_text(facts: Dict[str, Any], capital_krw: int) -> str:
+def _compute_user_holding_metrics(
+    facts: Dict[str, Any],
+    avg_buy_price: Optional[float],
+    holding_qty: Optional[float],
+    purchases: Optional[List[Dict[str, Any]]],
+    capital_krw: int,
+) -> Optional[Dict[str, Any]]:
+    """
+    대표님의 실제 매입 평단가·보유 수량·분할 매수 이력과 오늘 실시간 현재가를 비교해
+    정확한 평가손익, 수익률, 본전 회복 필요 상승률, 추가 물타기 시 예상 평단가를 산출합니다.
+    """
+    clean_purchases: List[Dict[str, Any]] = []
+    for p in purchases or []:
+        if isinstance(p, dict):
+            try:
+                bp = float(p.get("buy_price") or 0)
+                qt = float(p.get("quantity") or 0)
+                if bp > 0 and qt > 0:
+                    clean_purchases.append({
+                        "buy_price": bp,
+                        "quantity": qt,
+                        "purchase_date": str(p.get("purchase_date") or "").strip(),
+                    })
+            except Exception:
+                pass
+
+    eff_avg = float(avg_buy_price or 0)
+    eff_qty = float(holding_qty or 0)
+
+    if eff_avg <= 0 and clean_purchases:
+        tot_q = sum(p["quantity"] for p in clean_purchases)
+        tot_cost = sum(p["buy_price"] * p["quantity"] for p in clean_purchases)
+        if tot_q > 0:
+            eff_avg = tot_cost / tot_q
+            if eff_qty <= 0:
+                eff_qty = tot_q
+
+    if eff_avg <= 0:
+        return None
+
+    rep = facts.get("stock_report") or {}
+    is_us = rep.get("category") == "us_stock"
+    cur_price = float(rep.get("price") or 0)
+
+    def _fmt_p(val: float) -> str:
+        return f"${val:,.2f}" if is_us else f"{int(round(val)):,}원"
+
+    pnl_pct = round(((cur_price - eff_avg) / eff_avg) * 100, 2) if cur_price > 0 else None
+    breakeven_need_pct = round(((eff_avg - cur_price) / cur_price) * 100, 2) if (cur_price > 0 and cur_price < eff_avg) else 0.0
+
+    invested_amt = eff_avg * eff_qty if eff_qty > 0 else 0.0
+    eval_amt = cur_price * eff_qty if (eff_qty > 0 and cur_price > 0) else 0.0
+    pnl_amt = eval_amt - invested_amt if (eff_qty > 0 and cur_price > 0) else None
+
+    # 추가 물타기(대표님 기준금 capital_krw 투입 시) 시뮬레이션 (국내주식 기준)
+    water_sim = None
+    if not is_us and cur_price > 0 and eff_qty > 0 and capital_krw >= cur_price:
+        add_shares = int(capital_krw // cur_price)
+        if add_shares > 0:
+            new_qty = eff_qty + add_shares
+            new_avg = (invested_amt + add_shares * cur_price) / new_qty
+            water_sim = {
+                "add_shares": add_shares,
+                "add_amount_str": f"{int(round(add_shares * cur_price)):,}원",
+                "new_total_qty": new_qty,
+                "new_avg_price": new_avg,
+                "new_avg_price_str": _fmt_p(new_avg),
+            }
+
+    return {
+        "is_us": is_us,
+        "avg_buy_price": eff_avg,
+        "avg_buy_price_str": _fmt_p(eff_avg),
+        "holding_qty": eff_qty,
+        "holding_qty_str": (f"{int(eff_qty):,}주" if eff_qty == int(eff_qty) else f"{eff_qty:,.2f}주") if eff_qty > 0 else "수량 미입력",
+        "current_price": cur_price,
+        "current_price_str": _fmt_p(cur_price) if cur_price > 0 else "-",
+        "pnl_pct": pnl_pct,
+        "pnl_pct_str": f"{pnl_pct:+.2f}%" if pnl_pct is not None else "-",
+        "invested_amt_str": _fmt_p(invested_amt) if invested_amt > 0 else None,
+        "eval_amt_str": _fmt_p(eval_amt) if eval_amt > 0 else None,
+        "pnl_amt": pnl_amt,
+        "pnl_amt_str": (f"+{_fmt_p(pnl_amt)}" if pnl_amt >= 0 else f"-{_fmt_p(abs(pnl_amt))}") if pnl_amt is not None else None,
+        "breakeven_need_pct": breakeven_need_pct,
+        "purchases": clean_purchases,
+        "water_sim": water_sim,
+    }
+
+
+def _build_facts_prompt_text(
+    facts: Dict[str, Any],
+    capital_krw: int,
+    user_holding: Optional[Dict[str, Any]] = None,
+) -> str:
     macro = facts.get("macro") or {}
     macro_line = (
         f"코스피 {macro.get('kospi', {}).get('value')}({macro.get('kospi', {}).get('change_pct', 0):+.2f}%), "
@@ -351,8 +444,32 @@ def _build_facts_prompt_text(facts: Dict[str, Any], capital_krw: int) -> str:
                 fin_lines.append(f"- {row['title']}({yrs}): {vals}")
     fin_block = "\n".join(fin_lines) if fin_lines else "- 재무 요약 생략"
 
+    holding_block = ""
+    if user_holding:
+        h_lines = [
+            f"- 대표이사 실제 매입 평단가: {user_holding['avg_buy_price_str']} (현재가 {user_holding['current_price_str']} 대비 수익률 {user_holding['pnl_pct_str']})",
+            f"- 보유 수량: {user_holding['holding_qty_str']}"
+            + (f" | 투자원금: {user_holding['invested_amt_str']} | 현재 평가금액: {user_holding['eval_amt_str']} | 평가손익: {user_holding['pnl_amt_str']}" if user_holding.get("invested_amt_str") else ""),
+        ]
+        if (user_holding.get("breakeven_need_pct") or 0) > 0:
+            h_lines.append(f"- 본전(평단가) 회복까지 필요한 추가 상승률: +{user_holding['breakeven_need_pct']}%")
+        ws = user_holding.get("water_sim")
+        if ws:
+            h_lines.append(
+                f"- [물타기 시뮬레이션] 지금 {ws['add_amount_str']}({ws['add_shares']}주) 추가 매수 시 예상 새 평단가: {ws['new_avg_price_str']} (총 {int(ws['new_total_qty']) if ws['new_total_qty'] == int(ws['new_total_qty']) else ws['new_total_qty']}주)"
+            )
+        if user_holding.get("purchases"):
+            p_desc = ", ".join(
+                f"{p['purchase_date'] or '매수'} {int(round(p['buy_price'])):,}원×{p['quantity']}주"
+                if not user_holding["is_us"]
+                else f"{p['purchase_date'] or '매수'} ${p['buy_price']:,.2f}×{p['quantity']}주"
+                for p in user_holding["purchases"][:5]
+            )
+            h_lines.append(f"- 실제 분할 매수 기록: {p_desc}")
+        holding_block = "\n\n[💼 대표이사 실제 보유 포지션 — 반드시 이 평단가·수익률 기준으로 보유자 맞춤 토론을 진행하세요!]\n" + "\n".join(h_lines)
+
     return f"""[회의 대상 종목] {rep.get('stock_name')} ({rep.get('stock_code')}, {'국내주식' if rep.get('category') == 'kr_stock' else '미국주식'})
-[대표이사 실전 투자 기준금] {capital_krw:,}원
+[대표이사 실전 투자 기준금] {capital_krw:,}원{holding_block}
 [실시간 시세·밸류에이션]
 - 현재가: {rep.get('price_str')} (등락률 {rep.get('change_pct'):+.2f}%, 거래대금 {rep.get('trading_value') or '-'})
 - 시가총액: {rep.get('market_cap') or '-'} | PER: {rep.get('per')}배 | PBR: {rep.get('pbr')}배 | EPS: {rep.get('eps')}
@@ -386,28 +503,59 @@ def run_live_executive_meeting(
     capital_krw: int = 100000,
     previous_meeting: Optional[Dict[str, Any]] = None,
     force_refresh: bool = False,
+    avg_buy_price: Optional[float] = None,
+    holding_qty: Optional[float] = None,
+    purchases: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     실제 회사 투자심의위원회처럼 5인 임원이 오늘 실시간 데이터를 놓고
     1차 입장 발표 → 2차 상호 실명 반박·토론 → 4인 공개 표결 → 최종 결의안 도출을 실시간으로 수행합니다.
+    avg_buy_price가 전달되면 대표님의 실제 보유 평단가·손익률·물타기 시뮬레이션까지 반영해
+    '홀딩 / 분할익절 / 물타기 / 손절·교체' 관점으로 맞춤형 격론을 진행합니다.
     """
     now_kst = datetime.now(KST)
     today_str = now_kst.strftime("%Y%m%d")
     time_fmt = now_kst.strftime("%Y년 %m월 %d일 %H:%M KST")
 
-    # 속개 회의(추가 질문)인데 target이 비었으면 직전 회의 대상 유지
+    # 속개 회의(추가 질문)인데 target/보유정보가 비었으면 직전 회의 대상·보유정보 유지
     eff_target = (target or "").strip()
-    if not eff_target and isinstance(previous_meeting, dict):
-        eff_target = str(previous_meeting.get("target_code") or previous_meeting.get("target_name") or "").strip()
+    if isinstance(previous_meeting, dict):
+        if not eff_target:
+            eff_target = str(previous_meeting.get("target_code") or previous_meeting.get("target_name") or "").strip()
+        prev_h = previous_meeting.get("user_holding")
+        if isinstance(prev_h, dict):
+            if not avg_buy_price and prev_h.get("avg_buy_price"):
+                avg_buy_price = float(prev_h["avg_buy_price"])
+            if not holding_qty and prev_h.get("holding_qty"):
+                holding_qty = float(prev_h["holding_qty"])
+            if not purchases and prev_h.get("purchases"):
+                purchases = prev_h["purchases"]
 
     eff_question = (ceo_question or "").strip()
     is_followup = bool(previous_meeting and eff_question)
 
-    # 기본 회의(추가 질문 없음 & 커스텀 질문 없음)일 때만 당일 캐시 재사용 (비용 0원!)
     facts = _gather_live_meeting_facts(eff_target)
     t_name = facts["target_name"]
     t_code = facts["target_code"]
-    cache_key = f"{today_str}_{t_code}_{int(capital_krw)}"
+    user_holding = _compute_user_holding_metrics(facts, avg_buy_price, holding_qty, purchases, capital_krw)
+
+    # 보유 평단가가 있으면 4번 팩트 카드 자리에 '내 보유 평단가·손익' 카드를 최우선 배치!
+    fact_cards = list(facts.get("fact_cards") or [])
+    if user_holding and len(fact_cards) >= 4:
+        pnl_v = user_holding.get("pnl_pct")
+        fact_cards[3] = {
+            "label": "💼 내 매입 평단 · 손익",
+            "value": f"{user_holding['avg_buy_price_str']} ({user_holding['pnl_pct_str']})",
+            "sub": (
+                f"{user_holding['holding_qty_str']} · 평가손익 {user_holding['pnl_amt_str']}"
+                if user_holding.get("pnl_amt_str")
+                else f"보유 {user_holding['holding_qty_str']}"
+            ),
+            "tone": "positive" if (pnl_v or 0) > 0 else ("negative" if (pnl_v or 0) < 0 else "neutral"),
+        }
+
+    hold_key = f"_b{round(user_holding['avg_buy_price'], 2)}_q{round(user_holding['holding_qty'], 2)}" if user_holding else ""
+    cache_key = f"{today_str}_{t_code}_{int(capital_krw)}{hold_key}"
 
     if not is_followup and not eff_question and not force_refresh:
         cached = _load_meeting_cache().get(cache_key)
@@ -416,7 +564,7 @@ def run_live_executive_meeting(
             out["cached"] = True
             return {"status": "success", "meeting": out}
 
-    facts_text = _build_facts_prompt_text(facts, capital_krw)
+    facts_text = _build_facts_prompt_text(facts, capital_krw, user_holding=user_holding)
     prev_block = ""
     if is_followup and isinstance(previous_meeting, dict):
         prev_res = previous_meeting.get("resolution") or {}
@@ -431,7 +579,28 @@ def run_live_executive_meeting(
 ※ 이번 속개 회의에서는 임원들이 반드시 대표이사의 새 질문/반론에 직접 응답하고, 조건이 바뀌었다면 실제 표결이나 결론도 현실적으로 재조정하세요!
 """
 
-    question_block = eff_question if eff_question else f"{t_name}에 대해 오늘 실시간 시세·수급·공시·증권사 리포트를 전부 교차 검증해 지금 매수할지, 기다릴지, 피할지 치열하게 찬반 토론하고 최종 결론을 도출하라."
+    if eff_question:
+        question_block = eff_question
+    elif user_holding:
+        question_block = (
+            f"대표님이 현재 {t_name}을(를) 매입 평단가 {user_holding['avg_buy_price_str']} ({user_holding['holding_qty_str']}, 현재 수익률 {user_holding['pnl_pct_str']})에 실제 보유 중이다. "
+            f"오늘 실시간 시세·수급·공시·증권사 리포트를 교차 검증해서 지금 [추가 매수(물타기/불타기) / 현 비중 홀딩 / 일부 분할 익절 / 손절·교체] 중 어떤 선택이 대표님 계좌에 가장 유리한지 치열하게 찬반 토론하고 표결하라."
+        )
+    else:
+        question_block = f"{t_name}에 대해 오늘 실시간 시세·수급·공시·증권사 리포트를 전부 교차 검증해 지금 매수할지, 기다릴지, 피할지 치열하게 찬반 토론하고 최종 결론을 도출하라."
+
+    holding_prompt_rule = ""
+    if user_holding:
+        is_profit = (user_holding.get("pnl_pct") or 0) >= 0
+        holding_prompt_rule = f"""
+5. **[대표이사 실제 보유 포지션 맞춤형 토론 필수]**: 대표님이 이미 **{user_holding['avg_buy_price_str']} ({user_holding['holding_qty_str']}, 현재 {user_holding['pnl_pct_str']})**에 보유 중입니다!
+   - 절대 "처음 새로 살지 말지"만 말하지 말고, 반드시 **대표님 평단가({user_holding['avg_buy_price_str']}) 기준**으로 {'수익 극대화 홀딩 vs 절반 분할 익절 vs 추가 불타기' if is_profit else '눌림목 물타기(평단 낮추기) vs 추가 매수 없이 본전 홀딩 vs 반등 시 비중 축소/손절'}을 놓고 임원들이 치열하게 부딪히세요!
+   - 표결 라벨(`vote_label`)도 보유자 상황에 딱 맞게 작성하세요:
+     - `buy`: {'🟢 수익 극대화 홀딩·불타기' if is_profit else '🟢 눌림목 물타기 찬성'}
+     - `conditional`: {'🟡 절반 분할 익절·잔여 홀딩' if is_profit else '🟡 본전까지 홀딩(추매 보류)'}
+     - `hold`: {'⏸️ 현 비중 그대로 관망' if is_profit else '⏸️ 추가 매수 중단·지지선 관찰'}
+     - `avoid`: {'🔴 전량 수익 실현 매도' if is_profit else '🔴 반등 시 축소·손절 교체'}
+"""
 
     prompt = f"""당신은 한국 최상위 증권사의 '실시간 5인 임원 투자심의위원회(Executive Boardroom)' 시뮬레이터입니다.
 형식적인 보고서나 앵무새 같은 만장일치 대본은 절대 금지입니다!
@@ -460,8 +629,8 @@ def run_live_executive_meeting(
 1. **진짜 찬반 충돌 구현**: 데이터가 엇갈릴 때(예: 대형 호재 공시 + 당일 외인/기관 대량 매도, 또는 단기 +5% 이상 급등, 또는 증권사 목표가 격차 50% 이상)는 **절대 만장일치로 끝내지 마세요!** 표결도 실제 논리에 따라 `buy`, `conditional`, `hold`, `avoid`로 자연스럽게 갈려야 합니다.
 2. **Round 2는 반드시 실명 반박 티키타카**: Round 2 발언자들은 반드시 앞선 임원의 이름을 직접 부르며("박 부사장님, 자사주 소각 호재는 인정하지만 오늘 외인이 -22만주 팔고 있지 않습니까?", "최 상무님 우려를 반영해 시초가 추격은 접고 15,800원 눌림목으로 낮추면 어떻습니까?") 실제 회의장처럼 주고받으세요.
 3. **쉬운 일상 우리말 필수**: 어려운 전문용어(YoY, OPM, 컨센서스, 레버리지, 드롭액 등)를 쓰더라도 바로 뒤에 쉬운 우리말 뜻을 붙이거나 아예 쉬운 말로 풀어 쓰세요.
-4. **대표님 투자 기준금({capital_krw:,}원) 반영**: 최종 행동 지침에는 대표님 기준금({capital_krw:,}원)으로 실제로 몇 주를 얼마 구간에서 살지, 손절가는 얼마인지 현실적인 숫자를 담아주세요.
-5. 반드시 아래 JSON 형식으로만 응답하세요:
+4. **대표님 투자 기준금({capital_krw:,}원) 반영**: 최종 행동 지침에는 대표님 기준금({capital_krw:,}원)으로 실제로 몇 주를 얼마 구간에서 살지, 손절가는 얼마인지 현실적인 숫자를 담아주세요.{holding_prompt_rule}
+6. 반드시 아래 JSON 형식으로만 응답하세요:
 {{
   "meeting_title": "오늘 회의 핵심 쟁점이 드러나는 생생한 회의 제목 (예: 삼성중공업 자사주 9,700억 소각 vs 외인·기관 매도 충돌 — 지금 진입인가, 눌림목 대기인가?)",
   "agenda_summary": "오늘 대표님 안건과 핵심 쟁점을 1~2문장으로 요약",
@@ -658,7 +827,8 @@ def run_live_executive_meeting(
         "ceo_question": eff_question or f"{t_name} 오늘 실시간 데이터 기반 5인 임원 찬반 토론",
         "is_followup": is_followup,
         "capital_krw": capital_krw,
-        "fact_cards": facts["fact_cards"],
+        "user_holding": user_holding,
+        "fact_cards": fact_cards,
         "meeting_title": meeting_obj.get("meeting_title") or f"[{t_name}] 5인 임원 실시간 투자심의위원회",
         "agenda_summary": meeting_obj.get("agenda_summary") or "",
         "rounds": meeting_obj.get("rounds") or [],
