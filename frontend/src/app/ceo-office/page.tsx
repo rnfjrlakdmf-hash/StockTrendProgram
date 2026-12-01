@@ -5113,6 +5113,73 @@ export default function CeoOfficePage() {
             .replace(/&gt;/g, '>');
     };
 
+    // 🏛️ [NEW] 실시간 5인 임원 투자심의위원회 (실제 찬반 격론·표결·속개 회의) 상태
+    const [liveMeetingTarget, setLiveMeetingTarget] = useState<string>('');
+    const [liveMeetingQuestion, setLiveMeetingQuestion] = useState<string>('');
+    const [liveMeetingFollowup, setLiveMeetingFollowup] = useState<string>('');
+    const [liveMeeting, setLiveMeeting] = useState<any | null>(null);
+    const [liveMeetingHistory, setLiveMeetingHistory] = useState<any[]>([]);
+    const [liveMeetingLoading, setLiveMeetingLoading] = useState<boolean>(false);
+    const [liveMeetingStage, setLiveMeetingStage] = useState<number>(1);
+    const [liveMeetingError, setLiveMeetingError] = useState<string>('');
+
+    const handleStartLiveMeeting = async (opts?: {
+        target?: string;
+        question?: string;
+        isFollowup?: boolean;
+        forceRefresh?: boolean;
+    }) => {
+        const isFollowup = Boolean(opts?.isFollowup && liveMeeting);
+        const effTarget = (opts?.target !== undefined ? opts.target : (isFollowup ? (liveMeeting?.target_code || liveMeeting?.target_name || '') : liveMeetingTarget)).trim();
+        const effQuestion = (opts?.question !== undefined ? opts.question : (isFollowup ? liveMeetingFollowup : liveMeetingQuestion)).trim();
+
+        if (isFollowup && !effQuestion) return;
+
+        setLiveMeetingLoading(true);
+        setLiveMeetingError('');
+        setLiveMeetingStage(1);
+        const t1 = setTimeout(() => setLiveMeetingStage(2), 1800);
+        const t2 = setTimeout(() => setLiveMeetingStage(3), 4200);
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/market/ceo-office/live-meeting?ceo_email=${encodeURIComponent(getCeoEmail())}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CEO-Email': getCeoEmail(),
+                },
+                body: JSON.stringify({
+                    target: effTarget,
+                    ceo_question: effQuestion,
+                    capital_krw: riskCapital,
+                    previous_meeting: isFollowup ? liveMeeting : null,
+                    force_refresh: Boolean(opts?.forceRefresh),
+                }),
+            });
+            const data = await res.json();
+            if (data?.status === 'success' && data?.meeting) {
+                setLiveMeeting(data.meeting);
+                setLiveMeetingTarget(data.meeting.target_name || effTarget);
+                setLiveMeetingHistory((prev) => [data.meeting, ...prev.filter((m) => m.meeting_id !== data.meeting.meeting_id)].slice(0, 10));
+                if (isFollowup) {
+                    setLiveMeetingFollowup('');
+                }
+                setTimeout(() => {
+                    boardroomDebateRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 150);
+            } else {
+                setLiveMeetingError('임원회의 소집 중 일시적 응답 오류가 발생했습니다. 다시 시도해 주세요.');
+            }
+        } catch (err) {
+            console.error('Live executive meeting error:', err);
+            setLiveMeetingError('임원회의 서버 통신에 실패했습니다. 잠시 후 다시 소집해 주세요.');
+        } finally {
+            clearTimeout(t1);
+            clearTimeout(t2);
+            setLiveMeetingLoading(false);
+        }
+    };
+
     const handleSummarizeDartSingle = async (stockName: string, stockCode: string, d: any) => {
         const rcp = String(d?.rcept_no || '').trim();
         if (!rcp) return;
@@ -5741,6 +5808,14 @@ export default function CeoOfficePage() {
         setActiveTab('boardroom');
         setMobileDetailOpen(false);
         fetchOfficeData(target, msg, true);
+        const liveTarget = isMacro ? '전체 시장 시황' : (doc.stock_code || doc.stock_name);
+        setLiveMeetingTarget(liveTarget);
+        setLiveMeetingQuestion(`${targetDisplay} 안건을 재검토 지시했다. 진짜 매수할 만한지 약점·리스크 반론 중심으로 치열하게 토론하고 표결하라.`);
+        handleStartLiveMeeting({
+            target: liveTarget,
+            question: `${targetDisplay} 안건을 재검토 지시했다. 진짜 매수할 만한지 약점·리스크 반론 중심으로 치열하게 토론하고 표결하라.`,
+            forceRefresh: true,
+        });
 
         // 5인 임원 대면 토론 & 회의록으로 부드럽고 정확하게 자동 스크롤
         setTimeout(() => {
@@ -9565,281 +9640,562 @@ export default function CeoOfficePage() {
                                 );
                             })()}
 
-                            {activeTab === 'boardroom' && agenda && (
-                                <>
-                                    {/* 현재 상정 안건 전광판 */}
-                                    <div className="bg-gradient-to-br from-[#111c33] to-[#0b1222] border border-white/15 rounded-2xl p-5 shadow-xl">
-                                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                                            <span className="px-3 py-1 rounded-full text-xs font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                                                📌 {agenda.badge}
-                                            </span>
-                                            <span className="text-xs text-gray-400">
-                                                보고 시각: {agenda.timestamp}
-                                            </span>
-                                        </div>
+                            {activeTab === 'boardroom' && (() => {
+                                // 빠른 회의 안건 종목 칩 수집 (전체 시장 + 관심종목 + 오늘 상정 안건)
+                                const quickBoardroomTargets: { label: string; value: string }[] = [
+                                    { label: '🌐 전체 시장 시황', value: '전체 시장 시황' },
+                                ];
+                                const seenTargets = new Set<string>(['전체 시장 시황']);
+                                for (const rep of researchReports || []) {
+                                    const nm = String(rep?.stock_name || '').trim();
+                                    const cd = String(rep?.stock_code || '').trim();
+                                    if (nm && !seenTargets.has(nm)) {
+                                        seenTargets.add(nm);
+                                        quickBoardroomTargets.push({ label: `⭐ ${nm}`, value: cd || nm });
+                                    }
+                                }
+                                for (const doc of autoApprovals || []) {
+                                    const nm = String(doc?.stock_name || '').trim();
+                                    const cd = String(doc?.stock_code || '').trim();
+                                    if (!nm || nm.includes('전체 시장') || nm.includes('경제일정') || nm.includes('결산') || seenTargets.has(nm)) continue;
+                                    seenTargets.add(nm);
+                                    quickBoardroomTargets.push({ label: nm, value: cd || nm });
+                                    if (quickBoardroomTargets.length >= 11) break;
+                                }
 
-                                        <h3 className="text-xl sm:text-2xl font-black text-white mt-1">
-                                            {agenda.title}
-                                        </h3>
-                                        <p className="text-xs sm:text-sm text-gray-300 mt-1">
-                                            {agenda.subtitle}
-                                        </p>
+                                const voteBadgeStyle = (vote: string) => {
+                                    if (vote === 'buy') return { card: 'border-emerald-500/45 bg-emerald-950/25', pill: 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50' };
+                                    if (vote === 'conditional') return { card: 'border-amber-500/45 bg-amber-950/25', pill: 'bg-amber-500/25 text-amber-200 border-amber-400/50' };
+                                    if (vote === 'avoid') return { card: 'border-rose-500/45 bg-rose-950/25', pill: 'bg-rose-500/25 text-rose-200 border-rose-400/50' };
+                                    return { card: 'border-sky-500/35 bg-sky-950/20', pill: 'bg-sky-500/20 text-sky-200 border-sky-400/40' };
+                                };
 
-                                        {agenda.key_metrics && agenda.key_metrics.length > 0 && (
-                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-4 pt-4 border-t border-white/10">
-                                                {(agenda?.key_metrics || []).map((m, idx) => (
-                                                    <div
-                                                        key={idx}
-                                                        className="bg-black/40 border border-white/10 rounded-xl p-3"
-                                                    >
-                                                        <div className="text-[11px] text-gray-400 font-semibold">
-                                                            {m.label}
-                                                        </div>
-                                                        <div
-                                                            className={`text-base sm:text-lg font-black mt-0.5 ${
-                                                                m.tone === 'positive'
-                                                                    ? 'text-emerald-400'
-                                                                    : m.tone === 'negative'
-                                                                    ? 'text-rose-400'
-                                                                    : 'text-sky-300'
-                                                            }`}
-                                                        >
-                                                            {m.value}
-                                                        </div>
-                                                        <div className="text-[11px] text-gray-400 mt-0.5 truncate">
-                                                            {m.sub}
-                                                        </div>
+                                const resObj = liveMeeting?.resolution || {};
+                                const resTone = resObj.verdict_type || 'conditional';
+                                const resBannerCls =
+                                    resTone === 'buy'
+                                        ? 'from-emerald-950/60 via-teal-950/45 to-slate-950 border-emerald-400/55'
+                                        : resTone === 'avoid'
+                                        ? 'from-rose-950/60 via-red-950/45 to-slate-950 border-rose-400/55'
+                                        : resTone === 'conditional'
+                                        ? 'from-amber-950/55 via-slate-900/90 to-indigo-950/45 border-amber-400/55'
+                                        : 'from-sky-950/55 via-slate-900/90 to-indigo-950/45 border-sky-400/50';
+
+                                return (
+                                    <div className="space-y-5">
+                                        {/* 🏛️ 1. 실시간 5인 임원 투자심의위원회 소집 컨트롤 패널 */}
+                                        <div className="bg-gradient-to-br from-[#101a33] via-[#0c1428] to-[#12162e] border-2 border-indigo-400/45 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
+                                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                                <div className="space-y-1">
+                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                        <span className="px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/40 text-[11px] font-black flex items-center gap-1.5">
+                                                            <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse" />
+                                                            LIVE 실시간 임원회의실
+                                                        </span>
+                                                        <span className="text-[11px] font-bold text-indigo-200 bg-indigo-500/15 border border-indigo-400/30 px-2.5 py-0.5 rounded-full">
+                                                            고정 대본 없음 · 오늘 실시간 데이터 기반 5인 찬반 격론 &amp; 공개 표결
+                                                        </span>
                                                     </div>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* 1. 🔍 종목 발굴 배경 (왜 하필 이 종목을 분석했는가?) */}
-                                    {agenda.discovery_reason && (
-                                        <div className="bg-gradient-to-br from-[#121c33] via-[#0f172a] to-[#0a1224] border-2 border-amber-500/40 rounded-2xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
-                                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                                                <div className="flex items-center gap-2">
-                                                    <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse" />
-                                                    <span className="text-xs sm:text-sm font-black text-amber-300">
-                                                        {agenda.discovery_reason.badge}
-                                                    </span>
+                                                    <h3 className="text-lg sm:text-xl font-black text-white">
+                                                        🏛️ 실제 회사 임원 투자심의위원회 — 실시간 찬반 토론 &amp; 결의안 도출
+                                                    </h3>
+                                                    <p className="text-xs text-zinc-300 leading-relaxed">
+                                                        종목을 고르거나 궁금한 질문을 던지시면 5개 본부 임원이 <strong className="text-amber-300">오늘 실제 시세·외인/기관 수급·DART 공시·증권사 리포트·환율/유가</strong>를 놓고 서로 실명 반박 격론 후 표결로 최종 답을 도출합니다.
+                                                    </p>
                                                 </div>
-                                                <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 border border-amber-500/30 text-amber-200">
-                                                    🎯 발굴 계기: {agenda.discovery_reason.trigger}
+                                                <span className="text-[11px] text-zinc-400 bg-black/40 border border-white/10 px-2.5 py-1 rounded-xl font-mono shrink-0">
+                                                    기준금 {(riskCapital / 10000).toLocaleString()}만원 반영
                                                 </span>
                                             </div>
 
-                                            <p className="text-sm sm:text-base text-white font-bold leading-relaxed">
-                                                {agenda.discovery_reason.summary}
-                                            </p>
+                                            {/* 빠른 종목/안건 선택 칩 */}
+                                            <div className="space-y-1.5">
+                                                <div className="text-[11px] font-black text-zinc-400">⚡ 회의 안건 빠른 선택 (클릭 시 바로 입력)</div>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {quickBoardroomTargets.map((chip) => {
+                                                        const isSel = liveMeetingTarget === chip.value || liveMeetingTarget === chip.label.replace(/^⭐\s*/, '');
+                                                        return (
+                                                            <button
+                                                                key={chip.label}
+                                                                type="button"
+                                                                disabled={liveMeetingLoading}
+                                                                onClick={() => setLiveMeetingTarget(chip.value)}
+                                                                className={`px-2.5 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                                                    isSel
+                                                                        ? 'bg-amber-400 text-slate-950 border-amber-300 font-black shadow-sm'
+                                                                        : 'bg-white/5 hover:bg-white/10 text-zinc-200 border-white/10'
+                                                                }`}
+                                                            >
+                                                                {chip.label}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
 
-                                            {agenda.discovery_reason.key_drivers && agenda.discovery_reason.key_drivers.length > 0 && (
-                                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-4 pt-3.5 border-t border-white/10">
-                                                    {(agenda?.discovery_reason?.key_drivers || []).map((kd, idx) => (
-                                                        <div key={idx} className="bg-black/40 border border-white/10 rounded-xl p-3 flex items-start gap-2">
-                                                            <span className="text-amber-400 font-black text-xs shrink-0 mt-0.5">#{idx + 1}</span>
-                                                            <span className="text-xs text-gray-200 font-semibold leading-snug">{kd}</span>
-                                                        </div>
+                                            {/* 종목 + 대표님 질문 입력 폼 */}
+                                            <form
+                                                onSubmit={(e) => {
+                                                    e.preventDefault();
+                                                    handleStartLiveMeeting({ forceRefresh: Boolean(liveMeetingQuestion.trim()) });
+                                                }}
+                                                className="grid grid-cols-1 md:grid-cols-12 gap-2.5"
+                                            >
+                                                <input
+                                                    type="text"
+                                                    value={liveMeetingTarget}
+                                                    onChange={(e) => setLiveMeetingTarget(e.target.value)}
+                                                    placeholder="종목명/코드 (예: 삼성중공업, 파라다이스, NVDA, 전체 시장)"
+                                                    className="md:col-span-4 bg-[#070b14] border border-white/20 focus:border-amber-400 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none"
+                                                />
+                                                <input
+                                                    type="text"
+                                                    value={liveMeetingQuestion}
+                                                    onChange={(e) => setLiveMeetingQuestion(e.target.value)}
+                                                    placeholder="대표님 질문 (선택 — 예: 오늘 올랐는데 외인이 파네, 지금 사도 될까?)"
+                                                    className="md:col-span-5 bg-[#070b14] border border-white/20 focus:border-amber-400 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none"
+                                                />
+                                                <button
+                                                    type="submit"
+                                                    disabled={liveMeetingLoading}
+                                                    className="md:col-span-3 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs sm:text-sm transition-all cursor-pointer disabled:opacity-60 shadow-lg shadow-amber-500/20 flex items-center justify-center gap-1.5"
+                                                >
+                                                    <span>{liveMeetingLoading ? '⏳' : '🎙️'}</span>
+                                                    <span>{liveMeetingLoading ? '임원회의 진행 중...' : '실시간 임원회의 소집'}</span>
+                                                </button>
+                                            </form>
+
+                                            {/* 빠른 대표님 질문 프리셋 칩 */}
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="text-[11px] font-bold text-zinc-400 mr-1">💬 질문 예시:</span>
+                                                {[
+                                                    '지금 바로 분할 매수 들어가도 될까, 아니면 눌림목을 기다릴까?',
+                                                    '호재 공시·리포트랑 오늘 외인·기관 수급이 엇갈리는지 점검해 줘',
+                                                    '증권사 목표가가 제각각인데 어느 쪽 의견이 현실적인지 토론해 줘',
+                                                    '지금 들어갔다가 물릴 위험이 제일 큰 리스크 1가지가 뭐야?',
+                                                ].map((q) => (
+                                                    <button
+                                                        key={q}
+                                                        type="button"
+                                                        disabled={liveMeetingLoading}
+                                                        onClick={() => setLiveMeetingQuestion(q)}
+                                                        className="px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/25 text-indigo-200 border border-indigo-400/25 text-[11px] font-medium cursor-pointer transition-all"
+                                                    >
+                                                        &ldquo;{q}&rdquo;
+                                                    </button>
+                                                ))}
+                                            </div>
+
+                                            {/* 오늘 소집한 회의 기록 전환 바 */}
+                                            {liveMeetingHistory.length > 1 && (
+                                                <div className="pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-1.5">
+                                                    <span className="text-[11px] font-black text-zinc-400 mr-1">📜 오늘 소집한 회의:</span>
+                                                    {liveMeetingHistory.map((m) => (
+                                                        <button
+                                                            key={m.meeting_id}
+                                                            type="button"
+                                                            onClick={() => setLiveMeeting(m)}
+                                                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-all ${
+                                                                liveMeeting?.meeting_id === m.meeting_id
+                                                                    ? 'bg-indigo-500 text-white border-indigo-400'
+                                                                    : 'bg-white/5 hover:bg-white/10 text-zinc-300 border-white/10'
+                                                            }`}
+                                                        >
+                                                            {m.target_name}{m.is_followup ? ' (속개)' : ''} · {m.resolution?.verdict_badge?.split(' ')[0] || '심의'}
+                                                        </button>
                                                     ))}
                                                 </div>
                                             )}
-                                        </div>
-                                    )}
 
-                                    {/* 2. 🎯 매수 추천 3대 핵심 근거 & 투자 전략 가이드 */}
-                                    {agenda.buy_reasons && (
-                                        <div className="bg-gradient-to-br from-[#0c1a2e] via-[#0d1726] to-[#09121f] border border-emerald-500/35 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
-                                            <div className="flex items-center justify-between">
-                                                <div className="flex items-center gap-2">
-                                                    <span className="text-lg">🎯</span>
-                                                    <h4 className="text-base sm:text-lg font-black text-white">
-                                                        {agenda.buy_reasons.title}
-                                                    </h4>
+                                            {liveMeetingError && (
+                                                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-xs font-bold">
+                                                    ⚠️ {liveMeetingError}
                                                 </div>
-                                                <span className="text-xs text-emerald-400 font-bold hidden sm:inline">
-                                                    전 부서 합동 평가 완료
-                                                </span>
-                                            </div>
-
-                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                                                {(agenda?.buy_reasons?.cards || []).map((c, idx) => (
-                                                    <div
-                                                        key={idx}
-                                                        className="bg-[#080e1a]/85 border border-white/10 hover:border-emerald-400/40 rounded-xl p-4 flex flex-col justify-between transition-all"
-                                                    >
-                                                        <div>
-                                                            <div className="flex items-center justify-between mb-2">
-                                                                <span className="text-2xl">{c.icon}</span>
-                                                                <span className="px-2 py-0.5 rounded text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                                                    {c.badge}
-                                                                </span>
-                                                            </div>
-                                                            <h5 className="text-sm font-black text-white mb-1">
-                                                                {c.title}
-                                                            </h5>
-                                                            <div className="text-xs font-bold text-amber-300 mb-2">
-                                                                {c.highlight}
-                                                            </div>
-                                                            <p className="text-xs text-gray-300 leading-relaxed">
-                                                                {c.desc}
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                ))}
-                                            </div>
+                                            )}
                                         </div>
-                                    )}
 
-                                    {/* 3. 📋 임원 합동 대면 회의록 (Executive Meeting Minutes) */}
-                                    {agenda.meeting_minutes && (
-                                        <div ref={boardroomDebateRef} className="scroll-mt-6 bg-[#0b1322] border-2 border-indigo-500/40 rounded-2xl p-5 sm:p-6 shadow-2xl relative overflow-hidden space-y-5">
-                                            {/* 회의록 헤더 */}
-                                            <div className="border-b border-white/15 pb-4">
-                                                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="px-2.5 py-0.5 rounded-md bg-indigo-500/25 border border-indigo-400/40 text-indigo-300 font-mono text-xs font-black">
-                                                            {agenda.meeting_minutes.meeting_no}
-                                                        </span>
-                                                        <span className="text-xs text-indigo-200/80 font-bold">
-                                                            공식 임원 회의록
+                                        {/* ⏳ 실시간 임원회의 진행 중 라이브 보드 */}
+                                        {liveMeetingLoading && (
+                                            <div className="bg-gradient-to-br from-[#0e1830] via-[#0b1325] to-[#13132b] border-2 border-amber-400/45 rounded-3xl p-6 space-y-4 shadow-2xl">
+                                                <div className="flex items-center justify-between flex-wrap gap-2">
+                                                    <div className="flex items-center gap-2.5">
+                                                        <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
+                                                        <span className="text-sm sm:text-base font-black text-white">
+                                                            🎙️ 5인 임원 투자심의위원회가 실시간 격론을 진행하고 있습니다...
                                                         </span>
                                                     </div>
-                                                    <span className="text-xs text-gray-400 font-mono">
-                                                        {agenda.meeting_minutes.date_time}
+                                                    <span className="px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/40 text-[11px] font-black animate-pulse">
+                                                        ● LIVE ON AIR
                                                     </span>
                                                 </div>
-
-                                                <h4 className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
-                                                    <span>📋</span>
-                                                    <span>{agenda.meeting_minutes.title}</span>
-                                                </h4>
-
-                                                <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-gray-400">
-                                                    <span>📍 장소: <strong className="text-gray-200">{agenda.meeting_minutes.location}</strong></span>
-                                                    <span>👤 주재/간사: <strong className="text-gray-200">{agenda.meeting_minutes.chairperson}</strong></span>
-                                                </div>
-
-                                                {/* 참석 임원 명단 */}
-                                                <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-white/10">
-                                                    <span className="text-[11px] text-gray-400 font-bold">참석 임원:</span>
-                                                    {(agenda?.meeting_minutes?.attendees || []).map((att, i) => (
-                                                        <span
-                                                            key={i}
-                                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/40 border border-white/10 text-xs text-gray-200"
-                                                        >
-                                                            <span>{att.avatar}</span>
-                                                            <strong className="font-extrabold text-white">{att.name}</strong>
-                                                            <span className="text-[10px] text-gray-400">({att.dept})</span>
-                                                        </span>
-                                                    ))}
-                                                </div>
-                                            </div>
-
-                                            {/* 생생한 회의 토론록 (대화체 버블) */}
-                                            <div className="space-y-3">
-                                                <div className="text-xs font-black text-amber-300 flex items-center gap-1.5">
-                                                    <span>🎙️</span>
-                                                    <span>임원진 심층 토론 및 발언 기록 (Transcript)</span>
-                                                </div>
-
-                                                <div className="space-y-2.5">
-                                                    {(agenda?.meeting_minutes?.dialogue || []).map((dlg, i) => (
+                                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                                                    {[
+                                                        { step: 1, title: '① 실시간 팩트 테이블 세팅', desc: '현재가·이평선·외인/기관 수급·DART 공시·증권사 리포트·환율/유가 취합' },
+                                                        { step: 2, title: '② 5인 임원 찬반 격론·반박', desc: '리서치(호재) vs CRO(리스크) 실명 반박 및 퀀트·글로벌 교차 검증' },
+                                                        { step: 3, title: '③ 공개 표결 & 최종 결의안', desc: '4인 찬반 표결 집계 및 대표님 질문 직답·실전 행동 지침 작성' },
+                                                    ].map((s) => (
                                                         <div
-                                                            key={i}
-                                                            className="bg-black/35 border border-white/10 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-start gap-3 hover:border-white/20 transition-all"
+                                                            key={s.step}
+                                                            className={`rounded-xl p-3 border transition-all ${
+                                                                liveMeetingStage >= s.step
+                                                                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-100'
+                                                                    : 'bg-black/35 border-white/10 text-zinc-500'
+                                                            }`}
                                                         >
-                                                            <div className="flex items-center gap-2 shrink-0 sm:w-36">
-                                                                <span className="text-xl">{dlg.avatar}</span>
-                                                                <div>
-                                                                    <div className="text-xs font-black text-white">{dlg.speaker}</div>
-                                                                    <div className="text-[10px] text-amber-400/90 font-bold">{dlg.role}</div>
-                                                                </div>
-                                                            </div>
-                                                            <div className="text-xs sm:text-sm text-gray-200 leading-relaxed sm:border-l sm:border-white/10 sm:pl-3.5">
-                                                                {dlg.text}
-                                                            </div>
+                                                            <div className="font-black">{liveMeetingStage > s.step ? '✅ ' : liveMeetingStage === s.step ? '⚡ ' : ''}{s.title}</div>
+                                                            <div className="text-[11px] mt-1 opacity-90">{s.desc}</div>
                                                         </div>
                                                     ))}
                                                 </div>
                                             </div>
+                                        )}
 
-                                            {/* 회의 최종 의결 주문 */}
-                                            <div className="bg-gradient-to-r from-emerald-950/40 via-teal-950/30 to-emerald-900/30 border-2 border-emerald-400/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                                <div className="flex items-start gap-2.5">
-                                                    <span className="text-2xl mt-0.5">💮</span>
-                                                    <div>
-                                                        <div className="text-xs font-black text-emerald-300">
-                                                            투자심의위원회 최종 의결 주문
+                                        {/* 🏛️ 2. 실시간 임원회의 결과 전광판 (실제 회의 진행 결과!) */}
+                                        {liveMeeting && !liveMeetingLoading && (
+                                            <div ref={boardroomDebateRef} className="scroll-mt-6 space-y-4">
+                                                {/* A. 회의 공식 헤더 + 테이블 위 실시간 팩트 4카드 */}
+                                                <div className="bg-gradient-to-br from-[#111c36] via-[#0c1426] to-[#0a101f] border border-white/15 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
+                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="px-2.5 py-0.5 rounded-md bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 font-mono text-xs font-black">
+                                                                {liveMeeting.meeting_no}
+                                                            </span>
+                                                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-black">
+                                                                {liveMeeting.cached ? '✓ 오늘 심의 캐시 (0원)' : '● 실시간 AI 임원 토론 완료'}
+                                                            </span>
+                                                            {liveMeeting.is_followup && (
+                                                                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-black">
+                                                                    🎤 대표이사 추가 반론 속개 회의
+                                                                </span>
+                                                            )}
                                                         </div>
-                                                        <div className="text-xs sm:text-sm text-white font-extrabold mt-0.5">
-                                                            {agenda.meeting_minutes.verdict_summary}
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="text-xs text-zinc-400 font-mono">{liveMeeting.timestamp}</span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleStartLiveMeeting({ target: liveMeeting.target_code || liveMeeting.target_name, question: liveMeeting.ceo_question, forceRefresh: true })}
+                                                                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/15 text-[11px] font-bold cursor-pointer transition-all"
+                                                            >
+                                                                ↻ 새 데이터로 재토론
+                                                            </button>
                                                         </div>
                                                     </div>
-                                                </div>
-                                                <span className="px-3.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-black text-xs shrink-0 shadow-md">
-                                                    {agenda.meeting_minutes.verdict_badge}
-                                                </span>
-                                            </div>
-                                        </div>
-                                    )}
 
-                                    {/* 임원진 릴레이 대면 보고 */}
-                                    <div className="space-y-4">
-                                        {debates.map((turn, idx) => {
-                                            const st = getStanceStyle(turn.stance_tone);
-                                            return (
-                                                <div
-                                                    key={`${turn.speaker_id}-${idx}`}
-                                                    className={`relative overflow-hidden rounded-2xl border p-4 sm:p-5 transition-all ${st.cardBorder}`}
-                                                >
-                                                    <div className={`absolute top-0 left-0 bottom-0 w-1.5 ${st.leftBar}`} />
-
-                                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pl-2">
-                                                        <div className="flex items-center gap-2.5">
-                                                            <div className="w-10 h-10 rounded-xl bg-black/40 border border-white/15 flex items-center justify-center text-xl">
-                                                                {turn.avatar}
-                                                            </div>
-                                                            <div>
-                                                                <div className="flex items-center gap-2">
-                                                                    <span className="text-sm sm:text-base font-black text-white">
-                                                                        {turn.name}
-                                                                    </span>
-                                                                    <span className="text-xs font-bold text-amber-300">
-                                                                        {turn.role}
-                                                                    </span>
-                                                                </div>
-                                                                <div className="text-[11px] text-gray-400">
-                                                                    {turn.dept}
-                                                                </div>
-                                                            </div>
-                                                        </div>
-
-                                                        <span
-                                                            className={`px-2.5 py-1 rounded-full text-xs font-extrabold border ${st.badge}`}
-                                                        >
-                                                            {turn.stance}
-                                                        </span>
-                                                    </div>
-
-                                                    <div className="pl-2">
-                                                        <h4 className={`text-sm sm:text-base font-extrabold mb-2 ${st.accent}`}>
-                                                            {turn.headline}
+                                                    <div className="space-y-1.5">
+                                                        <h4 className="text-lg sm:text-2xl font-black text-white leading-snug break-keep">
+                                                            {liveMeeting.meeting_title}
                                                         </h4>
-                                                        <div className="text-xs sm:text-sm text-gray-100 leading-relaxed whitespace-pre-line bg-black/30 rounded-xl p-3.5 border border-white/5">
-                                                            {turn.message}
+                                                        {liveMeeting.agenda_summary && (
+                                                            <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed break-keep">
+                                                                {liveMeeting.agenda_summary}
+                                                            </p>
+                                                        )}
+                                                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/10 border border-amber-400/30 text-amber-200 text-xs font-bold mt-1">
+                                                            <span>🎤 대표이사 안건:</span>
+                                                            <span>{liveMeeting.ceo_question}</span>
                                                         </div>
-                                                        <div className="mt-2.5 flex items-center justify-between text-[11px] text-gray-400">
-                                                            <span>📊 근거 데이터: {turn.data_tag}</span>
-                                                            <span>보고 순서 #{idx + 1}</span>
+                                                    </div>
+
+                                                    {/* 회의 테이블 위에 올려진 실시간 팩트 카드 4개 */}
+                                                    {Array.isArray(liveMeeting.fact_cards) && liveMeeting.fact_cards.length > 0 && (
+                                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-white/10">
+                                                            {liveMeeting.fact_cards.map((fc: any, idx: number) => (
+                                                                <div key={idx} className="bg-black/45 border border-white/10 rounded-xl p-3">
+                                                                    <div className="text-[11px] text-zinc-400 font-bold">{fc.label}</div>
+                                                                    <div className={`text-sm sm:text-base font-black font-mono mt-0.5 ${
+                                                                        fc.tone === 'positive' ? 'text-emerald-400' : fc.tone === 'negative' ? 'text-rose-400' : 'text-sky-300'
+                                                                    }`}>
+                                                                        {fc.value}
+                                                                    </div>
+                                                                    <div className="text-[10.5px] text-zinc-400 mt-0.5 truncate" title={fc.sub}>{fc.sub}</div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+
+                                                {/* B. 💮 최종 의결안 & 대표님 질문 3초 직답 + 새롭게 도출된 핵심 통찰 */}
+                                                <div className={`bg-gradient-to-br ${resBannerCls} border-2 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4`}>
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/15">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="text-2xl">💮</span>
+                                                            <div>
+                                                                <div className="text-[11px] font-black text-amber-300">투자심의위원회 최종 의결 결과</div>
+                                                                <div className="text-base sm:text-lg font-black text-white">{resObj.verdict_badge || '심의 완료'}</div>
+                                                            </div>
+                                                        </div>
+                                                        {resObj.vote_tally_text && (
+                                                            <span className="px-3 py-1 rounded-xl bg-black/50 border border-white/15 text-xs font-black text-amber-200">
+                                                                🗳️ 표결 결과: {resObj.vote_tally_text}
+                                                            </span>
+                                                        )}
+                                                    </div>
+
+                                                    {/* 대표님 질문 3초 직답 */}
+                                                    {resObj.ceo_direct_answer && (
+                                                        <div className="bg-black/50 border-l-4 border-amber-400 rounded-xl p-4 space-y-1">
+                                                            <div className="text-[11px] font-black text-amber-300">💬 정유진 비서실장 — 대표님 질문 3초 직답</div>
+                                                            <p className="text-xs sm:text-sm text-white font-bold leading-7 break-keep">
+                                                                {resObj.ceo_direct_answer}
+                                                            </p>
+                                                        </div>
+                                                    )}
+
+                                                    {/* 핵심 충돌 쟁점 */}
+                                                    {resObj.key_disagreement && (
+                                                        <div className="bg-black/35 border border-rose-400/25 rounded-xl px-3.5 py-2.5 text-xs text-rose-100 font-semibold break-keep">
+                                                            <strong className="text-rose-300 mr-1.5">⚔️ 회의실 최대 충돌 쟁점:</strong>
+                                                            {resObj.key_disagreement}
+                                                        </div>
+                                                    )}
+
+                                                    {/* 좌: 새롭게 도출된 통찰 / 우: 오늘 실전 행동 지침 */}
+                                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                                                        <div className="bg-black/45 border border-indigo-400/30 rounded-2xl p-4 space-y-2">
+                                                            <div className="text-xs font-black text-indigo-300">💡 이번 찬반 토론에서 새롭게 도출된 핵심 통찰</div>
+                                                            <ul className="space-y-2 text-xs text-zinc-100 leading-relaxed">
+                                                                {(liveMeeting.new_insights || []).map((ins: string, i: number) => (
+                                                                    <li key={i} className="flex items-start gap-2">
+                                                                        <span className="text-indigo-400 font-black shrink-0 mt-0.5">✦</span>
+                                                                        <span className="break-keep">{ins}</span>
+                                                                    </li>
+                                                                ))}
+                                                            </ul>
+                                                        </div>
+
+                                                        <div className="bg-black/45 border border-emerald-400/30 rounded-2xl p-4 space-y-2">
+                                                            <div className="text-xs font-black text-emerald-300">
+                                                                🎯 오늘 대표님 실전 행동 지침 (기준금 {((liveMeeting.capital_krw || riskCapital) / 10000).toLocaleString()}만원)
+                                                            </div>
+                                                            <ul className="space-y-2 text-xs text-emerald-50 leading-relaxed font-medium">
+                                                                {(resObj.action_plan || []).map((act: string, i: number) => (
+                                                                    <li key={i} className="flex items-start gap-2">
+                                                                        <span className="text-emerald-400 font-black shrink-0 mt-0.5">▸</span>
+                                                                        <span className="break-keep">{act}</span>
+                                                                    </li>
+                                                                ))}
+                                                            </ul>
                                                         </div>
                                                     </div>
                                                 </div>
-                                            );
-                                        })}
+
+                                                {/* C. 🗳️ 4개 본부 임원 공개 찬반 표결판 */}
+                                                {Array.isArray(liveMeeting.votes) && liveMeeting.votes.length > 0 && (
+                                                    <div className="bg-[#0b1324] border border-white/15 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xl">
+                                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                                            <div className="text-xs sm:text-sm font-black text-white flex items-center gap-2">
+                                                                <span>🗳️</span>
+                                                                <span>4개 본부 임원 공개 표결판 (실제 데이터 기반 개별 판정)</span>
+                                                            </div>
+                                                            <span className="text-[11px] text-zinc-400">각 본부별 독립 의결권 행사</span>
+                                                        </div>
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                                                            {liveMeeting.votes.map((v: any, idx: number) => {
+                                                                const vs = voteBadgeStyle(v.vote);
+                                                                return (
+                                                                    <div key={idx} className={`rounded-xl border p-3.5 space-y-2 ${vs.card}`}>
+                                                                        <div className="flex items-center justify-between gap-2">
+                                                                            <div className="flex items-center gap-2">
+                                                                                <span className="text-xl">{v.avatar}</span>
+                                                                                <div>
+                                                                                    <div className="text-xs font-black text-white">{v.name}</div>
+                                                                                    <div className="text-[10px] text-zinc-400">{v.role}</div>
+                                                                                </div>
+                                                                            </div>
+                                                                        </div>
+                                                                        <div className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-black ${vs.pill}`}>
+                                                                            {v.vote_label}
+                                                                        </div>
+                                                                        <p className="text-[11.5px] text-zinc-200 leading-relaxed break-keep">
+                                                                            {v.reason}
+                                                                        </p>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {/* D. 🎙️ 1차 입장 → 2차 실명 반박 격론 → 3차 최종 의결 생중계 토론록 */}
+                                                <div className="bg-[#0b1322] border-2 border-indigo-500/40 rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl">
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="text-lg">🎙️</span>
+                                                            <h4 className="text-sm sm:text-base font-black text-white">
+                                                                임원회의 실시간 발언·반박 기록 (Full Transcript)
+                                                            </h4>
+                                                        </div>
+                                                        <span className="text-[11px] text-indigo-300 font-bold">1차 보고 → 2차 실명 반박 → 3차 의결</span>
+                                                    </div>
+
+                                                    <div className="space-y-5">
+                                                        {(liveMeeting.rounds || []).map((rd: any, rIdx: number) => {
+                                                            const isClashRound = rd.round_no === 2;
+                                                            const isFinalRound = rd.round_no === 3;
+                                                            return (
+                                                                <div key={rIdx} className="space-y-2.5">
+                                                                    <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-black border ${
+                                                                        isClashRound
+                                                                            ? 'bg-rose-500/20 text-rose-200 border-rose-400/45'
+                                                                            : isFinalRound
+                                                                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
+                                                                            : 'bg-indigo-500/20 text-indigo-200 border-indigo-400/40'
+                                                                    }`}>
+                                                                        <span>{rd.round_title}</span>
+                                                                    </div>
+
+                                                                    <div className="space-y-2.5">
+                                                                        {(rd.turns || []).map((t: any, tIdx: number) => (
+                                                                            <div
+                                                                                key={tIdx}
+                                                                                className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-start gap-3 transition-all ${
+                                                                                    isClashRound
+                                                                                        ? 'bg-rose-950/15 border-rose-500/30 hover:border-rose-400/50'
+                                                                                        : isFinalRound
+                                                                                        ? 'bg-emerald-950/20 border-emerald-500/35'
+                                                                                        : 'bg-black/40 border-white/10 hover:border-white/20'
+                                                                                }`}
+                                                                            >
+                                                                                <div className="flex items-center gap-2.5 shrink-0 sm:w-44">
+                                                                                    <div className="w-10 h-10 rounded-xl bg-black/50 border border-white/15 flex items-center justify-center text-xl shrink-0">
+                                                                                        {t.avatar}
+                                                                                    </div>
+                                                                                    <div className="min-w-0">
+                                                                                        <div className="text-xs sm:text-sm font-black text-white">{t.name}</div>
+                                                                                        <div className="text-[10.5px] text-amber-300/90 font-bold truncate">{t.role}</div>
+                                                                                    </div>
+                                                                                </div>
+
+                                                                                <div className="flex-1 min-w-0 sm:border-l sm:border-white/10 sm:pl-4 space-y-1.5">
+                                                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                                                        {t.stance_badge && (
+                                                                                            <span className="px-2 py-0.5 rounded-md bg-white/10 text-zinc-100 text-[10.5px] font-black">
+                                                                                                {t.stance_badge}
+                                                                                            </span>
+                                                                                        )}
+                                                                                        {t.reply_to && (
+                                                                                            <span className="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-200 border border-rose-400/35 text-[10.5px] font-black">
+                                                                                                ↪ {t.reply_to}에게 응답/반박
+                                                                                            </span>
+                                                                                        )}
+                                                                                    </div>
+                                                                                    <p className="text-xs sm:text-[13.5px] text-zinc-100 leading-7 break-keep">
+                                                                                        {t.message}
+                                                                                    </p>
+                                                                                </div>
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+
+                                                    {/* E. 🎤 대표이사 추가 반론·질문 개입 (2차 속개 회의!) */}
+                                                    <div className="pt-4 border-t border-white/15 space-y-2.5">
+                                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                                            <div className="text-xs sm:text-sm font-black text-amber-300 flex items-center gap-1.5">
+                                                                <span>🎤</span>
+                                                                <span>대표이사 회의 개입 — 추가 질문이나 반론을 던져 속개 회의를 진행하세요</span>
+                                                            </div>
+                                                            <span className="text-[11px] text-zinc-400">직전 토론·표결 맥락 유지</span>
+                                                        </div>
+                                                        <form
+                                                            onSubmit={(e) => {
+                                                                e.preventDefault();
+                                                                handleStartLiveMeeting({ isFollowup: true });
+                                                            }}
+                                                            className="flex flex-col sm:flex-row gap-2"
+                                                        >
+                                                            <input
+                                                                type="text"
+                                                                value={liveMeetingFollowup}
+                                                                onChange={(e) => setLiveMeetingFollowup(e.target.value)}
+                                                                placeholder={`예: "${liveMeeting.target_name}" 내일 -3% 눌리면 그때는 매수해도 되나? / 최서연 상무 의견이 너무 보수적이지 않아?`}
+                                                                className="flex-1 bg-[#070b14] border border-amber-400/35 focus:border-amber-400 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none"
+                                                            />
+                                                            <button
+                                                                type="submit"
+                                                                disabled={liveMeetingLoading || !liveMeetingFollowup.trim()}
+                                                                className="px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-black text-xs sm:text-sm transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                                                            >
+                                                                🎤 발언 &amp; 속개 회의 진행
+                                                            </button>
+                                                        </form>
+                                                        <div className="flex flex-wrap gap-1.5">
+                                                            {[
+                                                                '그럼 정확히 얼마 가격까지 떨어지면 1차 매수 들어가도 돼?',
+                                                                '최서연 CRO 반대가 너무 보수적인 거 아닌가? 호재가 더 크지 않아?',
+                                                                `내 투자금 ${(riskCapital / 10000).toLocaleString()}만원으로 1차·2차 몇 주씩 살지 최종 합의해 줘`,
+                                                            ].map((fq) => (
+                                                                <button
+                                                                    key={fq}
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setLiveMeetingFollowup(fq);
+                                                                        handleStartLiveMeeting({ question: fq, isFollowup: true });
+                                                                    }}
+                                                                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10 text-[11px] font-medium cursor-pointer transition-all"
+                                                                >
+                                                                    &ldquo;{fq}&rdquo;
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {/* 아직 실시간 회의를 소집하지 않았을 때 안내 배너 */}
+                                        {!liveMeeting && !liveMeetingLoading && (
+                                            <div className="bg-gradient-to-br from-indigo-950/35 via-slate-900/80 to-black/60 border border-indigo-400/30 rounded-2xl p-6 text-center space-y-3">
+                                                <div className="text-3xl">🏛️</div>
+                                                <h4 className="text-base sm:text-lg font-black text-white">
+                                                    5개 본부 임원진이 회의실에서 대표님의 안건 상정을 기다리고 있습니다
+                                                </h4>
+                                                <p className="text-xs sm:text-sm text-zinc-300 max-w-2xl mx-auto leading-relaxed break-keep">
+                                                    위에서 종목 칩을 하나 누르시거나 직접 질문(예: <em>&ldquo;삼성중공업 오늘 +6% 올랐는데 외인이 팔고 있어, 지금 사도 될까?&rdquo;</em>)을 적고 <strong className="text-amber-300">[🎙️ 실시간 임원회의 소집]</strong>을 눌러주세요. 오늘 실시간 데이터를 테이블에 올리고 즉석 찬반 토론과 표결을 시작합니다!
+                                                </p>
+                                            </div>
+                                        )}
+
+                                        {/* 📋 참고: 출근 전 자동 생성 기본 브리핑 (접기 기본) */}
+                                        {agenda && (
+                                            <details className="bg-black/35 border border-white/10 rounded-2xl p-4">
+                                                <summary className="cursor-pointer text-xs font-black text-zinc-400 hover:text-zinc-200 select-none flex items-center justify-between">
+                                                    <span>📋 참고: 출근 전 자동 생성 기본 브리핑 ({agenda.title})</span>
+                                                    <span className="text-[11px] font-normal">펼쳐보기 ▾</span>
+                                                </summary>
+                                                <div className="mt-4 space-y-4">
+                                                    {agenda.key_metrics && agenda.key_metrics.length > 0 && (
+                                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                                            {(agenda?.key_metrics || []).map((m, idx) => (
+                                                                <div key={idx} className="bg-black/40 border border-white/10 rounded-xl p-3">
+                                                                    <div className="text-[11px] text-gray-400 font-semibold">{m.label}</div>
+                                                                    <div className={`text-sm font-black mt-0.5 ${m.tone === 'positive' ? 'text-emerald-400' : m.tone === 'negative' ? 'text-rose-400' : 'text-sky-300'}`}>{m.value}</div>
+                                                                    <div className="text-[11px] text-gray-400 mt-0.5 truncate">{m.sub}</div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                    <div className="space-y-2.5">
+                                                        {debates.map((turn, idx) => (
+                                                            <div key={`${turn.speaker_id}-${idx}`} className="bg-black/40 border border-white/10 rounded-xl p-3.5 space-y-1">
+                                                                <div className="flex items-center justify-between text-xs">
+                                                                    <span className="font-black text-white">{turn.avatar} {turn.name} <span className="text-amber-300 font-bold">{turn.role}</span></span>
+                                                                    <span className="text-[10.5px] text-zinc-400">{turn.stance}</span>
+                                                                </div>
+                                                                <div className="text-xs font-bold text-zinc-200">{turn.headline}</div>
+                                                                <div className="text-xs text-zinc-400 leading-relaxed whitespace-pre-line">{turn.message}</div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            </details>
+                                        )}
                                     </div>
-                                </>
-                            )}
+                                );
+                            })()}
 
                             {/* 🏛️ [대표이사 특명] 재가 종목 특별 집중 분석 전담 TFT 지휘본부 */}
                             {activeTab === 'approved_tf' && (

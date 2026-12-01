@@ -8264,3 +8264,24 @@ def execute_ceo_office_directive(
     _CEO_OFFICE_CACHE_TIME = 0.0
     return execute_ceo_company_directive(payload)
 
+
+@router.post("/ceo-office/live-meeting")
+def post_ceo_office_live_meeting(
+    payload: Dict[str, Any] = Body(default={}),
+    ceo_email: Optional[str] = Query(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    _verify_ceo_clearance(x_ceo_email, ceo_email, payload.get("ceo_email"))
+    """
+    실제 회사 투자심의위원회처럼 5인 임원이 오늘 실시간 데이터(시세·수급·DART공시·증권사리포트·뉴스·매크로)와
+    대표이사의 직접 질문을 바탕으로 1차 입장 발표 → 2차 실명 반박 격론 → 4인 공개 표결 → 최종 결의안을 실시간 도출합니다.
+    """
+    from ceo_boardroom_service import run_live_executive_meeting
+    return run_live_executive_meeting(
+        target=str(payload.get("target") or ""),
+        ceo_question=str(payload.get("ceo_question") or ""),
+        capital_krw=int(payload.get("capital_krw") or 100000),
+        previous_meeting=payload.get("previous_meeting") if isinstance(payload.get("previous_meeting"), dict) else None,
+        force_refresh=bool(payload.get("force_refresh", False)),
+    )
+
