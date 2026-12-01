@@ -5242,9 +5242,9 @@ export default function CeoOfficePage() {
     const [chatLogs, setChatLogs] = useState<CeoChatLog[]>([]);
     const [companyPolicy, setCompanyPolicy] = useState<any>({
         mode: 'balanced',
-        mode_label: '⚖️ 표준 균형운용 체제',
+        mode_label: '⚖️ 표준 균형운용 체제 (1종목 10만원)',
         auto_pilot: true,
-        alloc_per_trade_krw: 10000000,
+        alloc_per_trade_krw: 100000,
         target_1_pct: 15.0,
         target_final_pct: 30.0,
         stop_loss_pct: -3.5,
@@ -5743,7 +5743,8 @@ export default function CeoOfficePage() {
     }, [user]);
 
     const handleApproveWatchlistStock = async (item: any) => {
-        if (!confirm(`[대표이사 재가] '${item.stock_name}' 종목을 트레이딩팀 운용 포트폴리오에 정식 편입하고 1,000만원 분할 매수를 집행하시겠습니까?`)) return;
+        const effAlloc = riskCapital || companyPolicy?.alloc_per_trade_krw || 100000;
+        if (!confirm(`[대표이사 가상 모의매매 재가] '${item.stock_name}' 종목을 트레이딩팀 가상 포트폴리오에 편입하고 ${(effAlloc / 10000).toLocaleString()}만원 분할 매수(실제 돈 0원)를 집행하시겠습니까?`)) return;
         try {
             const res = await fetch(`${API_BASE_URL}/api/market/ceo-office/trading-desk/order?ceo_email=${encodeURIComponent(getCeoEmail())}`, {
                 method: 'POST',
@@ -5754,6 +5755,7 @@ export default function CeoOfficePage() {
                     category: item.category,
                     current_price: item.current_price,
                     target_price: item.target_price_final,
+                    alloc_krw: effAlloc,
                     confidence_score: 95
                 })
             });
@@ -5820,6 +5822,35 @@ export default function CeoOfficePage() {
             setActiveTab('strategy_lab');
         }
     }, [authLoading, isAdmin, fetchTradingDesk]);
+
+    // 가상 트레이딩 데스크 시드·장부 초기화 (대표님 실제 투자금 기준 맞춤)
+    const handleResetTradingDesk = async (totalCap?: number, allocKrw?: number) => {
+        const effAlloc = allocKrw || riskCapital || 100000;
+        const effCap = totalCap || Math.max(effAlloc * 10, 1000000);
+        if (!confirm(`[가상 데스크 초기화] 기존 모의 매매 기록을 비우고, 총 시드 ${(effCap / 10000).toLocaleString()}만원 (1종목당 ${(effAlloc / 10000).toLocaleString()}만원) 기준으로 새로 시작할까요?`)) return;
+        try {
+            setTradingLoading(true);
+            const res = await fetch(`${API_BASE_URL}/api/market/ceo-office/trading-desk/reset?ceo_email=${encodeURIComponent(getCeoEmail())}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CEO-Email': getCeoEmail() },
+                body: JSON.stringify({ total_capital: effCap, alloc_per_trade_krw: effAlloc }),
+            });
+            const json = await res.json();
+            if (json?.status === 'success' && json?.data) {
+                setTradingDesk(json.data);
+                if (json.data.company_policy) setCompanyPolicy(json.data.company_policy);
+                setToastMessage({
+                    title: `🔄 [가상 트레이딩 데스크 초기화 완료]`,
+                    desc: json.message || `총 시드 ${(effCap / 10000).toLocaleString()}만원 · 1종목당 ${(effAlloc / 10000).toLocaleString()}만원 기준으로 세팅되었습니다.`,
+                });
+                setTimeout(() => setToastMessage(null), 5000);
+            }
+        } catch (e) {
+            console.error('Reset trading desk error:', e);
+        } finally {
+            setTradingLoading(false);
+        }
+    };
 
     // 대표이사 시장가 즉시 전량 익절/매도
     const handleClosePosition = async (posId: string, stockName: string) => {
@@ -5910,17 +5941,18 @@ export default function CeoOfficePage() {
             const stockName = doc?.stock_name || '안건';
             const isTradableStock = doc && (doc.category_type === 'kr_stock' || doc.category_type === 'us_stock') && !['전체 시장 시스템', '글로벌 매크로', '글로벌 매크로 (환율·금리)', '한주 경제일정 캘린더', '오늘의 경제일정'].includes(stockName);
 
-            // 💼 실제 종목 안건만 트레이딩 팀으로 매수 주문 자동 전송
+            // 💼 실제 종목 안건만 트레이딩 팀으로 매수 주문 자동 전송 (대표님 실전 기준금 riskCapital 적용)
             if (doc && isTradableStock) {
+                const effAlloc = riskCapital || companyPolicy?.alloc_per_trade_krw || 100000;
                 fetch(`${API_BASE_URL}/api/market/ceo-office/trading-desk/order?ceo_email=${encodeURIComponent(getCeoEmail())}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-CEO-Email': user?.email || '' },
-                    body: JSON.stringify(doc)
+                    body: JSON.stringify({ ...doc, alloc_krw: effAlloc })
                 }).then(() => { fetchTradingDesk(); fetchOfficeData(); }).catch(e => console.error(e));
 
                 setToastMessage({
-                    title: `💼 [증권사 운용팀 주문 집행] '${stockName}' 매수 체결 완료!`,
-                    desc: `대표이사 재가 승인 완료: 트레이딩 팀이 적정 매수가에 분할 매수를 집행하였으며, 실시간 P&L 및 1차/최종 목표가 분할 매도 감시가 시작되었습니다.`
+                    title: `💼 [가상 운용팀 주문 집행] '${stockName}' ${(effAlloc / 10000).toLocaleString()}만원 체결!`,
+                    desc: `대표이사 재가 승인 완료: 가상 트레이딩 팀이 ${(effAlloc / 10000).toLocaleString()}만원 기준으로 적정가 매수를 체결하고 실시간 P&L·손절선 감시를 시작했습니다.`
                 });
             } else {
                 setToastMessage({
@@ -5946,7 +5978,8 @@ export default function CeoOfficePage() {
             }
             return next;
         });
-        // 💼 실제 매매 대상 종목만 트레이딩 팀 분할 매수 일괄 전송 (시황·일정 안건 제외)
+        // 💼 실제 매매 대상 종목만 트레이딩 팀 분할 매수 일괄 전송 (시황·일정 안건 제외, 대표님 기준금 적용)
+        const effAllocAll = riskCapital || companyPolicy?.alloc_per_trade_krw || 100000;
         autoApprovals.forEach(doc => {
             const sName = doc.stock_name || '';
             const isTradable = (doc.category_type === 'kr_stock' || doc.category_type === 'us_stock') && !['전체 시장 시스템', '글로벌 매크로', '글로벌 매크로 (환율·금리)', '한주 경제일정 캘린더', '오늘의 경제일정'].includes(sName);
@@ -5954,7 +5987,7 @@ export default function CeoOfficePage() {
             fetch(`${API_BASE_URL}/api/market/ceo-office/trading-desk/order?ceo_email=${encodeURIComponent(getCeoEmail())}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CEO-Email': user?.email || '' },
-                body: JSON.stringify(doc)
+                body: JSON.stringify({ ...doc, alloc_krw: effAllocAll })
             }).catch(e => console.error(e));
         });
         setTimeout(() => { fetchTradingDesk(); fetchOfficeData(); }, 500);
@@ -6473,29 +6506,29 @@ export default function CeoOfficePage() {
                             </h3>
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                 <div className="bg-black/50 p-3.5 rounded-2xl border border-white/10">
-                                    <div className="text-[11px] text-gray-400">총 운용 자산 (AUM)</div>
+                                    <div className="text-[11px] text-gray-400">총 가상 시드 (AUM)</div>
                                     <div className="text-base font-black text-white font-mono mt-1">
-                                        {(tradingDesk?.summary?.total_capital || 100000000).toLocaleString()}원
+                                        {(tradingDesk?.summary?.total_capital || 1000000).toLocaleString()}원
                                     </div>
                                 </div>
                                 <div className="bg-black/50 p-3.5 rounded-2xl border border-emerald-500/30">
                                     <div className="text-[11px] text-emerald-400">보유 평가 손익</div>
-                                    <div className="text-base font-black text-rose-400 font-mono mt-1">
-                                        +{(tradingDesk?.summary?.total_unrealized_pnl || 0).toLocaleString()}원
+                                    <div className={`text-base font-black font-mono mt-1 ${(tradingDesk?.summary?.total_unrealized_pnl || 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
+                                        {(tradingDesk?.summary?.total_unrealized_pnl || 0) > 0 ? '+' : ''}{(tradingDesk?.summary?.total_unrealized_pnl || 0).toLocaleString()}원
                                     </div>
                                 </div>
                                 <div className="bg-black/50 p-3.5 rounded-2xl border border-amber-500/30">
                                     <div className="text-[11px] text-amber-400">누적 실현 손익</div>
-                                    <div className="text-base font-black text-amber-300 font-mono mt-1">
-                                        +{(tradingDesk?.summary?.total_realized_pnl || 0).toLocaleString()}원
+                                    <div className={`text-base font-black font-mono mt-1 ${(tradingDesk?.summary?.total_realized_pnl || 0) >= 0 ? 'text-amber-300' : 'text-blue-400'}`}>
+                                        {(tradingDesk?.summary?.total_realized_pnl || 0) > 0 ? '+' : ''}{(tradingDesk?.summary?.total_realized_pnl || 0).toLocaleString()}원
                                     </div>
                                 </div>
                                 <div className="bg-gradient-to-br from-emerald-950/40 to-teal-950/30 p-3.5 rounded-2xl border border-emerald-500/40">
-                                    <div className="text-[11px] text-emerald-300 font-bold">종합 순수익률 (알파)</div>
-                                    <div className="text-base font-black text-rose-400 font-mono mt-1">
-                                        +{(tradingDesk?.summary?.combined_return_pct || 0)}%
+                                    <div className="text-[11px] text-emerald-300 font-bold">종합 순수익률</div>
+                                    <div className={`text-base font-black font-mono mt-1 ${(tradingDesk?.summary?.combined_return_pct || 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
+                                        {(tradingDesk?.summary?.combined_return_pct || 0) > 0 ? '+' : ''}{(tradingDesk?.summary?.combined_return_pct || 0)}%
                                     </div>
-                                    <div className="text-[10px] text-emerald-400 mt-0.5">코스피 대비 +5.8% 초과달성</div>
+                                    <div className="text-[10px] text-emerald-400 mt-0.5">가상 시드 대비 합산 성과</div>
                                 </div>
                             </div>
                         </div>
@@ -7413,9 +7446,9 @@ export default function CeoOfficePage() {
                                 </span>
                                 <div className="flex items-center gap-1 bg-black/40 p-1 rounded-xl border border-white/10 text-[11px]">
                                     {[
-                                        { id: 'aggressive', label: '🔥 공격모드(2천만)' },
-                                        { id: 'balanced', label: '⚖️ 표준균형(1천만)' },
-                                        { id: 'conservative', label: '🛡️ 안전방어(500만)' },
+                                        { id: 'aggressive', label: '🔥 공격모드(20만)' },
+                                        { id: 'balanced', label: '⚖️ 표준균형(10만)' },
+                                        { id: 'conservative', label: '🛡️ 안전방어(5만)' },
                                     ].map(m => (
                                         <button
                                             key={m.id}
@@ -10969,24 +11002,34 @@ export default function CeoOfficePage() {
                                                 </div>
                                                 <div>
                                                     <div className="flex items-center gap-2 flex-wrap">
-                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 animate-pulse">
-                                                            ● 프랍 트레이딩 데스크 실시간 가동
+                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5">
+                                                            ● 100% 가상 모의 트레이딩 데스크 (실제 돈 0원)
                                                         </span>
-                                                        <span className="text-xs text-gray-400 font-mono">
-                                                            AUM 1억원 포트폴리오
+                                                        <span className="text-xs text-amber-300 font-mono font-bold">
+                                                            가상 시드 {((tradingDesk?.summary?.total_capital || 1000000) / 10000).toLocaleString()}만원 · 1종목 {((riskCapital || companyPolicy?.alloc_per_trade_krw || 100000) / 10000).toLocaleString()}만원 기준
                                                         </span>
                                                     </div>
                                                     <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight mt-1 flex items-center gap-2">
-                                                        <span>증권사 자산운용 프랍 트레이딩 데스크</span>
+                                                        <span>증권사 자산운용 프랍 트레이딩 데스크 (실전 금액 체감 시뮬레이션)</span>
                                                     </h2>
                                                     <p className="text-xs sm:text-sm text-gray-300 mt-1">
-                                                        대표님께서 서명(재가)하신 종목을 전담 트레이더가 <span className="text-amber-300 font-bold">적정 매수가에 분할 매수</span>하고, 목표가 도달 시 <span className="text-emerald-400 font-bold">분할 익절</span>을 자동 집행하며 실시간 수익률을 직속 보고합니다.
+                                                        대표님 실제 투자금(<span className="text-amber-300 font-bold">1종목당 {((riskCapital || 100000) / 10000).toLocaleString()}만원</span>) 기준으로 재가하신 종목을 가상 분할 매수하고, 목표가 익절·손절 방어가 실제로 어떻게 돌아가는지 실시간 체험합니다.
                                                     </p>
                                                 </div>
                                             </div>
 
-                                            {/* 일일 보고서 발간 & 실시간 동기화 버튼 */}
-                                            <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+                                            {/* 일일 보고서 발간 & 시드 초기화 & 실시간 동기화 버튼 */}
+                                            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleResetTradingDesk(Math.max((riskCapital || 100000) * 10, 1000000), riskCapital || 100000)}
+                                                    disabled={tradingLoading}
+                                                    className="px-3 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                                                    title="기존 가상 기록을 비우고 현재 기준금(1종목 10만원 · 총 100만원 시드)으로 새로 시작"
+                                                >
+                                                    <span>🔄</span>
+                                                    <span>시드·기록 초기화 ({((Math.max((riskCapital || 100000) * 10, 1000000)) / 10000).toLocaleString()}만)</span>
+                                                </button>
                                                 <button
                                                     type="button"
                                                     onClick={() => setActiveTab('strategy_lab')}
@@ -11015,77 +11058,87 @@ export default function CeoOfficePage() {
                                             </div>
                                         </div>
 
-                                        {/* 4대 총괄 운용 지표 (AUM, 평가손익, 실현손익, 종합수익률) */}
-                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-5">
-                                            <div className="bg-black/50 border border-white/10 rounded-2xl p-4">
-                                                <div className="text-xs text-gray-400 font-bold flex items-center justify-between">
-                                                    <span>총 운용자산 (AUM)</span>
-                                                    <span className="text-[10px] text-zinc-500">배정금액</span>
-                                                </div>
-                                                <div className="text-lg sm:text-xl font-black text-white font-mono mt-1">
-                                                    {(tradingDesk?.summary?.total_capital || 100000000).toLocaleString()}원
-                                                </div>
-                                                <div className="text-[11px] text-gray-400 mt-1">
-                                                    가용 현금: {(tradingDesk?.summary?.available_cash || 100000000).toLocaleString()}원
-                                                </div>
-                                            </div>
+                                        {/* 4대 총괄 운용 지표 (가상 시드, 평가손익, 실현손익, 종합수익률) */}
+                                        {(() => {
+                                            const totCap = tradingDesk?.summary?.total_capital || 1000000;
+                                            const availCash = tradingDesk?.summary?.available_cash ?? totCap;
+                                            const unrealPnl = tradingDesk?.summary?.total_unrealized_pnl || 0;
+                                            const realPnl = tradingDesk?.summary?.total_realized_pnl || 0;
+                                            const combRet = tradingDesk?.summary?.combined_return_pct || 0;
+                                            return (
+                                                <>
+                                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-5">
+                                                        <div className="bg-black/50 border border-white/10 rounded-2xl p-4">
+                                                            <div className="text-xs text-gray-400 font-bold flex items-center justify-between">
+                                                                <span>총 가상 시드 (AUM)</span>
+                                                                <span className="text-[10px] text-zinc-500">1종목 {((riskCapital || 100000) / 10000).toLocaleString()}만</span>
+                                                            </div>
+                                                            <div className="text-lg sm:text-xl font-black text-white font-mono mt-1">
+                                                                {totCap.toLocaleString()}원
+                                                            </div>
+                                                            <div className="text-[11px] text-gray-400 mt-1">
+                                                                가용 현금: {availCash.toLocaleString()}원
+                                                            </div>
+                                                        </div>
 
-                                            <div className="bg-black/50 border border-emerald-500/30 rounded-2xl p-4">
-                                                <div className="text-xs text-emerald-400 font-bold flex items-center justify-between">
-                                                    <span>보유종목 평가손익</span>
-                                                    <span className="text-[10px] text-emerald-400/80">장중 실시간</span>
-                                                </div>
-                                                <div className={`text-lg sm:text-xl font-black font-mono mt-1 ${
-                                                    (tradingDesk?.summary?.total_unrealized_pnl || 0) >= 0 ? 'text-rose-400' : 'text-blue-400'
-                                                }`}>
-                                                    {(tradingDesk?.summary?.total_unrealized_pnl || 0) >= 0 ? '+' : ''}
-                                                    {(tradingDesk?.summary?.total_unrealized_pnl || 0).toLocaleString()}원
-                                                </div>
-                                                <div className="text-[11px] text-emerald-300 font-mono mt-1">
-                                                    운용 중 포지션 {tradingDesk?.summary?.active_position_count || 0}개 종목
-                                                </div>
-                                            </div>
+                                                        <div className="bg-black/50 border border-emerald-500/30 rounded-2xl p-4">
+                                                            <div className="text-xs text-emerald-400 font-bold flex items-center justify-between">
+                                                                <span>보유종목 평가손익</span>
+                                                                <span className="text-[10px] text-emerald-400/80">장중 실시간</span>
+                                                            </div>
+                                                            <div className={`text-lg sm:text-xl font-black font-mono mt-1 ${
+                                                                unrealPnl >= 0 ? 'text-rose-400' : 'text-blue-400'
+                                                            }`}>
+                                                                {unrealPnl > 0 ? '+' : ''}{unrealPnl.toLocaleString()}원
+                                                            </div>
+                                                            <div className="text-[11px] text-emerald-300 font-mono mt-1">
+                                                                운용 중 포지션 {tradingDesk?.summary?.active_position_count || 0}개 종목
+                                                            </div>
+                                                        </div>
 
-                                            <div className="bg-black/50 border border-amber-500/30 rounded-2xl p-4">
-                                                <div className="text-xs text-amber-400 font-bold flex items-center justify-between">
-                                                    <span>누적 확정 실현손익</span>
-                                                    <span className="text-[10px] text-amber-400/80">익절 완료금</span>
-                                                </div>
-                                                <div className="text-lg sm:text-xl font-black text-amber-300 font-mono mt-1">
-                                                    +{(tradingDesk?.summary?.total_realized_pnl || 0).toLocaleString()}원
-                                                </div>
-                                                <div className="text-[11px] text-gray-400 mt-1">
-                                                    매도 차익 실현 완료
-                                                </div>
-                                            </div>
+                                                        <div className={`bg-black/50 border rounded-2xl p-4 ${realPnl >= 0 ? 'border-amber-500/30' : 'border-blue-500/35'}`}>
+                                                            <div className={`text-xs font-bold flex items-center justify-between ${realPnl >= 0 ? 'text-amber-400' : 'text-blue-400'}`}>
+                                                                <span>누적 확정 실현손익</span>
+                                                                <span className="text-[10px] opacity-80">{realPnl >= 0 ? '확정 수익' : '손절·청산 확정'}</span>
+                                                            </div>
+                                                            <div className={`text-lg sm:text-xl font-black font-mono mt-1 ${realPnl >= 0 ? 'text-amber-300' : 'text-blue-400'}`}>
+                                                                {realPnl > 0 ? '+' : ''}{realPnl.toLocaleString()}원
+                                                            </div>
+                                                            <div className="text-[11px] text-gray-400 mt-1">
+                                                                {realPnl >= 0 ? '매도 차익 실현 누적' : '손절 방어 포함 누적'}
+                                                            </div>
+                                                        </div>
 
-                                            <div className="bg-gradient-to-br from-emerald-950/40 to-teal-950/30 border border-emerald-500/40 rounded-2xl p-4">
-                                                <div className="text-xs text-emerald-300 font-bold flex items-center justify-between">
-                                                    <span>종합 순수익률 / 승률</span>
-                                                    <span className="text-[10px] text-emerald-300">합산 성과</span>
-                                                </div>
-                                                <div className="text-lg sm:text-xl font-black text-rose-400 font-mono mt-1">
-                                                    +{(tradingDesk?.summary?.combined_return_pct || 0)}%
-                                                </div>
-                                                <div className="text-[11px] text-emerald-300/90 font-bold mt-1">
-                                                    운용 승률: {tradingDesk?.summary?.win_rate || 0}% ({tradingDesk?.summary?.win_count || 0}승 {tradingDesk?.summary?.loss_count || 0}패)
-                                                </div>
-                                            </div>
-                                        </div>
+                                                        <div className="bg-gradient-to-br from-emerald-950/40 to-teal-950/30 border border-emerald-500/40 rounded-2xl p-4">
+                                                            <div className="text-xs text-emerald-300 font-bold flex items-center justify-between">
+                                                                <span>종합 순수익률 / 승률</span>
+                                                                <span className="text-[10px] text-emerald-300">합산 성과</span>
+                                                            </div>
+                                                            <div className={`text-lg sm:text-xl font-black font-mono mt-1 ${combRet >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
+                                                                {combRet > 0 ? '+' : ''}{combRet}%
+                                                            </div>
+                                                            <div className="text-[11px] text-emerald-300/90 font-bold mt-1">
+                                                                운용 승률: {tradingDesk?.summary?.win_rate || 0}% ({tradingDesk?.summary?.win_count || 0}승 {tradingDesk?.summary?.loss_count || 0}패)
+                                                            </div>
+                                                        </div>
+                                                    </div>
 
-                                        {/* 트레이딩 본부장 브리핑 코멘트 */}
-                                        <div className="mt-5 p-4 rounded-2xl bg-white/5 border border-white/10 flex items-start gap-3.5">
-                                            <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center justify-center text-xl shrink-0 font-bold">
-                                                👨‍💼
-                                            </div>
-                                            <div className="text-xs text-gray-300 leading-relaxed">
-                                                <div className="font-black text-amber-300 mb-1 flex items-center gap-2">
-                                                    <span>[최민석 수석 운용역 · 프랍트레이딩 1팀장 직속 보고]</span>
-                                                    <span className="text-[10px] text-gray-400 font-normal">경력 14년 제도권 대형사 출신</span>
-                                                </div>
-                                                "대표님께서 결재 기안서에서 재가(승인)해 주신 종목들은 호가창을 정밀 분석하여 <span className="text-white font-bold">가장 유리한 적정 매수가에 분할 체결</span>을 완료하였습니다. 현재 시장 변동성 속에서도 <span className="text-rose-400 font-bold font-mono">+{tradingDesk?.summary?.combined_return_pct || 0}%</span>의 초과 수익을 안정적으로 유지 중이며, 1차 목표가(+15%) 도달 시 50% 분할 익절하여 원금을 즉시 회수하는 보수적 방어 체계를 가동하고 있습니다."
-                                            </div>
-                                        </div>
+                                                    {/* 트레이딩 본부장 브리핑 코멘트 */}
+                                                    <div className="mt-5 p-4 rounded-2xl bg-white/5 border border-white/10 flex items-start gap-3.5">
+                                                        <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center justify-center text-xl shrink-0 font-bold">
+                                                            👨‍💼
+                                                        </div>
+                                                        <div className="text-xs text-gray-300 leading-relaxed">
+                                                            <div className="font-black text-amber-300 mb-1 flex items-center gap-2">
+                                                                <span>[최민석 수석 운용역 · 프랍트레이딩 1팀장 직속 보고]</span>
+                                                                <span className="text-[10px] text-gray-400 font-normal">가상 모의운용 · 1종목 {((riskCapital || 100000) / 10000).toLocaleString()}만원 기준</span>
+                                                            </div>
+                                                            &ldquo;대표님께서 결재 기안서나 관심종목에서 승인하신 종목은 <span className="text-white font-bold">종목당 {((riskCapital || 100000) / 10000).toLocaleString()}만원(고가주·미국주는 소수점)</span>으로 가상 매수 체결됩니다. 현재 누적 성과는 <span className={`font-bold font-mono ${combRet >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>{combRet > 0 ? '+' : ''}{combRet}%</span>이며, 1차 목표가(+{companyPolicy?.target_1_pct || 15}%) 도달 시 50% 분할 익절, 손절선({companyPolicy?.stop_loss_pct || -3.5}%) 이탈 시 원금 방어 청산을 자동 시뮬레이션합니다.&rdquo;
+                                                        </div>
+                                                    </div>
+                                                </>
+                                            );
+                                        })()}
                                     </div>
 
                                     {/* 🏛️ 2. 종목별 실시간 트레이딩 운용 카드 (증권사 주문 집행판 & 원장) */}
@@ -11123,14 +11176,23 @@ export default function CeoOfficePage() {
                                                 {(tradingDesk?.positions || []).map((pos: any) => {
                                                     const isClosed = pos.status === 'CLOSED';
                                                     const isPartial = pos.status === 'PARTIAL_EXIT';
-                                                    const isProfit = (pos.pnl_pct || 0) >= 0;
+                                                    const effPnl = isClosed ? Number(pos.realized_pnl ?? 0) : Number(pos.unrealized_pnl ?? 0);
+                                                    const effPct = isClosed ? Number(pos.final_pnl_pct ?? pos.pnl_pct ?? 0) : Number(pos.pnl_pct ?? 0);
+                                                    const isStopLoss = isClosed && (
+                                                        pos.close_reason === 'STOP_LOSS' ||
+                                                        effPnl < 0 ||
+                                                        (pos.trade_logs || []).some((l: any) => l.type === 'AUTO_STOP')
+                                                    );
+                                                    const isProfit = effPnl >= 0;
 
                                                     return (
                                                         <div
                                                             key={pos.id}
                                                             className={`rounded-3xl border-2 transition-all p-5 sm:p-6 shadow-xl space-y-4 ${
-                                                                isClosed
-                                                                    ? 'bg-zinc-950/60 border-zinc-800 opacity-75'
+                                                                isStopLoss
+                                                                    ? 'bg-rose-950/15 border-rose-500/35'
+                                                                    : isClosed
+                                                                    ? 'bg-zinc-950/60 border-zinc-800 opacity-85'
                                                                     : 'bg-gradient-to-br from-[#0c1427] via-[#09101f] to-[#0a162b] border-emerald-500/35 hover:border-emerald-500/60'
                                                             }`}
                                                         >
@@ -11138,22 +11200,32 @@ export default function CeoOfficePage() {
                                                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/10">
                                                                 <div className="flex items-start gap-3">
                                                                     <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-2xl font-black shrink-0 ${
-                                                                        isClosed
+                                                                        isStopLoss
+                                                                            ? 'bg-rose-500/20 border border-rose-500/40 text-rose-300'
+                                                                            : isClosed
                                                                             ? 'bg-zinc-800 text-zinc-400'
                                                                             : 'bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/40 text-emerald-300'
                                                                     }`}>
-                                                                        {pos.category === 'us_stock' ? '🌎' : '📈'}
+                                                                        {isStopLoss ? '🛡️' : pos.category === 'us_stock' ? '🌎' : '📈'}
                                                                     </div>
                                                                     <div>
                                                                         <div className="flex items-center gap-2 flex-wrap">
                                                                             <span className={`px-2 py-0.5 rounded text-xs font-bold border ${
-                                                                                isClosed
-                                                                                    ? 'bg-zinc-800 text-zinc-400 border-zinc-700'
+                                                                                isStopLoss
+                                                                                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/45'
+                                                                                    : isClosed
+                                                                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                                                                                     : isPartial
                                                                                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                                                                                     : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                                                                             }`}>
-                                                                                {isClosed ? '⚪ 전량 익절 완료 (청산)' : isPartial ? '🟡 50% 분할 익절 완료 (잔여 보유)' : '🟢 매수 완료 · 목표가 감시 중'}
+                                                                                {isStopLoss
+                                                                                    ? '🛡️ CRO 손절 방어 청산 완료'
+                                                                                    : isClosed
+                                                                                    ? '✅ 전량 익절 완료 (청산)'
+                                                                                    : isPartial
+                                                                                    ? '🟡 50% 분할 익절 완료 (잔여 보유)'
+                                                                                    : '🟢 매수 완료 · 목표가 감시 중'}
                                                                             </span>
                                                                             <span className="text-xs text-gray-400 font-mono">
                                                                                 {pos.stock_code} · {pos.trader_name}
@@ -11177,7 +11249,7 @@ export default function CeoOfficePage() {
                                                                             className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-black text-xs transition-all cursor-pointer shadow-md shadow-emerald-500/20 flex items-center gap-1.5"
                                                                         >
                                                                             <span>⚡</span>
-                                                                            <span>시장가 전량 익절 (수익 확정)</span>
+                                                                            <span>시장가 전량 매도 (청산)</span>
                                                                         </button>
                                                                         {!isPartial && (
                                                                             <button
@@ -11186,7 +11258,7 @@ export default function CeoOfficePage() {
                                                                                 className="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35 font-bold text-xs transition-all cursor-pointer flex items-center gap-1"
                                                                             >
                                                                                 <span>🎯</span>
-                                                                                <span>50% 분할 익절</span>
+                                                                                <span>50% 분할 매도</span>
                                                                             </button>
                                                                         )}
                                                                     </div>
@@ -11212,8 +11284,8 @@ export default function CeoOfficePage() {
                                                                     <div className="text-sm sm:text-base font-black text-white font-mono mt-0.5">
                                                                         {pos.category === 'kr_stock' ? `${pos.current_price.toLocaleString()}원` : `$${pos.current_price}`}
                                                                     </div>
-                                                                    <div className={`text-[10px] mt-0.5 ${isClosed ? 'text-gray-400' : 'text-emerald-400'}`}>
-                                                                        {isClosed ? '전량 매도 청산 완료' : '실시간 호가 연동 중'}
+                                                                    <div className={`text-[10px] mt-0.5 ${isStopLoss ? 'text-rose-300' : isClosed ? 'text-gray-400' : 'text-emerald-400'}`}>
+                                                                        {isStopLoss ? '손절 방어선 도달로 전량 청산' : isClosed ? '전량 매도 청산 완료' : '실시간 호가 연동 중'}
                                                                     </div>
                                                                 </div>
 
@@ -11224,20 +11296,19 @@ export default function CeoOfficePage() {
                                                                 }`}>
                                                                     <div className="text-[11px] font-bold text-gray-300 flex items-center justify-between">
                                                                         <span>{isClosed ? '확정 실현손익' : '실시간 평가손익'}</span>
-                                                                        <span className="text-[10px] font-mono font-bold">
-                                                                            {isProfit ? '수익 중' : '손실 중'}
+                                                                        <span className={`text-[10px] font-mono font-bold ${isProfit ? 'text-rose-300' : 'text-blue-300'}`}>
+                                                                            {isClosed ? (isProfit ? '수익 확정' : '손실 확정') : (isProfit ? '수익 중' : '손실 중')}
                                                                         </span>
                                                                     </div>
                                                                     <div className={`text-sm sm:text-base font-black font-mono mt-0.5 ${
                                                                         isProfit ? 'text-rose-400' : 'text-blue-400'
                                                                     }`}>
-                                                                        {isProfit ? '+' : ''}
-                                                                        {(isClosed ? pos.realized_pnl : pos.unrealized_pnl || 0).toLocaleString()}원
+                                                                        {effPnl > 0 ? '+' : ''}{effPnl.toLocaleString()}원
                                                                     </div>
                                                                     <div className={`text-[11px] font-black font-mono mt-0.5 ${
                                                                         isProfit ? 'text-rose-300' : 'text-blue-300'
                                                                     }`}>
-                                                                        수익률: {isProfit ? '+' : ''}{pos.pnl_pct}%
+                                                                        수익률: {effPct > 0 ? '+' : ''}{effPct}%
                                                                     </div>
                                                                 </div>
 
@@ -11260,7 +11331,7 @@ export default function CeoOfficePage() {
                                                                         <span>증권사 3단계 분할 매매 진행 로드맵</span>
                                                                     </span>
                                                                     <span className="font-mono text-zinc-400">
-                                                                        현재가 {pos.category === 'kr_stock' ? `${pos.current_price.toLocaleString()}원` : `$${pos.current_price}`}
+                                                                        {isClosed ? '청산가' : '현재가'} {pos.category === 'kr_stock' ? `${pos.current_price.toLocaleString()}원` : `$${pos.current_price}`}
                                                                     </span>
                                                                 </div>
                                                                 <div className="grid grid-cols-3 gap-2 text-center text-xs">
@@ -11270,16 +11341,28 @@ export default function CeoOfficePage() {
                                                                     <div className={`p-2 rounded-xl border font-bold ${
                                                                         isPartial
                                                                             ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                                                                            : isStopLoss
+                                                                            ? 'bg-zinc-800/70 border-zinc-700 text-zinc-400'
                                                                             : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
                                                                     }`}>
-                                                                        {isPartial ? '✓ 2단계: 50% 분할 익절 완료' : '2단계: 1차 목표가(+15%) 50% 익절 대기'}
+                                                                        {isPartial
+                                                                            ? '✓ 2단계: 50% 분할 익절 완료'
+                                                                            : isStopLoss
+                                                                            ? '— 2단계: 1차 목표가 미도달'
+                                                                            : '2단계: 1차 목표가(+15%) 50% 익절 대기'}
                                                                     </div>
                                                                     <div className={`p-2 rounded-xl border font-bold ${
-                                                                        isClosed
+                                                                        isStopLoss
+                                                                            ? 'bg-rose-500/20 border-rose-500/45 text-rose-300'
+                                                                            : isClosed
                                                                             ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
                                                                             : 'bg-white/5 border-white/10 text-gray-400'
                                                                     }`}>
-                                                                        {isClosed ? '✓ 3단계: 최종 목표 전량 매도 완료' : '3단계: 최종 목표가 전량 매도 대기'}
+                                                                        {isStopLoss
+                                                                            ? '🛡️ 3단계: CRO 손절 방어 청산'
+                                                                            : isClosed
+                                                                            ? '✓ 3단계: 최종 목표 전량 익절 완료'
+                                                                            : '3단계: 최종 목표가 전량 매도 대기'}
                                                                     </div>
                                                                 </div>
                                                             </div>
@@ -11291,16 +11374,18 @@ export default function CeoOfficePage() {
                                                                         <Clock className="w-3.5 h-3.5 text-zinc-400" />
                                                                         <span>트레이딩 데스크 주문 체결 일지</span>
                                                                     </span>
-                                                                    <span className="text-[10px] text-zinc-500">감사 기록 보존</span>
+                                                                    <span className="text-[10px] text-zinc-500">가상 감사 기록 보존</span>
                                                                 </div>
                                                                 <div className="space-y-1.5 font-mono text-xs">
                                                                     {(pos.trade_logs || []).map((tl: any, i: number) => (
                                                                         <div key={i} className="flex items-start gap-2 text-zinc-300">
                                                                             <span className="text-zinc-500 text-[11px] shrink-0">[{tl.timestamp}]</span>
                                                                             <span className={`px-1 py-0.2 rounded text-[10px] font-black shrink-0 ${
-                                                                                tl.type === 'BUY'
-                                                                                    ? 'bg-rose-500/20 text-rose-300'
-                                                                                    : tl.type === 'SELL' || tl.type === 'PARTIAL_SELL'
+                                                                                tl.type === 'AUTO_STOP'
+                                                                                    ? 'bg-rose-500/25 text-rose-300'
+                                                                                    : tl.type === 'BUY'
+                                                                                    ? 'bg-amber-500/20 text-amber-300'
+                                                                                    : tl.type === 'SELL' || tl.type === 'PARTIAL_SELL' || tl.type === 'AUTO_SELL'
                                                                                     ? 'bg-emerald-500/20 text-emerald-300'
                                                                                     : 'bg-cyan-500/20 text-cyan-300'
                                                                             }`}>

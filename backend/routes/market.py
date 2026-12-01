@@ -8008,6 +8008,18 @@ def partial_sell_trading_desk_position(payload: Dict[str, Any] = Body(...), ceo_
     return res
 
 
+@router.post("/ceo-office/trading-desk/reset")
+def reset_trading_desk_state(payload: Dict[str, Any] = Body(default={}), ceo_email: Optional[str] = Query(None), x_ceo_email: Optional[str] = Header(None)):
+    _verify_ceo_clearance(x_ceo_email, ceo_email, payload.get("ceo_email"))
+    """
+    가상 트레이딩 데스크의 총 시드 및 1종목당 배정금을 대표님 실제 투자금(기본 총 100만원 / 1종목 10만원)으로 초기화합니다.
+    """
+    from ceo_trading_service import reset_trading_desk
+    tot_cap = int(payload.get("total_capital") or 1000000)
+    alloc_krw = int(payload.get("alloc_per_trade_krw") or 100000)
+    return reset_trading_desk(total_capital=tot_cap, alloc_per_trade_krw=alloc_krw)
+
+
 @router.get("/watchlist/stock-risk-triggers")
 @router.post("/watchlist/stock-risk-triggers")
 def get_watchlist_stock_risk_triggers(

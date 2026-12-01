@@ -10,9 +10,9 @@ STATE_FILE = os.path.join(os.path.dirname(__file__), "ceo_trading_state.json")
 
 DEFAULT_POLICY = {
     "mode": "balanced",  # aggressive | balanced | conservative
-    "mode_label": "⚖️ 표준 균형운용 체제",
+    "mode_label": "⚖️ 표준 균형운용 체제 (1종목 10만원)",
     "auto_pilot": True,
-    "alloc_per_trade_krw": 10000000,
+    "alloc_per_trade_krw": 100000,
     "target_1_pct": 15.0,
     "target_final_pct": 30.0,
     "stop_loss_pct": -3.5,
@@ -20,8 +20,8 @@ DEFAULT_POLICY = {
 }
 
 DEFAULT_STATE = {
-    "total_capital": 100000000,  # 1억원 초기 운용 자산 (가상)
-    "available_cash": 100000000,
+    "total_capital": 1000000,  # 100만원 가상 운용 시드 (1종목당 10만원 × 최대 10종목 실전 체감)
+    "available_cash": 1000000,
     "realized_pnl": 0,
     "win_count": 0,
     "loss_count": 0,
@@ -30,8 +30,8 @@ DEFAULT_STATE = {
     "custom_approvals": [],
     "desk_lead": {
         "name": "최민석",
-        "title": "수석 운용역 (자산운용 프랍트레이딩 1팀장)",
-        "badge": "경력 14년 · 대형 증권사 프랍트레이더 출신",
+        "title": "수석 운용역 (자산운용 프랍트레이딩 1팀장 · 가상 모의데스크)",
+        "badge": "경력 14년 · 1종목 10만원 실전 스케일 시뮬레이션",
         "avatar": "👨‍💼",
         "status": "전사 자율운용 및 대표이사 지시 대기 중"
     },
@@ -166,6 +166,17 @@ def update_realtime_quotes_for_positions(state: Dict[str, Any]) -> Dict[str, Any
     total_invested = 0
     
     for pos in state.get("positions", []):
+        if pos.get("status") == "CLOSED":
+            # 과거 청산 기록도 확정 수익률·청산 사유를 정확히 정규화
+            if pos.get("final_pnl_pct") is not None and pos.get("pnl_pct") != pos.get("final_pnl_pct"):
+                pos["pnl_pct"] = pos["final_pnl_pct"]
+                state_dirty = True
+            if not pos.get("close_reason"):
+                has_stop = any(tl.get("type") == "AUTO_STOP" for tl in (pos.get("trade_logs") or []))
+                pos["close_reason"] = "STOP_LOSS" if (has_stop or (pos.get("realized_pnl") or 0) < 0) else "TAKE_PROFIT"
+                state_dirty = True
+            continue
+
         if pos.get("status") in ["HOLDING", "PARTIAL_EXIT"]:
             code = pos.get("stock_code")
             if pos.get("category") == "kr_stock" and code in kr_quotes and kr_quotes[code] > 0:
@@ -173,17 +184,18 @@ def update_realtime_quotes_for_positions(state: Dict[str, Any]) -> Dict[str, Any
                 
             buy_p = float(pos.get("buy_price", 1))
             curr_p = float(pos.get("current_price", buy_p))
-            qty = int(pos.get("qty", 1))
+            qty = float(pos.get("qty", 1))
+            qty_str = f"{int(qty):,}주" if qty == int(qty) else f"{qty:.2f}주"
             
             if pos.get("category") == "kr_stock":
-                invested = int(buy_p * qty)
-                current_val = int(curr_p * qty)
+                invested = int(pos.get("invested_krw") or round(buy_p * qty))
+                current_val = int(round(curr_p * qty))
                 unrealized = current_val - invested
                 pnl_pct = round(((curr_p - buy_p) / buy_p) * 100, 2)
             else: # US stock
-                invested = pos.get("invested_krw", 10000000)
+                invested = int(pos.get("invested_krw", 100000))
                 pnl_pct = round(((curr_p - buy_p) / buy_p) * 100, 2)
-                unrealized = int(invested * (pnl_pct / 100.0))
+                unrealized = int(round(invested * (pnl_pct / 100.0)))
 
             t1_p = float(pos.get("target_price_1") or (buy_p * 1.15))
             tf_p = float(pos.get("target_price_final") or (buy_p * 1.30))
@@ -192,14 +204,17 @@ def update_realtime_quotes_for_positions(state: Dict[str, Any]) -> Dict[str, Any
             if auto_pilot and curr_p >= tf_p and pos.get("status") in ["HOLDING", "PARTIAL_EXIT"]:
                 proceeds = invested + unrealized
                 pos["status"] = "CLOSED"
+                pos["close_reason"] = "TAKE_PROFIT"
                 pos["close_date"] = now_str
                 pos["close_price"] = curr_p
                 pos["realized_pnl"] = unrealized
+                pos["unrealized_pnl"] = 0
+                pos["pnl_pct"] = pnl_pct
                 pos["final_pnl_pct"] = pnl_pct
                 pos.setdefault("trade_logs", []).append({
                     "timestamp": time_short,
                     "type": "AUTO_SELL",
-                    "message": f"⚡ [전사 자율운용] 최종 목표가({tf_p:,}) 달성 → 전량 {qty}주 자동 익절 완료! ({unrealized:+,}원 / {pnl_pct:+.2f}%)"
+                    "message": f"⚡ [전사 자율운용] 최종 목표가({tf_p:,}) 달성 → 전량 {qty_str} 자동 익절 완료! ({unrealized:+,}원 / {pnl_pct:+.2f}%)"
                 })
                 state["realized_pnl"] = state.get("realized_pnl", 0) + unrealized
                 state["available_cash"] = state.get("available_cash", 0) + proceeds
@@ -220,14 +235,17 @@ def update_realtime_quotes_for_positions(state: Dict[str, Any]) -> Dict[str, Any
             elif auto_pilot and curr_p <= sl_p and pos.get("status") in ["HOLDING", "PARTIAL_EXIT"]:
                 proceeds = invested + unrealized
                 pos["status"] = "CLOSED"
+                pos["close_reason"] = "STOP_LOSS"
                 pos["close_date"] = now_str
                 pos["close_price"] = curr_p
                 pos["realized_pnl"] = unrealized
+                pos["unrealized_pnl"] = 0
+                pos["pnl_pct"] = pnl_pct
                 pos["final_pnl_pct"] = pnl_pct
                 pos.setdefault("trade_logs", []).append({
                     "timestamp": time_short,
                     "type": "AUTO_STOP",
-                    "message": f"🛡️ [CRO 리스크 자동방어] 손절 기준선({sl_p:,}) 도달 → 원금 보호를 위해 전량 {qty}주 자동 매도 집행 ({unrealized:+,}원 / {pnl_pct:+.2f}%)"
+                    "message": f"🛡️ [CRO 리스크 자동방어] 손절 기준선({sl_p:,}) 도달 → 원금 보호를 위해 전량 {qty_str} 자동 매도 집행 ({unrealized:+,}원 / {pnl_pct:+.2f}%)"
                 })
                 state["realized_pnl"] = state.get("realized_pnl", 0) + unrealized
                 state["available_cash"] = state.get("available_cash", 0) + proceeds
@@ -249,8 +267,8 @@ def update_realtime_quotes_for_positions(state: Dict[str, Any]) -> Dict[str, Any
                 state_dirty = True
                 continue
             elif auto_pilot and curr_p >= t1_p and pos.get("status") == "HOLDING" and qty >= 2:
-                sell_qty = max(1, qty // 2)
-                rem_qty = qty - sell_qty
+                sell_qty = max(1, int(qty) // 2)
+                rem_qty = int(qty) - sell_qty
                 part_pnl = int(unrealized * (sell_qty / qty))
                 part_inv = int(invested * (sell_qty / qty))
                 proceeds = part_inv + part_pnl
@@ -289,14 +307,15 @@ def update_realtime_quotes_for_positions(state: Dict[str, Any]) -> Dict[str, Any
     if state_dirty:
         save_trading_state(state)
             
+    tot_cap = max(1, int(state.get("total_capital", 1000000)))
     state["summary"] = {
-        "total_capital": state.get("total_capital", 100000000),
+        "total_capital": tot_cap,
         "total_invested": total_invested,
-        "available_cash": state.get("available_cash", 100000000),
+        "available_cash": state.get("available_cash", tot_cap),
         "total_unrealized_pnl": total_unrealized_pnl,
         "total_realized_pnl": state.get("realized_pnl", 0),
         "combined_profit": total_unrealized_pnl + state.get("realized_pnl", 0),
-        "combined_return_pct": round(((total_unrealized_pnl + state.get("realized_pnl", 0)) / state.get("total_capital", 100000000)) * 100, 2),
+        "combined_return_pct": round(((total_unrealized_pnl + state.get("realized_pnl", 0)) / tot_cap) * 100, 2),
         "active_position_count": len([p for p in state.get("positions", []) if p.get("status") in ["HOLDING", "PARTIAL_EXIT"]]),
         "win_count": state.get("win_count", 0),
         "loss_count": state.get("loss_count", 0),
@@ -367,15 +386,23 @@ def execute_ceo_approved_stock_trade(doc_data: Dict[str, Any]) -> Dict[str, Any]
     # 증권사 트레이딩 팀의 최적 분할 매수가 계산 (KRX 호가단위 준수)
     buy_price = curr_num if cat_type != "kr_stock" else float(_round_krx_tick(curr_num * 0.997))
     
-    # 1회 배정 운용 자금: 대표이사 전사 운용 방침(company_policy) 연동 (기본 1,000만원)
+    # 1회 배정 운용 자금: 대표이사 전사 운용 방침(company_policy) 연동 (기본 10만원)
     policy = state.get("company_policy", DEFAULT_POLICY)
-    alloc_krw = int(doc_data.get("alloc_krw") or policy.get("alloc_per_trade_krw", 10000000))
+    alloc_krw = int(doc_data.get("alloc_krw") or policy.get("alloc_per_trade_krw", 100000))
     if cat_type == "kr_stock":
-        qty = max(1, int(alloc_krw / max(1.0, buy_price)))
-        actual_invested = int(buy_price * qty)
+        if buy_price <= alloc_krw:
+            qty: Any = max(1, int(alloc_krw // max(1.0, buy_price)))
+            actual_invested = int(round(buy_price * qty))
+        else:
+            # 1주 가격이 기준금(10만원 등)보다 비싼 고가주는 소수점 매수 기준으로 예산 엄수
+            qty = round(alloc_krw / max(1.0, buy_price), 2)
+            actual_invested = alloc_krw
     else:
-        qty = max(1, int((alloc_krw / 1380.0) / max(0.01, buy_price)))
+        qty = round((alloc_krw / 1380.0) / max(0.01, buy_price), 3)
         actual_invested = alloc_krw
+    qty_label = f"{int(qty):,}주" if float(qty) == int(float(qty)) else f"{float(qty):.2f}주(소수점)"
+    price_disp = f"{int(buy_price):,}원" if cat_type == "kr_stock" else f"${buy_price:.2f}"
+    t1_disp = f"{int(_round_krx_tick(buy_price * (1.0 + float(policy.get('target_1_pct', 15.0)) / 100.0))):,}원" if cat_type == "kr_stock" else f"${buy_price * (1.0 + float(policy.get('target_1_pct', 15.0)) / 100.0):.2f}"
         
     # 목표가 및 손절선 계산 (대표이사 운용 방침 연동)
     t1_pct = float(policy.get("target_1_pct", 15.0))
@@ -408,10 +435,10 @@ def execute_ceo_approved_stock_trade(doc_data: Dict[str, Any]) -> Dict[str, Any]
         "target_price_1": int(target_1) if cat_type == "kr_stock" else round(target_1, 2),
         "target_price_final": int(target_final) if cat_type == "kr_stock" else round(target_final, 2),
         "stop_loss_price": int(stop_loss) if cat_type == "kr_stock" else round(stop_loss, 2),
-        "strategy_note": f"대표이사 재가 승인 완료. 적정 매수가({int(buy_price):,}원)에 분할 매수 체결 완료. 1차 목표가({int(target_1):,}원) 도달 시 50% 분할 익절, 최종 목표가({int(target_final):,}원) 전량 익절 감시 가동.",
+        "strategy_note": f"대표이사 재가 승인 완료. 적정 매수가({price_disp})에 {qty_label}({actual_invested:,}원) 분할 매수 체결 완료. 1차 목표가({t1_disp}) 도달 시 50% 분할 익절, 손절선 이탈 시 원금 방어 감시 가동.",
         "trade_logs": [
-            {"timestamp": time_short, "type": "BUY", "message": f"대표이사 재가 승인 접수 → 최적 분할 매수가 {qty}주 @ {int(buy_price):,}원 체결 완료 (배정금: {actual_invested:,}원)"},
-            {"timestamp": time_short, "type": "ORDER", "message": f"1차 목표가({int(target_1):,}원, +15%) 50% 분할 매도 및 최종 목표가({int(target_final):,}원) 전량 매도 감시 가동"}
+            {"timestamp": time_short, "type": "BUY", "message": f"대표이사 재가 승인 접수 → 최적 분할 매수가 {qty_label} @ {price_disp} 체결 완료 (배정금: {actual_invested:,}원)"},
+            {"timestamp": time_short, "type": "ORDER", "message": f"1차 목표가({t1_disp}, +{t1_pct:g}%) 50% 분할 매도 및 손절선({int(stop_loss):,}원 / {sl_pct:g}%) 감시 가동" if cat_type == "kr_stock" else f"1차 목표가({t1_disp}, +{t1_pct:g}%) 50% 분할 매도 및 손절선(${stop_loss:.2f} / {sl_pct:g}%) 감시 가동"}
         ]
     }
     
@@ -422,7 +449,7 @@ def execute_ceo_approved_stock_trade(doc_data: Dict[str, Any]) -> Dict[str, Any]
         "stock_name": stock_name,
         "side": "매수",
         "qty": qty,
-        "price_str": f"{int(buy_price):,}원" if cat_type == "kr_stock" else f"${buy_price:.2f}",
+        "price_str": price_disp,
         "amount_str": f"{actual_invested:,}원",
         "status": "체결완료",
         "trader": "최민석 수석"
@@ -430,10 +457,29 @@ def execute_ceo_approved_stock_trade(doc_data: Dict[str, Any]) -> Dict[str, Any]
     
     state["positions"].insert(0, new_pos)
     state["blotter"].insert(0, new_blotter)
-    state["available_cash"] = max(0, state.get("available_cash", 100000000) - actual_invested)
+    state["available_cash"] = max(0, state.get("available_cash", 1000000) - actual_invested)
     
     save_trading_state(state)
-    return {"status": "success", "message": f"[{stock_name}] 트레이딩 팀 매수 주문 체결 완료!", "position": new_pos}
+    return {"status": "success", "message": f"[{stock_name}] {qty_label}({actual_invested:,}원) 가상 매수 체결 완료!", "position": new_pos}
+
+def reset_trading_desk(total_capital: int = 1000000, alloc_per_trade_krw: int = 100000) -> Dict[str, Any]:
+    """가상 트레이딩 데스크의 시드머니·1종목 배정금을 대표님 실제 투자 규모에 맞춰 깔끔하게 초기화합니다."""
+    eff_cap = max(100000, int(total_capital or 1000000))
+    eff_alloc = max(10000, min(eff_cap, int(alloc_per_trade_krw or 100000)))
+    now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    fresh = json.loads(json.dumps(DEFAULT_STATE))
+    fresh["total_capital"] = eff_cap
+    fresh["available_cash"] = eff_cap
+    fresh["company_policy"]["alloc_per_trade_krw"] = eff_alloc
+    fresh["company_policy"]["mode_label"] = f"⚖️ 표준 균형운용 체제 (1종목 {eff_alloc // 10000:,}만원)"
+    fresh["company_policy"]["updated_at"] = now_str
+    save_trading_state(fresh)
+    fresh = update_realtime_quotes_for_positions(fresh)
+    return {
+        "status": "success",
+        "message": f"가상 트레이딩 데스크가 총 시드 {eff_cap:,}원 (1종목당 {eff_alloc:,}원) 기준으로 깔끔하게 초기화되었습니다!",
+        "data": fresh,
+    }
 
 def close_trading_position(pos_id: str, reason: str = "대표이사 시장가 즉시 익절 지시") -> Dict[str, Any]:
     state = load_trading_state()
@@ -445,29 +491,33 @@ def close_trading_position(pos_id: str, reason: str = "대표이사 시장가 �
     now_str = now_kst.strftime("%Y-%m-%d %H:%M:%S")
     time_short = now_kst.strftime("%H:%M:%S")
     
-    curr_p = pos.get("current_price", pos.get("buy_price"))
-    buy_p = pos.get("buy_price")
-    qty = pos.get("qty")
-    invested = pos.get("invested_krw", 10000000)
+    curr_p = float(pos.get("current_price", pos.get("buy_price")))
+    buy_p = float(pos.get("buy_price"))
+    qty = float(pos.get("qty", 1))
+    qty_str = f"{int(qty):,}주" if qty == int(qty) else f"{qty:.2f}주"
+    invested = int(pos.get("invested_krw", 100000))
     
     if pos.get("category") == "kr_stock":
-        proceeds = int(curr_p * qty)
+        proceeds = int(round(curr_p * qty))
         pnl_krw = proceeds - invested
         pnl_pct = round(((curr_p - buy_p) / buy_p) * 100, 2)
     else:
         pnl_pct = round(((curr_p - buy_p) / buy_p) * 100, 2)
-        pnl_krw = int(invested * (pnl_pct / 100.0))
+        pnl_krw = int(round(invested * (pnl_pct / 100.0)))
         proceeds = invested + pnl_krw
         
     pos["status"] = "CLOSED"
+    pos["close_reason"] = "TAKE_PROFIT" if pnl_krw >= 0 else "STOP_LOSS"
     pos["close_date"] = now_str
     pos["close_price"] = curr_p
     pos["realized_pnl"] = pnl_krw
+    pos["unrealized_pnl"] = 0
+    pos["pnl_pct"] = pnl_pct
     pos["final_pnl_pct"] = pnl_pct
     pos["trade_logs"].append({
         "timestamp": time_short,
         "type": "SELL",
-        "message": f"{reason} → 전량 {qty}주 매도 체결! 실현손익: {pnl_krw:+,}원 ({pnl_pct:+.2f}%) 확정"
+        "message": f"{reason} → 전량 {qty_str} 매도 체결! 실현손익: {pnl_krw:+,}원 ({pnl_pct:+.2f}%) 확정"
     })
     
     # 업데이트 통계
@@ -509,34 +559,45 @@ def partial_sell_position(pos_id: str) -> Dict[str, Any]:
     now_str = now_kst.strftime("%Y-%m-%d %H:%M:%S")
     time_short = now_kst.strftime("%H:%M:%S")
     
-    total_qty = pos.get("qty", 2)
-    sell_qty = max(1, total_qty // 2)
-    rem_qty = total_qty - sell_qty
+    total_qty = float(pos.get("qty", 2))
+    if total_qty >= 2 and total_qty == int(total_qty):
+        sell_qty: Any = max(1, int(total_qty) // 2)
+        rem_qty: Any = int(total_qty) - sell_qty
+    else:
+        sell_qty = round(total_qty / 2.0, 3)
+        rem_qty = round(total_qty - sell_qty, 3)
+    sell_qty_str = f"{int(sell_qty):,}주" if float(sell_qty) == int(float(sell_qty)) else f"{float(sell_qty):.2f}주"
+    rem_qty_str = f"{int(rem_qty):,}주" if float(rem_qty) == int(float(rem_qty)) else f"{float(rem_qty):.2f}주"
     
-    curr_p = pos.get("current_price", pos.get("buy_price"))
-    buy_p = pos.get("buy_price")
+    curr_p = float(pos.get("current_price", pos.get("buy_price")))
+    buy_p = float(pos.get("buy_price"))
+    tot_inv = int(pos.get("invested_krw", 100000))
+    ratio = float(sell_qty) / max(0.0001, total_qty)
+    part_invested = int(round(tot_inv * ratio))
     
     pnl_pct = round(((curr_p - buy_p) / buy_p) * 100, 2)
     if pos.get("category") == "kr_stock":
-        proceeds = int(curr_p * sell_qty)
-        pnl_krw = int((curr_p - buy_p) * sell_qty)
+        proceeds = int(round(curr_p * float(sell_qty)))
+        pnl_krw = proceeds - part_invested
     else:
-        part_invested = int(pos.get("invested_krw", 10000000) * (sell_qty / total_qty))
-        pnl_krw = int(part_invested * (pnl_pct / 100.0))
+        pnl_krw = int(round(part_invested * (pnl_pct / 100.0)))
         proceeds = part_invested + pnl_krw
         
     pos["qty"] = rem_qty
-    pos["invested_krw"] = int(pos.get("invested_krw", 10000000) * (rem_qty / total_qty))
+    pos["invested_krw"] = max(0, tot_inv - part_invested)
     pos["status"] = "PARTIAL_EXIT"
     pos["trade_logs"].append({
         "timestamp": time_short,
         "type": "PARTIAL_SELL",
-        "message": f"1차 목표 분할 익절 → 50% 물량({sell_qty}주) 매도 체결 완료! 실현손익: {pnl_krw:+,}원 ({pnl_pct:+.2f}%) 확정, 잔여 {rem_qty}주는 최종 목표가까지 보유."
+        "message": f"1차 목표 분할 익절 → 50% 물량({sell_qty_str}) 매도 체결 완료! 실현손익: {pnl_krw:+,}원 ({pnl_pct:+.2f}%) 확정, 잔여 {rem_qty_str}는 최종 목표가까지 보유."
     })
     
     state["realized_pnl"] = state.get("realized_pnl", 0) + pnl_krw
     state["available_cash"] = state.get("available_cash", 0) + proceeds
-    state["win_count"] = state.get("win_count", 0) + 1
+    if pnl_krw >= 0:
+        state["win_count"] = state.get("win_count", 0) + 1
+    else:
+        state["loss_count"] = state.get("loss_count", 0) + 1
     
     blotter_item = {
         "order_id": f"ORD-{now_kst.strftime('%Y%m%d')}-{len(state.get('blotter', [])) + 1:03d}",
@@ -887,9 +948,9 @@ def execute_ceo_company_directive(payload: Dict[str, Any]) -> Dict[str, Any]:
     if cmd_type == "UPDATE_POLICY":
         new_mode = payload.get("mode", policy.get("mode", "balanced"))
         mode_map = {
-            "aggressive": ("🔥 공격적 수익극대화 체제", 20000000, 20.0, 40.0, -5.0),
-            "balanced": ("⚖️ 표준 균형운용 체제", 10000000, 15.0, 30.0, -3.5),
-            "conservative": ("🛡️ 보수적 원금방어 체제", 5000000, 10.0, 20.0, -2.5),
+            "aggressive": ("🔥 공격적 수익극대화 체제 (1종목 20만원)", 200000, 20.0, 40.0, -5.0),
+            "balanced": ("⚖️ 표준 균형운용 체제 (1종목 10만원)", 100000, 15.0, 30.0, -3.5),
+            "conservative": ("🛡️ 보수적 원금방어 체제 (1종목 5만원)", 50000, 10.0, 20.0, -2.5),
         }
         m_label, def_alloc, def_t1, def_tf, def_sl = mode_map.get(new_mode, mode_map["balanced"])
         policy["mode"] = new_mode
@@ -1040,21 +1101,21 @@ def execute_ceo_company_directive(payload: Dict[str, Any]) -> Dict[str, Any]:
         mode_changed_msg = ""
         if any(w in raw_text for w in ["공격적", "공격모드", "공격 모드", "풀매수"]):
             policy["mode"] = "aggressive"
-            policy["mode_label"] = "🔥 공격적 수익극대화 체제"
-            policy["alloc_per_trade_krw"] = 20000000
+            policy["mode_label"] = "🔥 공격적 수익극대화 체제 (1종목 20만원)"
+            policy["alloc_per_trade_krw"] = 200000
             policy["target_1_pct"] = 20.0
             policy["stop_loss_pct"] = -5.0
-            mode_changed_msg = "전사 운용 방침을 [🔥 공격적 수익극대화 체제(1회 2,000만원)]로 전환하고, "
+            mode_changed_msg = "전사 운용 방침을 [🔥 공격적 수익극대화 체제(1회 20만원)]로 전환하고, "
         elif any(w in raw_text for w in ["보수적", "방어모드", "방어 모드", "안전하게", "원금방어"]):
             policy["mode"] = "conservative"
-            policy["mode_label"] = "🛡️ 보수적 원금방어 체제"
-            policy["alloc_per_trade_krw"] = 5000000
+            policy["mode_label"] = "🛡️ 보수적 원금방어 체제 (1종목 5만원)"
+            policy["alloc_per_trade_krw"] = 50000
             policy["target_1_pct"] = 10.0
             policy["stop_loss_pct"] = -2.5
-            mode_changed_msg = "전사 운용 방침을 [🛡️ 보수적 원금방어 체제(1회 500만원, 손절 -2.5%)]로 전환하고, "
+            mode_changed_msg = "전사 운용 방침을 [🛡️ 보수적 원금방어 체제(1회 5만원, 손절 -2.5%)]로 전환하고, "
 
-        # 배정 금액 직접 지정 확인 (예: "1500만원", "2000만원", "500만원")
-        m_amt = re.search(r'(\d{3,5})\s*만\s*원', raw_text.replace(",", ""))
+        # 배정 금액 직접 지정 확인 (예: "10만원", "30만원", "50만원")
+        m_amt = re.search(r'(\d{1,5})\s*만\s*원', raw_text.replace(",", ""))
         custom_alloc = None
         if m_amt:
             custom_alloc = int(m_amt.group(1)) * 10000
@@ -1124,7 +1185,7 @@ def execute_ceo_company_directive(payload: Dict[str, Any]) -> Dict[str, Any]:
                     "category_type": cat_type,
                     "current_price": c_price_str,
                     "target_price": t_price_str,
-                    "alloc_krw": custom_alloc or policy.get("alloc_per_trade_krw", 10000000)
+                    "alloc_krw": custom_alloc or policy.get("alloc_per_trade_krw", 100000)
                 })
                 state = load_trading_state()
                 state = update_realtime_quotes_for_positions(state)
