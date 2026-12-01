@@ -7915,10 +7915,18 @@ def get_ceo_office_boardroom(
     except Exception as e:
         print(f"[CEOOffice] weekly review & calendar build error: {e}")
 
+    _wd_ko_names = ["월", "화", "수", "목", "금", "토", "일"]
+    _report_date_iso = now_kst.strftime("%Y-%m-%d")
+    _report_date_ko = f"{now_kst.year}년 {now_kst.month}월 {now_kst.day}일 ({_wd_ko_names[now_kst.weekday()]})"
+    _report_time_hm = now_kst.strftime("%H:%M")
+
     resp_data = {
         "status": "success",
         "data": {
             "updated_at": now_kst.strftime("%H:%M:%S"),
+            "report_date_iso": _report_date_iso,
+            "report_date_ko": _report_date_ko,
+            "report_generated_at": f"{_report_date_ko} {_report_time_hm}",
             "office_status": office_mode,
             "executives": CEO_OFFICE_EXECUTIVES,
             "company_policy": company_policy_data,

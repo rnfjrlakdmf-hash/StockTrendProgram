@@ -5171,6 +5171,9 @@ export default function CeoOfficePage() {
     const [marketDesk, setMarketDesk] = useState<ResearchReportItem[]>([]);
     const [officeStatus, setOfficeStatus] = useState<string>('🏖️ 주말·야간 24시간 비상근무 가동 · 전 부서 자율 시장 분석 및 대표이사 결재 상정 완료');
     const [updatedAt, setUpdatedAt] = useState<string>('');
+    const [reportDateIso, setReportDateIso] = useState<string>('');
+    const [reportDateKo, setReportDateKo] = useState<string>('');
+    const [reportGeneratedAt, setReportGeneratedAt] = useState<string>('');
     const [loading, setLoading] = useState<boolean>(false);
     const [freshLoaded, setFreshLoaded] = useState<boolean>(false);
     const [isCallingMeeting, setIsCallingMeeting] = useState<boolean>(false);
@@ -6079,6 +6082,9 @@ export default function CeoOfficePage() {
                 if (Array.isArray(d.market_desk) && d.market_desk.length > 0) setMarketDesk(d.market_desk);
                 if (d.office_status) setOfficeStatus(d.office_status);
                 if (d.updated_at) setUpdatedAt(d.updated_at);
+                if (d.report_date_iso) setReportDateIso(d.report_date_iso);
+                if (d.report_date_ko) setReportDateKo(d.report_date_ko);
+                if (d.report_generated_at) setReportGeneratedAt(d.report_generated_at);
                 if (d.company_policy && Object.keys(d.company_policy).length > 0) setCompanyPolicy(d.company_policy);
                 if (Array.isArray(d.directive_logs)) setDirectiveLogs(d.directive_logs);
                 if (d.weekly_review && Object.keys(d.weekly_review).length > 0) setWeeklyReview(d.weekly_review);
@@ -6120,6 +6126,9 @@ export default function CeoOfficePage() {
             if (Array.isArray(d.market_desk) && d.market_desk.length > 0) setMarketDesk(d.market_desk);
             if (d.office_status) setOfficeStatus(d.office_status);
             if (d.updated_at) setUpdatedAt(d.updated_at);
+            if (d.report_date_iso) setReportDateIso(d.report_date_iso);
+            if (d.report_date_ko) setReportDateKo(d.report_date_ko);
+            if (d.report_generated_at) setReportGeneratedAt(d.report_generated_at);
             if (d.company_policy && Object.keys(d.company_policy).length > 0) setCompanyPolicy(d.company_policy);
             if (d.weekly_review && Object.keys(d.weekly_review).length > 0) setWeeklyReview(d.weekly_review);
             if (d.weekly_calendar && Object.keys(d.weekly_calendar).length > 0) setWeeklyCalendar(d.weekly_calendar);
@@ -6317,6 +6326,63 @@ export default function CeoOfficePage() {
         if (statusFilter === 'approved' && signStatus !== 'approved') return false;
         return true;
     });
+
+    // 📅 [리포트 생성 연·월·일·시각 정밀 표기] 실제 기안서가 생성된 날짜를 1초 만에 확인
+    const reportDateInfo = useMemo(() => {
+        const wdNames = ['일', '월', '화', '수', '목', '금', '토'];
+        const formatIsoToKo = (iso: string) => {
+            const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (!m) return '';
+            const y = Number(m[1]);
+            const mo = Number(m[2]);
+            const d = Number(m[3]);
+            const dt = new Date(y, mo - 1, d);
+            const wd = wdNames[dt.getDay()] || '';
+            return `${y}년 ${mo}월 ${d}일 (${wd})`;
+        };
+
+        // 1) 백엔드 공식 report_date_iso 우선, 없으면 기안서 문서번호(제 YYYYMMDD-..호)에서 실제 생성일 추출
+        let iso = reportDateIso;
+        let ko = reportDateKo;
+        if (!iso && Array.isArray(autoApprovals) && autoApprovals.length > 0) {
+            for (const doc of autoApprovals) {
+                const raw = `${doc?.doc_number || ''} ${doc?.doc_id || ''}`;
+                const m = raw.match(/(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/);
+                if (m) {
+                    iso = `${m[1]}-${m[2]}-${m[3]}`;
+                    ko = formatIsoToKo(iso);
+                    break;
+                }
+            }
+        }
+
+        // KST 기준 현재 날짜 계산
+        const now = new Date();
+        const kstNow = new Date(now.getTime() + (now.getTimezoneOffset() + 540) * 60000);
+        const todayIso = `${kstNow.getFullYear()}-${String(kstNow.getMonth() + 1).padStart(2, '0')}-${String(kstNow.getDate()).padStart(2, '0')}`;
+        const todayKo = `${kstNow.getFullYear()}년 ${kstNow.getMonth() + 1}월 ${kstNow.getDate()}일 (${wdNames[kstNow.getDay()]})`;
+
+        if (!iso) {
+            iso = todayIso;
+            ko = todayKo;
+        }
+        if (!ko) {
+            ko = formatIsoToKo(iso) || todayKo;
+        }
+
+        const timeHm = updatedAt ? updatedAt.slice(0, 5) : '';
+        const generatedLabel = reportGeneratedAt || (timeHm ? `${ko} ${timeHm}` : ko);
+        const isToday = iso === todayIso;
+
+        return {
+            iso,
+            ko,
+            timeHm,
+            generatedLabel,
+            todayKo,
+            isToday,
+        };
+    }, [reportDateIso, reportDateKo, reportGeneratedAt, updatedAt, autoApprovals]);
 
     // 🎯 [CEO Executive Intelligence] 오늘 올라온 15건 결재 기안서 데이터 100% 실시간 연동 집계
     const intelligenceMetrics = useMemo(() => {
@@ -6703,10 +6769,43 @@ export default function CeoOfficePage() {
                                 </span>
                             </div>
 
-                            {/* 메인 헤드라인 (품격 있는 프리미엄 타이포그래피) */}
+                            {/* 메인 헤드라인 (품격 있는 프리미엄 타이포그래피 + 리포트 생성 연·월·일 명확 표기) */}
                             <div>
+                                {/* 📅 리포트 생성 날짜 도장 배너 (몇년도 몇월 몇일 생성 리포트인지 1초 확인) */}
+                                <div className="flex flex-wrap items-center gap-2 mb-2.5">
+                                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border text-xs sm:text-sm font-black shadow-md ${
+                                        reportDateInfo.isToday
+                                            ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
+                                            : 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                                    }`}>
+                                        <span>📅</span>
+                                        <span>{reportDateInfo.generatedLabel} 생성 리포트</span>
+                                    </span>
+
+                                    {loading ? (
+                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-sky-500/15 border border-sky-400/40 text-sky-200 text-[11px] font-bold">
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                            <span>{reportDateInfo.todayKo} 최신 리포트 확인 중…</span>
+                                        </span>
+                                    ) : reportDateInfo.isToday ? (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-black">
+                                            <span>🟢</span>
+                                            <span>오늘 생성된 최신 리포트</span>
+                                        </span>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => fetchOfficeData('', '', false)}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 text-[11px] font-black cursor-pointer transition-colors"
+                                        >
+                                            <RefreshCw className="w-3 h-3" />
+                                            <span>이전 날짜 리포트 · 오늘({reportDateInfo.todayKo}) 새로 불러오기</span>
+                                        </button>
+                                    )}
+                                </div>
+
                                 <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-[34px] font-black tracking-tight text-white leading-snug">
-                                    대표님, 오늘 시장 분석이 완료되었습니다. <br className="hidden sm:inline" />
+                                    대표님, <span className="text-amber-300">{reportDateInfo.ko}</span> 시장 분석이 완료되었습니다. <br className="hidden sm:inline" />
                                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-gradient-to-r from-amber-500/25 via-yellow-500/20 to-amber-500/25 border border-amber-400/50 text-amber-300 font-extrabold shadow-sm mr-2 align-middle my-1">
                                         📋 {freshLoaded ? `총 ${totalDocs}건의 결재 기안서` : '결재 기안서 최신 내용 불러오는 중… ⏳'}
                                     </span>
@@ -6717,7 +6816,7 @@ export default function CeoOfficePage() {
                                         📌 당일 핵심 지침
                                     </span>
                                     <span className="text-gray-300 font-medium">
-                                        증권사 리서치 전수 점검 완료 · <strong className="text-emerald-300 font-bold">실적 흑자 턴어라운드 + 50일선 수급 돌파</strong> 검증 안건만 엄선 상정
+                                        {reportDateInfo.ko} 기준 증권사 리서치 전수 점검 완료 · <strong className="text-emerald-300 font-bold">실적 흑자 턴어라운드 + 50일선 수급 돌파</strong> 검증 안건만 엄선 상정
                                     </span>
                                 </div>
                             </div>
