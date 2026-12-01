@@ -9309,17 +9309,17 @@ export default function CeoOfficePage() {
                                                     <span className="text-zinc-400 font-mono text-[11px]">총 {summaryDocs.length}건 상정</span>
                                                 </div>
                                                 <div className="overflow-x-auto">
-                                                    <table className="w-full min-w-[820px] text-left border-collapse table-auto">
+                                                    <table className="w-full min-w-[900px] text-left border-collapse table-fixed">
                                                         <thead>
                                                             <tr className="bg-[#111c35] border-b border-white/15 text-[11px] font-black text-amber-300">
-                                                                <th className="py-2.5 px-2 text-center whitespace-nowrap w-[70px]">구분</th>
-                                                                <th className="py-2.5 px-2.5 whitespace-nowrap min-w-[110px]">종목명 (코드)</th>
-                                                                <th className="py-2.5 px-2 text-right whitespace-nowrap min-w-[95px]">현재 진입가</th>
-                                                                <th className="py-2.5 px-2 text-right whitespace-nowrap min-w-[95px]">목표가 (수익)</th>
-                                                                <th className="py-2.5 px-2 text-right whitespace-nowrap min-w-[85px]">1천만 수익</th>
-                                                                <th className="py-2.5 px-2 text-center whitespace-nowrap min-w-[85px]">손절 기준선</th>
-                                                                <th className="py-2.5 px-3 min-w-[180px]">핵심 투자 포인트 (1줄 요약)</th>
-                                                                <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-[85px]">원클릭 결재</th>
+                                                                <th className="py-2.5 px-2 text-center w-[76px]">구분</th>
+                                                                <th className="py-2.5 px-2 w-[124px]">종목명 (코드)</th>
+                                                                <th className="py-2.5 px-2 text-right w-[104px]">현재 진입가</th>
+                                                                <th className="py-2.5 px-2 text-right w-[114px]">목표가 (수익)</th>
+                                                                <th className="py-2.5 px-2 text-right w-[132px]">매수 한도 · 수익</th>
+                                                                <th className="py-2.5 px-1.5 text-center w-[86px]">손절 기준선</th>
+                                                                <th className="py-2.5 px-2.5">핵심 투자 포인트 (1줄 요약)</th>
+                                                                <th className="py-2.5 px-2 text-center w-[96px]">원클릭 결재</th>
                                                             </tr>
                                                         </thead>
                                                         <tbody className="divide-y divide-white/10 text-xs">
@@ -9327,11 +9327,32 @@ export default function CeoOfficePage() {
                                                                 const isApproved = (signMap[doc.doc_id]?.status || 'pending') === 'approved';
                                                                 const theme = getCategoryTheme(doc);
                                                                 const oneLinePoint = (doc.easy_headline || doc.secretary_conclusion || doc.title || '').replace(/\s+/g, ' ').trim();
-                                                                
-                                                                // 1천만원 수익 깔끔하게 압축 포맷 (약 +3,920,000원 -> +392만원)
-                                                                const compactProfit = doc.profit_10m
-                                                                    ? doc.profit_10m.replace('약 ', '').replace(',000원', '만원')
-                                                                    : '수익 기대';
+
+                                                                // 현재 진입가("24,300원 (+4.97%)")를 2줄로 깔끔하게 분리
+                                                                const rawCurPrice = (doc.current_price || '실시간 연동').trim();
+                                                                const curPriceMatch = rawCurPrice.match(/^(.+?)\s*(\([^)]+\))$/);
+                                                                const curPriceMain = curPriceMatch ? curPriceMatch[1] : rawCurPrice;
+                                                                const curPriceDiff = curPriceMatch ? curPriceMatch[2] : '';
+
+                                                                // 매수 한도·수익 문구를 2줄로 압축해 가로 밀림 방지
+                                                                const rawProfit = (doc.profit_10m || '수익 기대').replace('약 ', '').replace(',000원', '만원').trim();
+                                                                const profitParts = (() => {
+                                                                    const mGain = rawProfit.match(/^(.*?)\s*\(기대수익\s*([^)]+)\)$/);
+                                                                    if (mGain) {
+                                                                        return {
+                                                                            main: mGain[2].trim(),
+                                                                            sub: mGain[1].replace(' 매수 가능', '').trim(),
+                                                                        };
+                                                                    }
+                                                                    const mFrac = rawProfit.match(/^(1주당\s*[^()]+?)\s*\(([^)]+)\)$/);
+                                                                    if (mFrac) {
+                                                                        return {
+                                                                            main: mFrac[2].replace('10만원 ', '').trim(),
+                                                                            sub: mFrac[1].trim(),
+                                                                        };
+                                                                    }
+                                                                    return { main: rawProfit, sub: '' };
+                                                                })();
 
                                                                 return (
                                                                     <tr
@@ -9341,28 +9362,29 @@ export default function CeoOfficePage() {
                                                                         }`}
                                                                     >
                                                                         {/* 1. 구분 */}
-                                                                        <td className="py-2.5 px-2 align-middle text-center whitespace-nowrap">
-                                                                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${theme.pill}`}>
-                                                                                <span>{theme.icon}</span>
-                                                                                <span>{theme.shortLabel}</span>
+                                                                        <td className="py-2.5 px-1.5 align-middle text-center">
+                                                                            <span className={`inline-flex items-center justify-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold border max-w-full truncate ${theme.pill}`} title={theme.shortLabel}>
+                                                                                <span className="shrink-0">{theme.icon}</span>
+                                                                                <span className="truncate">{theme.shortLabel}</span>
                                                                             </span>
                                                                         </td>
 
                                                                         {/* 2. 종목명 (코드) */}
-                                                                        <td className="py-2.5 px-2.5 align-middle whitespace-nowrap">
+                                                                        <td className="py-2.5 px-2 align-middle">
                                                                             <button
                                                                                 type="button"
                                                                                 onClick={() => {
                                                                                     setSelectedDocId(doc.doc_id);
                                                                                     setActiveTab('electronic_sign');
                                                                                 }}
-                                                                                className="text-left group cursor-pointer block"
+                                                                                className="text-left group cursor-pointer block w-full min-w-0"
+                                                                                title={doc.stock_name}
                                                                             >
-                                                                                <div className="flex flex-col justify-center py-0.5">
-                                                                                    <span className="font-bold text-white group-hover:text-amber-300 transition-colors text-xs leading-normal truncate max-w-[130px]">
+                                                                                <div className="flex flex-col justify-center py-0.5 min-w-0">
+                                                                                    <span className="font-bold text-white group-hover:text-amber-300 transition-colors text-xs leading-snug truncate">
                                                                                         {doc.stock_name}
                                                                                     </span>
-                                                                                    <span className="text-[10px] text-gray-400 font-mono leading-normal mt-0.5">
+                                                                                    <span className="text-[10px] text-gray-400 font-mono leading-normal mt-0.5 truncate">
                                                                                         {doc.stock_code || doc.doc_number}
                                                                                     </span>
                                                                                 </div>
@@ -9370,58 +9392,75 @@ export default function CeoOfficePage() {
                                                                         </td>
 
                                                                         {/* 3. 현재 진입가 */}
-                                                                        <td className="py-2.5 px-2 align-middle text-right whitespace-nowrap font-mono text-xs font-bold text-gray-200">
-                                                                            <div className="py-0.5 leading-normal">
-                                                                                {doc.current_price || '실시간 연동'}
+                                                                        <td className="py-2.5 px-2 align-middle text-right font-mono">
+                                                                            <div className="flex flex-col items-end justify-center py-0.5">
+                                                                                <span className="text-xs font-bold text-gray-100 leading-snug whitespace-nowrap">
+                                                                                    {curPriceMain}
+                                                                                </span>
+                                                                                {curPriceDiff && (
+                                                                                    <span className={`text-[10px] font-bold leading-normal mt-0.5 whitespace-nowrap ${
+                                                                                        curPriceDiff.includes('+') ? 'text-rose-400' : curPriceDiff.includes('-') ? 'text-sky-400' : 'text-gray-400'
+                                                                                    }`}>
+                                                                                        {curPriceDiff}
+                                                                                    </span>
+                                                                                )}
                                                                             </div>
                                                                         </td>
 
                                                                         {/* 4. 목표가 (기대수익) */}
-                                                                        <td className="py-2.5 px-2 align-middle text-right whitespace-nowrap font-mono">
+                                                                        <td className="py-2.5 px-2 align-middle text-right font-mono">
                                                                             <div className="flex flex-col items-end justify-center py-0.5">
-                                                                                <span className="font-bold text-amber-300 text-xs leading-normal">
+                                                                                <span className="font-bold text-amber-300 text-[11.5px] leading-snug break-keep line-clamp-2 text-right" title={doc.target_price || '목표가 산정'}>
                                                                                     {doc.target_price || '목표가 산정'}
                                                                                 </span>
                                                                                 {doc.upside_pct && (
-                                                                                    <span className="text-[10px] font-black text-rose-400 leading-normal mt-0.5">
+                                                                                    <span className="text-[10px] font-black text-rose-400 leading-normal mt-0.5 whitespace-nowrap">
                                                                                         {doc.upside_pct}
                                                                                     </span>
                                                                                 )}
                                                                             </div>
                                                                         </td>
 
-                                                                        {/* 5. 1천만 기대수익 */}
-                                                                        <td className="py-2.5 px-2 align-middle text-right whitespace-nowrap font-mono font-bold text-emerald-300 text-xs">
-                                                                            <div className="py-0.5 leading-normal">
-                                                                                {compactProfit}
+                                                                        {/* 5. 매수 한도 · 기대수익 (2줄 압축) */}
+                                                                        <td className="py-2.5 px-2 align-middle text-right">
+                                                                            <div className="flex flex-col items-end justify-center py-0.5" title={rawProfit}>
+                                                                                <span className="font-mono font-bold text-emerald-300 text-[11.5px] leading-snug break-keep line-clamp-1">
+                                                                                    {profitParts.main}
+                                                                                </span>
+                                                                                {profitParts.sub && (
+                                                                                    <span className="text-[10px] text-zinc-400 font-medium leading-normal mt-0.5 truncate max-w-full">
+                                                                                        {profitParts.sub}
+                                                                                    </span>
+                                                                                )}
                                                                             </div>
                                                                         </td>
 
                                                                         {/* 6. 손절선 */}
-                                                                        <td className="py-2.5 px-2 align-middle text-center whitespace-nowrap">
-                                                                            <span className="inline-block px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[10px] font-bold">
-                                                                                -3.5% (50일선)
+                                                                        <td className="py-2.5 px-1.5 align-middle text-center">
+                                                                            <span className="inline-flex flex-col items-center px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[10px] font-bold leading-tight">
+                                                                                <span>-3.5%</span>
+                                                                                <span className="text-[9px] text-rose-300/80">(50일선)</span>
                                                                             </span>
                                                                         </td>
 
-                                                                        {/* 7. 핵심 투자 포인트 */}
-                                                                        <td className="py-2.5 px-3 align-middle text-xs text-gray-200 min-w-[180px] whitespace-normal">
-                                                                            <div className="line-clamp-2 font-normal text-[11px] leading-relaxed break-keep text-gray-300 py-0.5">
+                                                                        {/* 7. 핵심 투자 포인트 (짤림 없이 2줄 깔끔 표시) */}
+                                                                        <td className="py-2.5 px-2.5 align-middle text-xs text-gray-200 whitespace-normal">
+                                                                            <div className="line-clamp-2 font-normal text-[11px] leading-relaxed break-keep text-gray-200 py-0.5" title={oneLinePoint}>
                                                                                 {oneLinePoint}
                                                                             </div>
                                                                         </td>
 
                                                                         {/* 8. 원클릭 결재 */}
-                                                                        <td className="py-2.5 px-2.5 align-middle text-center whitespace-nowrap">
+                                                                        <td className="py-2.5 px-2 align-middle text-center whitespace-nowrap">
                                                                             {isApproved ? (
-                                                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
+                                                                                <span className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
                                                                                     ✓ 재가완료
                                                                                 </span>
                                                                             ) : (
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => updateSignature(doc.doc_id, 'approved')}
-                                                                                    className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition-all cursor-pointer shadow-sm hover:scale-105 active:scale-95"
+                                                                                    className="px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-black transition-all cursor-pointer shadow-sm hover:scale-105 active:scale-95"
                                                                                 >
                                                                                     🖋️ 즉시 승인
                                                                                 </button>
@@ -9504,7 +9543,7 @@ export default function CeoOfficePage() {
 
                                                             <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs">
                                                                 <span className="text-emerald-300 font-black">
-                                                                    💰 1천만 투자 시: {doc.profit_10m || '수익 기대'}
+                                                                    💰 실전 매수 · 수익: {doc.profit_10m || '수익 기대'}
                                                                 </span>
                                                                 <button
                                                                     type="button"
