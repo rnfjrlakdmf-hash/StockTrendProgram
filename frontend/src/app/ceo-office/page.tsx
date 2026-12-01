@@ -10459,70 +10459,259 @@ export default function CeoOfficePage() {
                                                 {/* 🛡️ 실시간 바닥 지지력 판독기 (신호등 + 3구간 눈금 바 + 4대 자동 채점) */}
                                                 {liveMeeting.support_monitor && renderSupportTestMonitorCard(liveMeeting.support_monitor, liveMeeting.target_name)}
 
-                                                {/* B. 💮 최종 의결안 & 대표님 질문 3초 직답 + 새롭게 도출된 핵심 통찰 */}
-                                                <div className={`bg-gradient-to-br ${resBannerCls} border-2 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4`}>
-                                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/15">
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="text-2xl">💮</span>
-                                                            <div>
-                                                                <div className="text-[11px] font-black text-amber-300">투자심의위원회 최종 의결 결과</div>
-                                                                <div className="text-base sm:text-lg font-black text-white">{resObj.verdict_badge || '심의 완료'}</div>
+                                                {/* B. 💮 1초 의결 요약본 (표결 시각 현황판 + 금액·주수 단계별 실행표 + 핵심 통찰) */}
+                                                {(() => {
+                                                    const ep = liveMeeting.execution_plan;
+                                                    // 표결 요약 (백엔드 계산 우선, 없을 시 votes에서 즉시 집계)
+                                                    const vs = liveMeeting.vote_summary || (() => {
+                                                        const rawV: any[] = Array.isArray(liveMeeting.votes) ? liveMeeting.votes : [];
+                                                        const defs = [
+                                                            { vote: 'buy', short_label: '적극 매수·홀딩', emoji: '🟢' },
+                                                            { vote: 'conditional', short_label: '조건부 분할', emoji: '🟡' },
+                                                            { vote: 'hold', short_label: '관망·보류', emoji: '⏸️' },
+                                                            { vote: 'avoid', short_label: '매수 반대·축소', emoji: '🔴' },
+                                                        ];
+                                                        const tot = Math.max(rawV.length, 1);
+                                                        const groups = defs.map((d) => {
+                                                            const names = rawV.filter((x) => (x?.vote || 'hold') === d.vote).map((x) => x?.name || '임원');
+                                                            return { ...d, count: names.length, pct: Math.round((names.length / tot) * 100), names };
+                                                        });
+                                                        return {
+                                                            total: rawV.length,
+                                                            groups,
+                                                            headline: resObj.vote_tally_text || '표결 집계 완료',
+                                                        };
+                                                    })();
+                                                    const barColors: Record<string, string> = {
+                                                        buy: 'bg-emerald-400',
+                                                        conditional: 'bg-amber-400',
+                                                        hold: 'bg-slate-400',
+                                                        avoid: 'bg-rose-500',
+                                                    };
+                                                    const chipColors: Record<string, string> = {
+                                                        buy: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200',
+                                                        conditional: 'bg-amber-500/20 border-amber-400/45 text-amber-200',
+                                                        hold: 'bg-slate-500/20 border-slate-400/40 text-slate-200',
+                                                        avoid: 'bg-rose-500/20 border-rose-400/45 text-rose-200',
+                                                    };
+                                                    const stepToneCls: Record<string, string> = {
+                                                        emerald: 'border-emerald-400/40 bg-emerald-950/30',
+                                                        amber: 'border-amber-400/40 bg-amber-950/30',
+                                                        sky: 'border-sky-400/40 bg-sky-950/30',
+                                                        rose: 'border-rose-500/45 bg-rose-950/30',
+                                                    };
+                                                    const stepBadgeCls: Record<string, string> = {
+                                                        emerald: 'bg-emerald-400 text-slate-950',
+                                                        amber: 'bg-amber-400 text-slate-950',
+                                                        sky: 'bg-sky-400 text-slate-950',
+                                                        rose: 'bg-rose-500 text-white',
+                                                    };
+
+                                                    return (
+                                                        <div className={`bg-gradient-to-br ${resBannerCls} border-2 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4`}>
+                                                            {/* 1) 최종 의결 헤더 */}
+                                                            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/15">
+                                                                <div className="flex items-center gap-2.5">
+                                                                    <span className="text-2xl">💮</span>
+                                                                    <div>
+                                                                        <div className="text-[11px] font-black text-amber-300">투자심의위원회 1초 의결 요약본</div>
+                                                                        <div className="text-base sm:text-xl font-black text-white">{resObj.verdict_badge || '심의 완료'}</div>
+                                                                    </div>
+                                                                </div>
+                                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                                    {ep?.now_action_badge && (
+                                                                        <span className="px-3 py-1 rounded-xl bg-amber-400 text-slate-950 text-xs font-black shadow-sm">
+                                                                            {ep.now_action_badge}
+                                                                        </span>
+                                                                    )}
+                                                                    {vs?.headline && (
+                                                                        <span className="px-3 py-1 rounded-xl bg-black/50 border border-white/15 text-xs font-black text-amber-200">
+                                                                            🗳️ {vs.headline}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+
+                                                            {/* 2) 🗳️ 4인 표결 한눈에 현황판 (비율 막대 + 임원 이름 칩) */}
+                                                            {Array.isArray(vs?.groups) && vs.total > 0 && (
+                                                                <div className="bg-black/45 border border-white/10 rounded-2xl p-3.5 space-y-2.5">
+                                                                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                                                                        <span className="font-black text-white">🗳️ 임원 {vs.total}인 표결 한눈에 보기</span>
+                                                                        <span className="text-zinc-400 font-bold">각 본부장 독립 투표 집계</span>
+                                                                    </div>
+                                                                    {/* 비율 막대 */}
+                                                                    <div className="h-3 rounded-full overflow-hidden flex bg-white/10 border border-white/10">
+                                                                        {vs.groups.filter((g: any) => g.count > 0).map((g: any) => (
+                                                                            <div
+                                                                                key={g.vote}
+                                                                                style={{ width: `${(g.count / vs.total) * 100}%` }}
+                                                                                className={`${barColors[g.vote] || 'bg-slate-400'} transition-all duration-300 border-r border-black/30 last:border-r-0`}
+                                                                                title={`${g.short_label} ${g.count}표 (${(g.names || []).join(', ')})`}
+                                                                            />
+                                                                        ))}
+                                                                    </div>
+                                                                    {/* 표결 그룹 칩 */}
+                                                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                                                        {vs.groups.map((g: any) => (
+                                                                            <div
+                                                                                key={g.vote}
+                                                                                className={`rounded-xl border px-2.5 py-2 flex flex-col justify-between ${
+                                                                                    g.count > 0
+                                                                                        ? chipColors[g.vote]
+                                                                                        : 'bg-white/[0.02] border-white/5 text-zinc-500 opacity-55'
+                                                                                }`}
+                                                                            >
+                                                                                <div className="flex items-center justify-between text-[11px] font-black">
+                                                                                    <span>{g.emoji} {g.short_label}</span>
+                                                                                    <span className="font-mono text-xs">{g.count}표</span>
+                                                                                </div>
+                                                                                <div className="text-[10.5px] font-bold mt-1 truncate">
+                                                                                    {g.count > 0 ? (g.names || []).join(' · ') : '해당 없음'}
+                                                                                </div>
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
+                                                                </div>
+                                                            )}
+
+                                                            {/* 3) 💳 대표님 기준금 맞춤 4대 핵심 가격·금액 요약 카드 */}
+                                                            {ep && (
+                                                                <div className="space-y-3">
+                                                                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                                                                        <div className="bg-black/55 border border-amber-400/35 rounded-xl p-3 space-y-1">
+                                                                            <div className="text-[10.5px] font-black text-amber-300">💰 총 배정 기준금</div>
+                                                                            <div className="text-base sm:text-lg font-black font-mono text-white">{ep.total_budget_str}</div>
+                                                                            <div className="text-[10.5px] text-amber-100/90 font-semibold leading-snug break-keep">{ep.now_spend_summary}</div>
+                                                                        </div>
+                                                                        <div className="bg-black/55 border border-sky-400/35 rounded-xl p-3 space-y-1">
+                                                                            <div className="text-[10.5px] font-black text-sky-300">🎯 1차 매수·대응 가격</div>
+                                                                            <div className="text-base sm:text-lg font-black font-mono text-sky-200">{ep.entry_zone_str}</div>
+                                                                            <div className="text-[10.5px] text-zinc-300 font-semibold leading-snug break-keep">
+                                                                                1차 {ep.stage1_amount_str} ({ep.stage1_shares_str})
+                                                                            </div>
+                                                                        </div>
+                                                                        <div className="bg-black/55 border border-rose-500/40 rounded-xl p-3 space-y-1">
+                                                                            <div className="text-[10.5px] font-black text-rose-300">🛑 절대 손절 방어선</div>
+                                                                            <div className="text-base sm:text-lg font-black font-mono text-rose-400">
+                                                                                {ep.stop_loss_str} <span className="text-[11px]">({ep.stop_loss_pct}%)</span>
+                                                                            </div>
+                                                                            <div className="text-[10.5px] text-rose-200/90 font-semibold leading-snug">
+                                                                                1차 기준 최대손실 {ep.max_loss_str} 방어
+                                                                            </div>
+                                                                        </div>
+                                                                        <div className="bg-black/55 border border-emerald-400/35 rounded-xl p-3 space-y-1">
+                                                                            <div className="text-[10.5px] font-black text-emerald-300">🏆 1차 목표 익절가</div>
+                                                                            <div className="text-base sm:text-lg font-black font-mono text-emerald-300">
+                                                                                {ep.take_profit_str} <span className="text-[11px]">(+{ep.take_profit_pct}%)</span>
+                                                                            </div>
+                                                                            <div className="text-[10.5px] text-emerald-200/90 font-semibold leading-snug">
+                                                                                1차 기준 기대수익 {ep.exp_profit_str}
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+
+                                                                    {/* 보유자일 경우 1차 실행 후 예상 새 평단가 배너 */}
+                                                                    {ep.new_avg_note && (
+                                                                        <div className="bg-emerald-500/15 border border-emerald-400/40 rounded-xl px-3.5 py-2 text-xs font-black text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                                                                            <span>📉 1차 분할 매수 실행 시 예상 평단가 변화</span>
+                                                                            <span className="font-mono text-white">{ep.new_avg_note}</span>
+                                                                        </div>
+                                                                    )}
+
+                                                                    {/* 4) 📋 그대로 따라 하는 단계별 금액·수량 실행표 (STEP 1 → 2 → 3) */}
+                                                                    {Array.isArray(ep.steps) && ep.steps.length > 0 && (
+                                                                        <div className="bg-black/50 border border-white/15 rounded-2xl p-4 space-y-2.5">
+                                                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                                <div className="text-xs sm:text-sm font-black text-white flex items-center gap-1.5">
+                                                                                    <span>📋</span>
+                                                                                    <span>그대로 따라 하는 단계별 금액·주수 실행표 (기준금 {ep.total_budget_str})</span>
+                                                                                </div>
+                                                                                <span className="text-[10.5px] text-amber-300 font-bold">
+                                                                                    애매한 표현 없이 정확한 금액·수량 확정
+                                                                                </span>
+                                                                            </div>
+                                                                            <div className="space-y-2">
+                                                                                {ep.steps.map((st: any, sIdx: number) => (
+                                                                                    <div
+                                                                                        key={sIdx}
+                                                                                        className={`rounded-xl border p-3 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center ${stepToneCls[st.tone] || stepToneCls.sky}`}
+                                                                                    >
+                                                                                        <div className="md:col-span-3 flex items-center gap-2">
+                                                                                            <span className={`px-2 py-0.5 rounded-md text-[10.5px] font-black shrink-0 ${stepBadgeCls[st.tone] || stepBadgeCls.sky}`}>
+                                                                                                {st.step_no}
+                                                                                            </span>
+                                                                                            <span className="text-xs font-black text-white leading-snug break-keep">
+                                                                                                {st.title}
+                                                                                            </span>
+                                                                                        </div>
+                                                                                        <div className="md:col-span-2 bg-black/40 rounded-lg px-2.5 py-1.5 border border-white/10">
+                                                                                            <div className="text-[9.5px] text-zinc-400 font-bold">실행 가격</div>
+                                                                                            <div className="text-xs font-black font-mono text-amber-200">{st.price_str}</div>
+                                                                                        </div>
+                                                                                        <div className="md:col-span-3 bg-black/40 rounded-lg px-2.5 py-1.5 border border-white/10">
+                                                                                            <div className="text-[9.5px] text-zinc-400 font-bold">투입 금액 · 주수</div>
+                                                                                            <div className="text-xs font-black font-mono text-white">{st.amount_str}</div>
+                                                                                        </div>
+                                                                                        <div className="md:col-span-4 text-[11.5px] text-zinc-100 leading-relaxed font-medium break-keep">
+                                                                                            {st.rule}
+                                                                                        </div>
+                                                                                    </div>
+                                                                                ))}
+                                                                            </div>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            )}
+
+                                                            {/* 5) 대표님 질문 3초 직답 */}
+                                                            {resObj.ceo_direct_answer && (
+                                                                <div className="bg-black/50 border-l-4 border-amber-400 rounded-xl p-3.5 space-y-1">
+                                                                    <div className="text-[11px] font-black text-amber-300">💬 정유진 비서실장 — 대표님 질문 3초 직답</div>
+                                                                    <p className="text-xs sm:text-sm text-white font-bold leading-7 break-keep">
+                                                                        {resObj.ceo_direct_answer}
+                                                                    </p>
+                                                                </div>
+                                                            )}
+
+                                                            {/* 핵심 충돌 쟁점 */}
+                                                            {resObj.key_disagreement && (
+                                                                <div className="bg-black/35 border border-rose-400/25 rounded-xl px-3.5 py-2.5 text-xs text-rose-100 font-semibold break-keep">
+                                                                    <strong className="text-rose-300 mr-1.5">⚔️ 회의실 최대 충돌 쟁점:</strong>
+                                                                    {resObj.key_disagreement}
+                                                                </div>
+                                                            )}
+
+                                                            {/* 좌: 새롭게 도출된 통찰 / 우: 임원 합의 핵심 메모 */}
+                                                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                                                                <div className="bg-black/45 border border-indigo-400/30 rounded-2xl p-4 space-y-2">
+                                                                    <div className="text-xs font-black text-indigo-300">💡 이번 찬반 토론에서 새롭게 도출된 핵심 통찰</div>
+                                                                    <ul className="space-y-2 text-xs text-zinc-100 leading-relaxed">
+                                                                        {(liveMeeting.new_insights || []).map((ins: string, i: number) => (
+                                                                            <li key={i} className="flex items-start gap-2">
+                                                                                <span className="text-indigo-400 font-black shrink-0 mt-0.5">✦</span>
+                                                                                <span className="break-keep">{ins}</span>
+                                                                            </li>
+                                                                        ))}
+                                                                    </ul>
+                                                                </div>
+
+                                                                <div className="bg-black/45 border border-emerald-400/30 rounded-2xl p-4 space-y-2">
+                                                                    <div className="text-xs font-black text-emerald-300">
+                                                                        🎯 임원 합의 핵심 체크리스트 (기준금 {((liveMeeting.capital_krw || riskCapital) / 10000).toLocaleString()}만원)
+                                                                    </div>
+                                                                    <ul className="space-y-2 text-xs text-emerald-50 leading-relaxed font-medium">
+                                                                        {(resObj.action_plan || []).map((act: string, i: number) => (
+                                                                            <li key={i} className="flex items-start gap-2">
+                                                                                <span className="text-emerald-400 font-black shrink-0 mt-0.5">▸</span>
+                                                                                <span className="break-keep">{act}</span>
+                                                                            </li>
+                                                                        ))}
+                                                                    </ul>
+                                                                </div>
                                                             </div>
                                                         </div>
-                                                        {resObj.vote_tally_text && (
-                                                            <span className="px-3 py-1 rounded-xl bg-black/50 border border-white/15 text-xs font-black text-amber-200">
-                                                                🗳️ 표결 결과: {resObj.vote_tally_text}
-                                                            </span>
-                                                        )}
-                                                    </div>
-
-                                                    {/* 대표님 질문 3초 직답 */}
-                                                    {resObj.ceo_direct_answer && (
-                                                        <div className="bg-black/50 border-l-4 border-amber-400 rounded-xl p-4 space-y-1">
-                                                            <div className="text-[11px] font-black text-amber-300">💬 정유진 비서실장 — 대표님 질문 3초 직답</div>
-                                                            <p className="text-xs sm:text-sm text-white font-bold leading-7 break-keep">
-                                                                {resObj.ceo_direct_answer}
-                                                            </p>
-                                                        </div>
-                                                    )}
-
-                                                    {/* 핵심 충돌 쟁점 */}
-                                                    {resObj.key_disagreement && (
-                                                        <div className="bg-black/35 border border-rose-400/25 rounded-xl px-3.5 py-2.5 text-xs text-rose-100 font-semibold break-keep">
-                                                            <strong className="text-rose-300 mr-1.5">⚔️ 회의실 최대 충돌 쟁점:</strong>
-                                                            {resObj.key_disagreement}
-                                                        </div>
-                                                    )}
-
-                                                    {/* 좌: 새롭게 도출된 통찰 / 우: 오늘 실전 행동 지침 */}
-                                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-                                                        <div className="bg-black/45 border border-indigo-400/30 rounded-2xl p-4 space-y-2">
-                                                            <div className="text-xs font-black text-indigo-300">💡 이번 찬반 토론에서 새롭게 도출된 핵심 통찰</div>
-                                                            <ul className="space-y-2 text-xs text-zinc-100 leading-relaxed">
-                                                                {(liveMeeting.new_insights || []).map((ins: string, i: number) => (
-                                                                    <li key={i} className="flex items-start gap-2">
-                                                                        <span className="text-indigo-400 font-black shrink-0 mt-0.5">✦</span>
-                                                                        <span className="break-keep">{ins}</span>
-                                                                    </li>
-                                                                ))}
-                                                            </ul>
-                                                        </div>
-
-                                                        <div className="bg-black/45 border border-emerald-400/30 rounded-2xl p-4 space-y-2">
-                                                            <div className="text-xs font-black text-emerald-300">
-                                                                🎯 오늘 대표님 실전 행동 지침 (기준금 {((liveMeeting.capital_krw || riskCapital) / 10000).toLocaleString()}만원)
-                                                            </div>
-                                                            <ul className="space-y-2 text-xs text-emerald-50 leading-relaxed font-medium">
-                                                                {(resObj.action_plan || []).map((act: string, i: number) => (
-                                                                    <li key={i} className="flex items-start gap-2">
-                                                                        <span className="text-emerald-400 font-black shrink-0 mt-0.5">▸</span>
-                                                                        <span className="break-keep">{act}</span>
-                                                                    </li>
-                                                                ))}
-                                                            </ul>
-                                                        </div>
-                                                    </div>
-                                                </div>
+                                                    );
+                                                })()}
 
                                                 {/* C. 🗳️ 4개 본부 임원 공개 찬반 표결판 */}
                                                 {Array.isArray(liveMeeting.votes) && liveMeeting.votes.length > 0 && (

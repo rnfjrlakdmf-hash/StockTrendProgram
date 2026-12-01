@@ -527,6 +527,414 @@ def _build_facts_prompt_text(
 {macro_line}"""
 
 
+def _build_vote_summary(votes: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """4인 임원 표결 리스트를 한눈에 보는 시각 요약 데이터(비율·이름 묶음·다수결 제목)로 집계합니다."""
+    buckets = [
+        {"vote": "buy", "short_label": "적극 매수·홀딩", "emoji": "🟢", "names": []},
+        {"vote": "conditional", "short_label": "조건부 분할", "emoji": "🟡", "names": []},
+        {"vote": "hold", "short_label": "관망·보류", "emoji": "⏸️", "names": []},
+        {"vote": "avoid", "short_label": "매수 반대·축소", "emoji": "🔴", "names": []},
+    ]
+    bmap = {b["vote"]: b for b in buckets}
+    total = 0
+    for v in votes or []:
+        if not isinstance(v, dict):
+            continue
+        code = str(v.get("vote") or "hold").strip().lower()
+        if code not in bmap:
+            code = "hold"
+        nm = str(v.get("name") or "임원").strip()
+        bmap[code]["names"].append(nm)
+        total += 1
+
+    eff_total = max(total, 1)
+    groups = []
+    for b in buckets:
+        cnt = len(b["names"])
+        groups.append({
+            "vote": b["vote"],
+            "short_label": b["short_label"],
+            "emoji": b["emoji"],
+            "count": cnt,
+            "pct": round(cnt / eff_total * 100),
+            "names": b["names"],
+        })
+
+    non_empty = [g for g in groups if g["count"] > 0]
+    tally_parts = [
+        f"{g['emoji']} {g['short_label']} {g['count']}표({', '.join(g['names'])})"
+        for g in non_empty
+    ]
+    top_group = max(groups, key=lambda g: g["count"]) if groups else None
+    if top_group and top_group["count"] > 0:
+        same_top = [g for g in groups if g["count"] == top_group["count"]]
+        if len(same_top) == 1:
+            headline = f"{top_group['emoji']} {top_group['short_label']} 우세 ({total}명 중 {top_group['count']}표)"
+        else:
+            joined = " · ".join(f"{g['short_label']} {g['count']}표" for g in same_top)
+            headline = f"⚖️ 의견 팽팽 ({joined})"
+    else:
+        headline = "표결 집계 완료"
+
+    return {
+        "total": total,
+        "groups": groups,
+        "tally_line": " · ".join(tally_parts) if tally_parts else "표결 집계 중",
+        "headline": headline,
+    }
+
+
+def _build_execution_plan_table(
+    facts: Dict[str, Any],
+    user_holding: Optional[Dict[str, Any]],
+    resolution: Dict[str, Any],
+    capital_krw: int,
+) -> Optional[Dict[str, Any]]:
+    """
+    대표님의 실전 투자 기준금(capital_krw)과 임원회의 의결 가격(진입가·손절가·익절가)을 바탕으로
+    '조금만 담으세요' 같은 모호한 표현 대신 정확한 투입 금액·매수 주수·단계별 실행 순서·예상 평단가·최대 손실액을
+    수학적으로 100% 정확하게 산출하는 1초 실행 요약표입니다.
+    """
+    rep = facts.get("stock_report")
+    if not isinstance(rep, dict):
+        return None
+    cur_price = float(rep.get("price") or 0)
+    if cur_price <= 0:
+        return None
+
+    is_us = rep.get("category") == "us_stock"
+    budget = max(int(capital_krw or 100000), 10000)
+    verdict = str((resolution or {}).get("verdict_type") or "conditional").strip().lower()
+    if verdict not in ("buy", "conditional", "hold", "avoid"):
+        verdict = "conditional"
+
+    sm = facts.get("support_monitor") if isinstance(facts.get("support_monitor"), dict) else {}
+    cons = rep.get("consensus") if isinstance(rep.get("consensus"), dict) else {}
+    tn = (resolution or {}).get("trade_numbers") if isinstance((resolution or {}).get("trade_numbers"), dict) else {}
+
+    # 환율 파싱 (미국주식 원화 예산 → 달러 환산용)
+    fx_rate = 1350.0
+    try:
+        fx_raw = str(((facts.get("macro") or {}).get("fx") or {}).get("value") or "")
+        m_fx = re.search(r"[\d,\.]+", fx_raw)
+        if m_fx:
+            fv = float(m_fx.group(0).replace(",", ""))
+            if 900 <= fv <= 2000:
+                fx_rate = fv
+    except Exception:
+        pass
+
+    def _safe_num(val: Any) -> Optional[float]:
+        if val is None:
+            return None
+        try:
+            v = float(str(val).replace(",", "").replace("원", "").replace("$", "").strip())
+            return v if v > 0 else None
+        except Exception:
+            return None
+
+    def _round_p(val: float) -> float:
+        if is_us:
+            return round(val, 2)
+        if val >= 100000:
+            return float(round(val / 500) * 500)
+        if val >= 10000:
+            return float(round(val / 50) * 50)
+        if val >= 1000:
+            return float(round(val / 10) * 10)
+        return float(round(val))
+
+    def _fmt_p(val: float) -> str:
+        return f"${val:,.2f}" if is_us else f"{int(round(val)):,}원"
+
+    def _fmt_krw(val: float) -> str:
+        return f"{int(round(val)):,}원"
+
+    # 1) 임원회의 합의 가격 추출 + 현실 범위 안전 검증 (환각 숫자 방지!)
+    ai_low = _safe_num(tn.get("entry_low"))
+    ai_high = _safe_num(tn.get("entry_high"))
+    ai_stop = _safe_num(tn.get("stop_loss"))
+    ai_tp = _safe_num(tn.get("take_profit"))
+    ai_s1_pct = _safe_num(tn.get("stage1_pct"))
+
+    # 진입 구간 기본값
+    floor_p = _safe_num(sm.get("key_floor_price"))
+    confirm_p = _safe_num(sm.get("confirm_rebound_price")) or _round_p(cur_price * 1.02)
+    break_p = _safe_num(sm.get("break_warning_price")) or _round_p(cur_price * 0.965)
+
+    if ai_low and ai_high and (cur_price * 0.72 <= ai_low <= ai_high <= cur_price * 1.05):
+        entry_low = _round_p(ai_low)
+        entry_high = _round_p(ai_high)
+    elif ai_low and (cur_price * 0.72 <= ai_low <= cur_price * 1.02):
+        entry_low = _round_p(ai_low)
+        entry_high = _round_p(min(cur_price, ai_low * 1.02))
+    else:
+        if verdict == "buy":
+            entry_low = _round_p(cur_price * 0.985)
+            entry_high = _round_p(cur_price)
+        elif floor_p and cur_price * 0.85 <= floor_p <= cur_price * 0.995:
+            entry_low = _round_p(floor_p * 0.99)
+            entry_high = _round_p(floor_p * 1.01)
+        else:
+            entry_low = _round_p(cur_price * 0.95)
+            entry_high = _round_p(cur_price * 0.975)
+
+    entry_mid = _round_p((entry_low + entry_high) / 2.0)
+
+    # 손절선 검증 (반드시 진입가보다 아래, -2% ~ -12% 범위)
+    if ai_stop and (entry_low * 0.84 <= ai_stop <= entry_low * 0.985):
+        stop_p = _round_p(ai_stop)
+    elif break_p and (entry_low * 0.88 <= break_p <= entry_low * 0.98):
+        stop_p = _round_p(break_p)
+    else:
+        stop_p = _round_p(entry_low * 0.955)
+
+    # 1차 익절 목표가 검증 (현재가·진입가보다 위)
+    base_up = max(cur_price, entry_high)
+    cons_tp = _safe_num(cons.get("target_mean"))
+    if ai_tp and (base_up * 1.04 <= ai_tp <= base_up * 1.85):
+        tp_p = _round_p(ai_tp)
+    elif cons_tp and (base_up * 1.05 <= cons_tp <= base_up * 1.85):
+        tp_p = _round_p(cons_tp)
+    else:
+        tp_p = _round_p(base_up * 1.12)
+
+    # 1차 투입 비중 (기본: 매수·조건부 50%, 관망·반대 0% 당장 + 조건부 40%)
+    if verdict in ("hold", "avoid"):
+        s1_pct = 0
+        cond_s1_pct = 40
+    else:
+        s1_pct = int(ai_s1_pct) if (ai_s1_pct and 30 <= ai_s1_pct <= 60) else 50
+        cond_s1_pct = s1_pct
+    s2_pct = max(0, 100 - cond_s1_pct)
+
+    # 2) 예산 → 실제 주수 & 실제 투입 금액 계산 헬퍼
+    def _calc_order(alloc_krw: float, unit_price: float) -> Dict[str, Any]:
+        if is_us:
+            usd_budget = alloc_krw / fx_rate
+            frac_shares = round(usd_budget / unit_price, 3) if unit_price > 0 else 0.0
+            return {
+                "shares": frac_shares,
+                "actual_krw": alloc_krw,
+                "actual_price_unit": usd_budget,
+                "is_fractional": True,
+                "shares_label": f"약 {frac_shares:.2f}주 (소수점)",
+                "amount_label": f"{_fmt_krw(alloc_krw)} (약 ${usd_budget:,.1f})",
+                "leftover_krw": 0,
+            }
+        if unit_price <= alloc_krw:
+            qty = int(alloc_krw // unit_price)
+            actual = qty * unit_price
+            leftover = max(0, alloc_krw - actual)
+            return {
+                "shares": qty,
+                "actual_krw": actual,
+                "actual_price_unit": actual,
+                "is_fractional": False,
+                "shares_label": f"{qty:,}주",
+                "amount_label": _fmt_krw(actual),
+                "leftover_krw": leftover,
+            }
+        if unit_price <= budget:
+            return {
+                "shares": 1,
+                "actual_krw": unit_price,
+                "actual_price_unit": unit_price,
+                "is_fractional": False,
+                "shares_label": "1주",
+                "amount_label": _fmt_krw(unit_price),
+                "leftover_krw": max(0, budget - unit_price),
+            }
+        # 1주 가격이 총 기준금보다 높은 고가주 → 소수점 매수 기준 안내
+        frac_sh = round(alloc_krw / unit_price, 2)
+        return {
+            "shares": frac_sh,
+            "actual_krw": alloc_krw,
+            "actual_price_unit": alloc_krw,
+            "is_fractional": True,
+            "shares_label": f"약 {frac_sh:.2f}주 (소수점)",
+            "amount_label": _fmt_krw(alloc_krw),
+            "leftover_krw": 0,
+        }
+
+    s1_alloc = budget * (cond_s1_pct / 100.0)
+    s1_ord = _calc_order(s1_alloc, entry_mid)
+    rem_budget = max(0.0, budget - s1_ord["actual_krw"]) if not s1_ord["is_fractional"] else (budget - s1_alloc)
+    s2_price = confirm_p if confirm_p > entry_high else _round_p(entry_high * 1.02)
+    s2_ord = _calc_order(rem_budget, s2_price) if rem_budget >= (1000 if is_us else min(s2_price, 5000)) else None
+
+    # 손절 시 예상 최대 손실액 / 익절 시 기대 수익액 (1차 투입 기준)
+    loss_pct = round((stop_p - entry_mid) / entry_mid * 100, 1)
+    profit_pct = round((tp_p - entry_mid) / entry_mid * 100, 1)
+    max_loss_krw = abs(s1_ord["actual_krw"] * (loss_pct / 100.0))
+    exp_profit_krw = s1_ord["actual_krw"] * (profit_pct / 100.0)
+
+    # 보유자일 때 1차 추가 매수 후 예상 새 평단가 정확 계산
+    new_avg_after_s1_str = None
+    new_avg_note = None
+    is_holder = bool(user_holding and (user_holding.get("avg_buy_price") or 0) > 0)
+    is_profit_holder = bool(is_holder and (user_holding.get("pnl_pct") or 0) >= 0)
+    if is_holder and s1_ord["shares"] > 0:
+        old_avg = float(user_holding["avg_buy_price"])
+        old_qty = float(user_holding.get("holding_qty") or 0)
+        if old_qty > 0:
+            tot_q = old_qty + float(s1_ord["shares"])
+            new_avg = (old_avg * old_qty + entry_mid * float(s1_ord["shares"])) / tot_q
+            new_avg_after_s1_str = _fmt_p(new_avg)
+            diff_v = new_avg - old_avg
+            diff_str = f"{_fmt_p(abs(diff_v))} {'낮아짐' if diff_v < 0 else '상승'}"
+            new_avg_note = f"기존 {user_holding['avg_buy_price_str']} → 예상 새 평단 {new_avg_after_s1_str} ({diff_str})"
+
+    entry_zone_str = _fmt_p(entry_low) if entry_low == entry_high else f"{_fmt_p(entry_low)} ~ {_fmt_p(entry_high)}"
+    steps: List[Dict[str, str]] = []
+
+    if is_profit_holder and verdict in ("conditional", "avoid"):
+        # 수익 중 보유자: 분할 익절 & 수익 지키기 실행표
+        hold_q = float(user_holding.get("holding_qty") or 0)
+        sell_q = int(max(1, round(hold_q / 2))) if hold_q >= 2 else (hold_q if hold_q > 0 else 0)
+        rem_q = max(0, hold_q - sell_q) if hold_q > 0 else 0
+        now_action_badge = "💰 수익 실현 · 절반 분할 익절"
+        now_spend_summary = f"신규 투입 0원 (보유 {sell_q:g}주 분할 매도 권장)" if sell_q > 0 else "신규 투입 0원 (보유 비중 절반 익절 권장)"
+        steps = [
+            {
+                "step_no": "STEP 1",
+                "title": "1차 수익 챙기기 (보유량의 50% 매도)",
+                "price_str": f"현재가~{_fmt_p(tp_p)}",
+                "amount_str": f"{sell_q:g}주 매도" if sell_q > 0 else "보유 수량의 절반",
+                "rule": f"이미 수익 구간({user_holding.get('pnl_pct_str')})이므로 절반 먼저 팔아 수익을 내 계좌에 안전하게 확정하세요.",
+                "tone": "emerald",
+            },
+            {
+                "step_no": "STEP 2",
+                "title": "나머지 50% 추세 홀딩",
+                "price_str": f"목표가 {_fmt_p(tp_p)}",
+                "amount_str": f"잔여 {rem_q:g}주 보유" if rem_q > 0 else "나머지 절반 보유",
+                "rule": "남은 물량은 추가 상승을 노리며 편하게 보유하되, 추격 추가 매수(불타기)는 자제하세요.",
+                "tone": "sky",
+            },
+            {
+                "step_no": "STEP 3",
+                "title": "수익 반납 방지선 (절대 방어선)",
+                "price_str": f"{_fmt_p(max(float(user_holding['avg_buy_price']), stop_p))} 이탈 시",
+                "amount_str": "잔여 전량 정리",
+                "rule": "본전(평단가) 또는 손절 방어선 아래로 꺾이면 남은 물량도 정리해 원금과 수익을 지킵니다.",
+                "tone": "rose",
+            },
+        ]
+    elif verdict in ("hold", "avoid"):
+        now_action_badge = "⏸️ 지금 당장 0원 · 현금 100% 대기"
+        now_spend_summary = f"지금 투입 0원 (예산 {_fmt_krw(budget)} 전액 보존)"
+        steps = [
+            {
+                "step_no": "STEP 1",
+                "title": "지금 당장 할 일 (현금 100% 지키기)",
+                "price_str": f"현재가 {_fmt_p(cur_price)}",
+                "amount_str": "투입금 0원 (매수 금지)",
+                "rule": "임원회의에서 관망·반대 의견이 우세합니다. 지금 성급하게 들어가거나 물타기하지 말고 현금을 그대로 보관하세요.",
+                "tone": "amber",
+            },
+            {
+                "step_no": "STEP 2",
+                "title": f"다시 매수를 검토할 조건 (예산 {cond_s1_pct}%)",
+                "price_str": f"{_fmt_p(confirm_p)} 위 안착 시",
+                "amount_str": f"{s1_ord['amount_label']} ({s1_ord['shares_label']})",
+                "rule": f"바닥 합격선({_fmt_p(confirm_p)}) 위로 주가가 다시 올라서고 큰손 매도가 멈출 때만 1차 소액 테스트로 진입하세요.",
+                "tone": "sky",
+            },
+            {
+                "step_no": "STEP 3",
+                "title": "절대 손절 · 원금 방어선",
+                "price_str": f"{_fmt_p(stop_p)} 이탈 시",
+                "amount_str": f"예상 최대 손실 약 -{_fmt_krw(max_loss_krw)}",
+                "rule": f"보유 중이거나 추후 진입 시 {_fmt_p(stop_p)} 아래로 밀리면 추가 매수 없이 원칙대로 리스크를 차단하세요.",
+                "tone": "rose",
+            },
+        ]
+    else:
+        # buy 또는 conditional (신규 분할 매수 또는 손실권 보유자 1차 물타기)
+        waiting_dip = verdict == "conditional" and cur_price > entry_high * 1.005
+        if is_holder and not is_profit_holder:
+            now_action_badge = (
+                f"🟡 {entry_zone_str} 도달 시 1차 물타기 ({cond_s1_pct}%)"
+                if waiting_dip
+                else f"🟢 1차 평단 낮추기 ({s1_ord['amount_label']} · {s1_ord['shares_label']})"
+            )
+            now_spend_summary = (
+                f"지금 0원 대기 → {entry_zone_str} 도달 시 {s1_ord['amount_label']} ({s1_ord['shares_label']})"
+                if waiting_dip
+                else f"1차 투입 {s1_ord['amount_label']} ({s1_ord['shares_label']})"
+            )
+            step1_title = f"1차 평단 낮추기 · 분할 매수 (예산의 {cond_s1_pct}%)"
+            step1_rule = (
+                f"한 번에 몰빵하지 말고 {entry_zone_str} 구간에서 {s1_ord['shares_label']}({s1_ord['amount_label']})만 담아 "
+                + (f"평단가를 {new_avg_after_s1_str}로 낮춥니다." if new_avg_after_s1_str else "평단가를 안전하게 낮춥니다.")
+            )
+        else:
+            now_action_badge = (
+                f"🟡 {entry_zone_str} 도달 시 1차 매수 ({cond_s1_pct}%)"
+                if waiting_dip
+                else f"🟢 1차 분할 매수 가능 ({s1_ord['amount_label']} · {s1_ord['shares_label']})"
+            )
+            now_spend_summary = (
+                f"지금 0원 대기 → {entry_zone_str} 도달 시 {s1_ord['amount_label']} ({s1_ord['shares_label']})"
+                if waiting_dip
+                else f"1차 투입 {s1_ord['amount_label']} ({s1_ord['shares_label']})"
+            )
+            step1_title = f"1차 분할 매수 (예산의 {cond_s1_pct}%)"
+            step1_rule = (
+                f"지금 바로 추격 매수하지 말고 {entry_zone_str} 눌림목 구간에 닿을 때 {s1_ord['shares_label']}({s1_ord['amount_label']})만 먼저 담으세요."
+                if waiting_dip
+                else f"기준금 {_fmt_krw(budget)} 중 절반인 {s1_ord['amount_label']}({s1_ord['shares_label']})만 1차로 분할 진입하세요."
+            )
+
+        s2_amt_txt = f"{s2_ord['amount_label']} ({s2_ord['shares_label']})" if s2_ord else f"잔여 현금 {_fmt_krw(rem_budget)} 비상 보관"
+        steps = [
+            {
+                "step_no": "STEP 1",
+                "title": step1_title,
+                "price_str": entry_zone_str,
+                "amount_str": f"{s1_ord['amount_label']} ({s1_ord['shares_label']})",
+                "rule": step1_rule,
+                "tone": "amber" if waiting_dip else "emerald",
+            },
+            {
+                "step_no": "STEP 2",
+                "title": f"2차 확인 매수 · 잔여 예산 ({s2_pct}%)",
+                "price_str": f"{_fmt_p(s2_price)} 반등 확인 시",
+                "amount_str": s2_amt_txt,
+                "rule": f"1차 매수 후 바닥이 안 깨지고 {_fmt_p(s2_price)} 위로 고개를 드는 게 확인될 때만 남은 예산을 투입하세요. (내려가면 현금 보존!)",
+                "tone": "sky",
+            },
+            {
+                "step_no": "STEP 3",
+                "title": "목표 익절 & 절대 손절 마감 규칙",
+                "price_str": f"익절 {_fmt_p(tp_p)} / 손절 {_fmt_p(stop_p)}",
+                "amount_str": f"기대 +{_fmt_krw(exp_profit_krw)} / 최대손실 -{_fmt_krw(max_loss_krw)}",
+                "rule": f"🎯 {_fmt_p(tp_p)}(+{profit_pct:.1f}%) 도달 시 절반 수익 실현! 반대로 🛑 {_fmt_p(stop_p)}({loss_pct:.1f}%) 아래로 깨지면 미련 없이 손절해 원금을 지킵니다.",
+                "tone": "rose",
+            },
+        ]
+
+    return {
+        "total_budget_str": _fmt_krw(budget),
+        "now_action_badge": now_action_badge,
+        "now_spend_summary": now_spend_summary,
+        "entry_zone_str": entry_zone_str,
+        "stop_loss_str": _fmt_p(stop_p),
+        "stop_loss_pct": loss_pct,
+        "max_loss_str": f"-{_fmt_krw(max_loss_krw)}",
+        "take_profit_str": _fmt_p(tp_p),
+        "take_profit_pct": profit_pct,
+        "exp_profit_str": f"+{_fmt_krw(exp_profit_krw)}",
+        "stage1_amount_str": s1_ord["amount_label"],
+        "stage1_shares_str": s1_ord["shares_label"],
+        "stage1_pct": cond_s1_pct,
+        "new_avg_after_s1_str": new_avg_after_s1_str,
+        "new_avg_note": new_avg_note,
+        "steps": steps,
+    }
+
+
 def run_live_executive_meeting(
     target: str = "",
     ceo_question: str = "",
@@ -587,7 +995,7 @@ def run_live_executive_meeting(
         }
 
     hold_key = f"_b{round(user_holding['avg_buy_price'], 2)}_q{round(user_holding['holding_qty'], 2)}" if user_holding else ""
-    cache_key = f"v2_{today_str}_{t_code}_{int(capital_krw)}{hold_key}"
+    cache_key = f"v3_{today_str}_{t_code}_{int(capital_krw)}{hold_key}"
 
     if not is_followup and not eff_question and not force_refresh:
         cached = _load_meeting_cache().get(cache_key)
@@ -672,7 +1080,7 @@ def run_live_executive_meeting(
      * `순매도 / 순매수` → **"팔아치우는 중 / 쓸어 담는 중"**
      * `PER / PBR / OPM / 컨센서스 / 모멘텀` 등도 쓰더라도 바로 괄호나 쉬운 말로 풀어 설명하세요.
    - 또한 현재가와 이평선 가격을 비교할 때 **숫자의 위/아래 방향을 정확히 검증**해서 말하세요 (예: 현재가 10,000원이 50일선 10,011원보다 11원 아래면 "바로 위"가 아니라 "딱 맞닿은 경계선"이라고 정확히 표현!).
-4. **대표님 투자 기준금({capital_krw:,}원) 반영**: 최종 행동 지침에는 대표님 기준금({capital_krw:,}원)으로 실제로 몇 주를 얼마 구간에서 살지, 손절가는 얼마인지 현실적인 숫자를 담아주세요.{holding_prompt_rule}
+4. **대표님 투자 기준금({capital_krw:,}원) & 명확한 숫자 실행표 필수**: 절대 "조금만 담으세요" 같은 애매한 표현을 쓰지 말고, 최종 행동 지침과 `resolution.trade_numbers`에 임원들이 실제 합의한 숫자(`entry_low`, `entry_high`, `stop_loss`, `take_profit`, `stage1_pct`)를 반드시 0이 아닌 실제 가격 숫자로 정확히 채워 넣으세요.{holding_prompt_rule}
 6. 반드시 아래 JSON 형식으로만 응답하세요:
 {{
   "meeting_title": "오늘 회의 핵심 쟁점이 드러나는 생생한 회의 제목 (예: 삼성중공업 자사주 9,700억 소각 vs 외인·기관 매도 충돌 — 지금 진입인가, 눌림목 대기인가?)",
@@ -775,11 +1183,18 @@ def run_live_executive_meeting(
   "resolution": {{
     "verdict_type": "buy | conditional | hold | avoid",
     "verdict_badge": "최종 의결 배지 (예: 🟡 눌림목 대기 · 조건부 분할 진입 의결)",
-    "vote_tally_text": "예: 조건부 2표 · 보류 1표 · 찬성 1표",
+    "vote_tally_text": "예: 조건부 2표 · 보류 1표 · 반대 1표",
     "key_disagreement": "이번 회의에서 임원들이 가장 치열하게 부딪힌 핵심 쟁점 1줄",
-    "ceo_direct_answer": "대표님 질문에 대한 초보자 3초 직답 (2~3문장, 쉬운 우리말)",
+    "ceo_direct_answer": "대표님 질문에 대한 초보자 3초 직답 (2~3문장, 쉬운 우리말, 애매한 '조금만' 대신 구체적 금액·가격 포함)",
+    "trade_numbers": {{
+      "entry_low": 0,
+      "entry_high": 0,
+      "stop_loss": 0,
+      "take_profit": 0,
+      "stage1_pct": 50
+    }},
     "action_plan": [
-      "① 지금 당장 행동 & 구체적 가격대 (대표님 기준금 반영)",
+      "① 지금 당장 행동 & 구체적 가격대·금액 (대표님 기준금 반영)",
       "② 원금 방어 손절선 & 최대 비중 규칙",
       "③ 다음 매수·익절로 넘어가기 위해 확인할 핵심 신호"
     ]
@@ -910,6 +1325,14 @@ def run_live_executive_meeting(
             seen_terms.add(kw.lower())
             glossary_clean.append({"term": label, "meaning": desc})
 
+    vote_summary = _build_vote_summary(meeting_obj.get("votes") or [])
+    execution_plan = _build_execution_plan_table(
+        facts=facts,
+        user_holding=user_holding,
+        resolution=meeting_obj.get("resolution") or {},
+        capital_krw=capital_krw,
+    )
+
     final_meeting = {
         "meeting_id": f"M-{now_kst.strftime('%Y%m%d-%H%M%S')}",
         "meeting_no": f"제{now_kst.strftime('%Y%m%d')}-{'속개' if is_followup else '심의'}호",
@@ -927,6 +1350,8 @@ def run_live_executive_meeting(
         "agenda_summary": meeting_obj.get("agenda_summary") or "",
         "rounds": meeting_obj.get("rounds") or [],
         "votes": meeting_obj.get("votes") or [],
+        "vote_summary": vote_summary,
+        "execution_plan": execution_plan,
         "new_insights": meeting_obj.get("new_insights") or [],
         "glossary": glossary_clean,
         "resolution": meeting_obj.get("resolution") or {},
