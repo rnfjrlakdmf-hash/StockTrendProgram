@@ -2526,7 +2526,7 @@ def _kr_report(code: str) -> Optional[Dict[str, Any]]:
         for cluster in (nj or []):
             for it in cluster.get("items", []):
                 oid, aid = it.get("officeId"), it.get("articleId")
-                t_full = (it.get("titleFull") or it.get("title") or "").strip()
+                t_full = html.unescape((it.get("titleFull") or it.get("title") or "").strip())
                 if not t_full or t_full in seen_titles:
                     continue
                 seen_titles.add(t_full)

@@ -3643,14 +3643,20 @@ function RiskRadarPanel({ email }: { email: string }) {
     );
 }
 
+type StockDetailTab = 'summary' | 'strategy' | 'dart' | 'fundamentals' | 'reports' | 'all';
+
 export default function CeoOfficePage() {
 
-    const renderResearchDetailPanels = (r: any, currentCapital: number) => {
+    const renderResearchDetailPanels = (r: any, currentCapital: number, passedAudit?: StockRiskDiagnostic) => {
         const isKr = r.category === 'kr_stock';
         const bizSummary: string[] = r.business_summary || [];
         const finTable = r.financial_table;
         const tech = r.technicals;
         const finPlan = computeFinancialRiskPlan(r.price, r.consensus?.target_mean || (r.price * 1.15), currentCapital);
+        const effAudit = passedAudit || computeStockRiskDiagnostic(r, currentCapital);
+        const isCopied = copiedRiskStock === r.stock_code;
+        const brokerReports: any[] = r.broker_reports || [];
+        const newsList: any[] = r.news || [];
         const fallbackHit = getStockOverseasDirectHitSummary(r.stock_name, r.stock_code, bizSummary.join(' '));
         const dropIntel = r.drop_impact_intel || {
             overseas_chain_badge: fallbackHit.chainBadge,
@@ -3669,6 +3675,17 @@ export default function CeoOfficePage() {
         const isRising = rawChg > 0;
         const isDropping = rawChg < 0;
 
+        const stockKey = String(r.stock_code || r.stock_name || 'stock');
+        const activeDetailTab: StockDetailTab = stockDetailTabMap[stockKey] || 'summary';
+        const setDetailTab = (tab: StockDetailTab) =>
+            setStockDetailTabMap((prev) => ({ ...prev, [stockKey]: tab }));
+        const showAll = activeDetailTab === 'all';
+
+        const fmtFlow = (v: number | null | undefined) =>
+            v === null || v === undefined ? '-' : `${v > 0 ? '+' : ''}${Math.round(v).toLocaleString()}주`;
+        const flowColor = (v: number | null | undefined) =>
+            !v ? 'text-gray-300' : v > 0 ? 'text-rose-400' : 'text-blue-400';
+
         const riseList = (dropIntel.rise_triggers || fallbackHit.riseTriggers || [
             { icon: '🚀', trigger: `🔥 ${r.stock_name} 전방 산업 수요 회복 및 실적 턴어라운드`, chain: '핵심 고객사 발주 확대 ➔ 신규 수주 모멘텀 가시화 ➔ 실적 개선 기대감으로 주가 견인', impact_degree: '🔥 1순위 상승 동력', detailed_explanation: '전방 수요 회복 및 신규 수주 가시화로 공장 가동률이 상승하고 실적 개선 기대감이 주가를 견인합니다.' },
             { icon: '💰', trigger: '📈 외국인·기관 큰손 순매수 및 프로그램 매수세 유입', chain: '기업 밸류에이션 매력 부각 ➔ 메이저 수급 집중 유입 ➔ 단기 수급 탄력성 확보', impact_degree: '✨ 수급 모멘텀', detailed_explanation: '외국인 및 기관 투자자들의 패시브 자금이 집중 유입되며 하방 경직성을 확보하고 있습니다.' },
@@ -3682,837 +3699,174 @@ export default function CeoOfficePage() {
         const riseOneLiner = dropIntel.rise_one_liner || fallbackHit.riseOneLiner || `전방 수요 회복 및 메이저 수급 유입으로 든든한 턴어라운드 모멘텀이 형성되고 있습니다.`;
         const riskOneLiner = dropIntel.direct_hit_one_liner || fallbackHit.oneLiner || `대외 매크로 불확실성 및 원가·수급 변수에 따른 단기 조정 리스크가 상존합니다.`;
 
-        return (
-            <div className="space-y-4 pt-1">
-                {/* ⚖️ [기회 vs 리스크 균형 분석] 🟢 상승 동력 2선 vs 🔴 경계 리스크 2선 동시 점검 */}
-                <div className="rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xl border-2 bg-gradient-to-br from-slate-900/95 via-[#0e1726] to-slate-950 border-amber-500/40">
-                    {/* 상단 헤더 */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
-                        <div className="flex items-center gap-2 flex-wrap">
-                            <span className="px-2.5 py-1 rounded-lg font-black text-xs flex items-center gap-1 shadow-md bg-gradient-to-r from-emerald-500/20 via-amber-500/20 to-rose-500/20 text-amber-200 border border-amber-400/40">
-                                <span>⚖️</span>
-                                <span>기회 vs 리스크 균형 분석</span>
-                            </span>
-                            <span className="text-xs sm:text-sm font-black text-white">
-                                “{r.stock_name} 🟢 핵심 상승 동력 2선 vs 🔴 핵심 경계 리스크 2선 균형 진단”
-                            </span>
-                        </div>
-                        <span className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full border ${
-                            rawChg > 0 ? 'bg-emerald-400/15 text-emerald-200 border-emerald-400/30' : rawChg < 0 ? 'bg-rose-400/15 text-rose-200 border-rose-400/30' : 'bg-slate-400/15 text-slate-200 border-slate-400/30'
+        // DART 공시 파싱 및 한눈에 요약 문단 사전 계산 (요약 탭 & 공시 탭 공유)
+        const resolvedDartItems = (disclosures || []).map((d: any) => {
+            const rcp = String(d?.rcept_no || '').trim();
+            const aiSum = (rcp && dartSummaryMap[rcp]) || d?.ai_summary || null;
+            const effTone = aiSum?.verdict || d?.tone || 'neutral';
+            const effBadge = aiSum?.verdict_badge || d?.badge || '📋 공시 확인';
+            return { d, rcp, aiSum, effTone, effBadge };
+        });
+        const dartSummarizedCount = resolvedDartItems.filter((it) => Boolean(it.aiSum?.headline && it.aiSum?.easy_explanation)).length;
+        const dartAllSummarized = resolvedDartItems.length > 0 && dartSummarizedCount === resolvedDartItems.length;
+        const dartPosItems = resolvedDartItems.filter((it) => it.effTone === 'positive');
+        const dartNegItems = resolvedDartItems.filter((it) => it.effTone === 'negative');
+        const dartNeuItems = resolvedDartItems.filter((it) => it.effTone !== 'positive' && it.effTone !== 'negative');
+        const isDartBatchLoading = Boolean(dartBatchLoadingMap[r.stock_code || r.stock_name]);
+
+        const dartDigestText = (() => {
+            if (resolvedDartItems.length === 0) return '';
+            const hasClientOverrides = resolvedDartItems.some((it) => Boolean(it.rcp && dartSummaryMap[it.rcp]));
+            if (!hasClientOverrides && r.disclosures_digest?.summary_text) {
+                return r.disclosures_digest.summary_text;
+            }
+            const cleanHl = (it: any) =>
+                String(it.aiSum?.headline || it.d?.easy_meaning || it.d?.title || '')
+                    .trim()
+                    .replace(/\.$/, '');
+            const parts: string[] = [
+                `최근 90일간 ${r.stock_name}의 금융감독원(DART) 주요 공시 ${resolvedDartItems.length}건 원문을 모두 직접 읽어 쉬운 글로 정리해 드립니다.`,
+            ];
+            if (dartPosItems.length > 0) {
+                const posStr = dartPosItems.slice(0, 4).map((it, i) => `${i + 1}) ${cleanHl(it)}`).join(' / ');
+                parts.push(`긍정적인 핵심 소식(${dartPosItems.length}건)으로는 ${posStr} 등이 확인되었습니다.`);
+            }
+            if (dartNegItems.length > 0) {
+                const negStr = dartNegItems.slice(0, 3).map((it, i) => `${i + 1}) ${cleanHl(it)}`).join(' / ');
+                parts.push(`주의해서 보셔야 할 공시(${dartNegItems.length}건)는 ${negStr}입니다.`);
+            } else {
+                parts.push('유상증자·전환사채(CB) 발행이나 대주주 대량 매도처럼 주주 가치를 떨어뜨리는 치명적 악재 공시는 발견되지 않았습니다.');
+            }
+            if (dartPosItems.length === 0 && dartNegItems.length === 0 && dartNeuItems.length > 0) {
+                const neuStr = dartNeuItems.slice(0, 3).map((it, i) => `${i + 1}) ${cleanHl(it)}`).join(' / ');
+                parts.push(`주요 확인 사항으로는 ${neuStr} 등이 있습니다.`);
+            }
+            return parts.join(' ');
+        })();
+
+        // ── [섹션 A] 오늘 왜 오르나요/떨어지나요? (실시간 3초 해답) ──
+        const liveDiagSection = liveDiag ? (
+            <div className={`rounded-2xl p-3.5 sm:p-4 space-y-3 border ${
+                isDropping
+                    ? 'bg-rose-950/35 border-rose-500/40'
+                    : isRising
+                    ? 'bg-emerald-950/35 border-emerald-500/40'
+                    : 'bg-slate-900/60 border-slate-600/40'
+            }`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                        <span className={`px-2 py-0.5 rounded-md text-[11px] font-black ${
+                            isDropping ? 'bg-rose-500 text-white' : isRising ? 'bg-emerald-400 text-slate-950' : 'bg-slate-400 text-slate-950'
                         }`}>
-                            {rawChg > 0 ? `+${rawChg.toFixed(2)}% 강세` : rawChg < 0 ? `${rawChg.toFixed(2)}% 조정` : '0.00% 보합'}
+                            {liveDiag.status_badge}
                         </span>
-                    </div>
-
-                    {/* 💡 1초 대표님 균형 결론 박스 (기회 + 리스크 2분할) */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-                        <div className="bg-emerald-950/30 border border-emerald-500/35 rounded-xl p-3 space-y-1">
-                            <div className="text-[11px] font-black text-emerald-300 flex items-center gap-1">
-                                <span>🟢</span>
-                                <span>대표님 1초 기회 요약 (상승 모멘텀)</span>
-                            </div>
-                            <p className="text-emerald-100 font-bold leading-relaxed break-keep text-[11px]">
-                                {riseOneLiner}
-                            </p>
-                        </div>
-                        <div className="bg-rose-950/30 border border-rose-500/35 rounded-xl p-3 space-y-1">
-                            <div className="text-[11px] font-black text-rose-300 flex items-center gap-1">
-                                <span>🔴</span>
-                                <span>대표님 1초 경계 요약 (하방 리스크)</span>
-                            </div>
-                            <p className="text-rose-100 font-bold leading-relaxed break-keep text-[11px]">
-                                {riskOneLiner}
-                            </p>
-                        </div>
-                    </div>
-
-                    {/* 🟢 🔴 좌우 2분할 대조: 기회 요인 2선 vs 위험 요인 2선 */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {/* 🟢 좌측: 기회 & 핵심 상승 동력 2선 */}
-                        <div className="space-y-2">
-                            <div className="flex items-center justify-between text-xs font-black text-emerald-300 px-1 pb-1 border-b border-emerald-500/20">
-                                <span className="flex items-center gap-1">
-                                    <span>🟢</span>
-                                    <span>핵심 기회 & 상승 동력 (2선)</span>
-                                </span>
-                                <span className="text-[10px] text-emerald-400/80 font-normal">왜 사야 하는가?</span>
-                            </div>
-                            <div className="space-y-2">
-                                {riseList.map((t: any, idx: number) => (
-                                    <div key={idx} className="bg-gradient-to-b from-black/60 to-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 space-y-2 shadow-sm">
-                                        <div className="flex items-center justify-between text-[10px] font-black pb-1 border-b border-white/5">
-                                            <span className="text-emerald-300 flex items-center gap-1">
-                                                <span>{t?.icon || '🚀'}</span>
-                                                <span>상승 동력 {idx + 1}</span>
-                                            </span>
-                                            <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold border bg-emerald-500/20 text-emerald-300 border-emerald-500/40">
-                                                {t?.impact_degree}
-                                            </span>
-                                        </div>
-                                        <div className="text-xs font-black text-white leading-snug break-keep">
-                                            {t?.trigger}
-                                        </div>
-                                        <div className="bg-white/[0.03] border border-white/5 rounded-lg p-2 text-[10.5px] text-zinc-200 leading-snug break-keep space-y-1">
-                                            {t?.chain?.includes('➔') ? (
-                                                t.chain.split('➔').map((step: string, sIdx: number, arr: string[]) => (
-                                                    <div key={sIdx} className="flex items-start gap-1">
-                                                        {sIdx > 0 && <span className="text-amber-400 font-black shrink-0">➔</span>}
-                                                        <span className={sIdx === arr.length - 1 ? 'font-bold text-emerald-300' : 'text-zinc-300'}>
-                                                            {step.trim()}
-                                                        </span>
-                                                    </div>
-                                                ))
-                                            ) : (
-                                                <div>{t?.chain}</div>
-                                            )}
-                                        </div>
-                                        {t?.detailed_explanation && (
-                                            <details className="group pt-1 border-t border-white/5">
-                                                <summary className="text-[10px] text-amber-300/80 hover:text-amber-300 font-bold cursor-pointer flex items-center justify-between list-none select-none py-0.5">
-                                                    <span className="flex items-center gap-1">
-                                                        <span>📖</span>
-                                                        <span>상세 인과 메커니즘</span>
-                                                    </span>
-                                                    <span className="text-[9px] group-open:rotate-180 transition-transform text-gray-400">▼</span>
-                                                </summary>
-                                                <div className="text-[10px] text-gray-300 pt-1.5 leading-relaxed break-keep bg-white/[0.02] p-2 rounded-lg mt-1 border border-white/5">
-                                                    {t?.detailed_explanation}
-                                                </div>
-                                            </details>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-
-                        {/* 🔴 우측: 위험 & 핵심 경계 리스크 2선 */}
-                        <div className="space-y-2">
-                            <div className="flex items-center justify-between text-xs font-black text-rose-300 px-1 pb-1 border-b border-rose-500/20">
-                                <span className="flex items-center gap-1">
-                                    <span>🔴</span>
-                                    <span>핵심 위험 & 경계 리스크 (2선)</span>
-                                </span>
-                                <span className="text-[10px] text-rose-400/80 font-normal">무엇을 조심해야 하는가?</span>
-                            </div>
-                            <div className="space-y-2">
-                                {riskList.map((t: any, idx: number) => (
-                                    <div key={idx} className="bg-gradient-to-b from-black/60 to-rose-950/20 border border-rose-500/30 rounded-xl p-3 space-y-2 shadow-sm">
-                                        <div className="flex items-center justify-between text-[10px] font-black pb-1 border-b border-white/5">
-                                            <span className="text-rose-300 flex items-center gap-1">
-                                                <span>{t?.icon || '💣'}</span>
-                                                <span>경계 리스크 {idx + 1}</span>
-                                            </span>
-                                            <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold border bg-rose-500/20 text-rose-300 border-rose-500/40">
-                                                {t?.impact_degree}
-                                            </span>
-                                        </div>
-                                        <div className="text-xs font-black text-white leading-snug break-keep">
-                                            {t?.trigger}
-                                        </div>
-                                        <div className="bg-white/[0.03] border border-white/5 rounded-lg p-2 text-[10.5px] text-zinc-200 leading-snug break-keep space-y-1">
-                                            {t?.chain?.includes('➔') ? (
-                                                t.chain.split('➔').map((step: string, sIdx: number, arr: string[]) => (
-                                                    <div key={sIdx} className="flex items-start gap-1">
-                                                        {sIdx > 0 && <span className="text-amber-400 font-black shrink-0">➔</span>}
-                                                        <span className={sIdx === arr.length - 1 ? 'font-bold text-rose-300' : 'text-zinc-300'}>
-                                                            {step.trim()}
-                                                        </span>
-                                                    </div>
-                                                ))
-                                            ) : (
-                                                <div>{t?.chain}</div>
-                                            )}
-                                        </div>
-                                        {t?.detailed_explanation && (
-                                            <details className="group pt-1 border-t border-white/5">
-                                                <summary className="text-[10px] text-amber-300/80 hover:text-amber-300 font-bold cursor-pointer flex items-center justify-between list-none select-none py-0.5">
-                                                    <span className="flex items-center gap-1">
-                                                        <span>📖</span>
-                                                        <span>상세 인과 메커니즘</span>
-                                                    </span>
-                                                    <span className="text-[9px] group-open:rotate-180 transition-transform text-gray-400">▼</span>
-                                                </summary>
-                                                <div className="text-[10px] text-gray-300 pt-1.5 leading-relaxed break-keep bg-white/[0.02] p-2 rounded-lg mt-1 border border-white/5">
-                                                    {t?.detailed_explanation}
-                                                </div>
-                                            </details>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* 🛡️ 하단: 최서연 CRO 리스크 방어 가이드 & 손절선 */}
-                    <div className="bg-gradient-to-r from-purple-950/40 via-slate-900/90 to-purple-950/40 border border-purple-500/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-md">
-                        <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/40 font-black text-[10px]">
-                                🛡️ CRO 리스크 방어 결론
-                            </span>
-                            <span className="text-zinc-200 text-[11px] font-bold break-keep">
-                                상승 동력이 유효하더라도 위 경계 리스크가 돌발할 수 있으므로, <strong className="text-amber-300">시초가 추격매수 금지</strong> 및 <strong className="text-purple-300 font-mono">-3.5% 손절 방어선</strong>을 엄수하십시오.
-                            </span>
-                        </div>
-                        <span className="text-[10px] font-mono text-purple-300 font-bold shrink-0">
-                            기안: 최서연 상무 (CRO)
-                        </span>
-                    </div>
-
-                    {/* 📖 [종목명] 리서치팀 4대 심층 정밀 인과 분석 리포트 (상세 해설) */}
-                    {deepReport && (
-                        <div className="bg-black/70 border border-indigo-500/40 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xl">
-                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
-                                <div className="flex items-center gap-2">
-                                    <span className="p-1 rounded-md bg-indigo-500/20 text-indigo-300 text-xs font-black">📖</span>
-                                    <span className="text-xs sm:text-sm font-black text-white">
-                                        {r.stock_name} 리서치팀 심층 정밀 인과 분석 리포트 (상세 해설)
-                                    </span>
-                                </div>
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-950/80 text-indigo-200 border border-indigo-400/30">
-                                    수석 애널리스트 정밀 분석
-                                </span>
-                            </div>
-
-                            {deepReport.summary_headline && (
-                                <div className="bg-indigo-950/30 border border-indigo-500/25 rounded-xl p-3 text-xs sm:text-[13px] font-bold text-indigo-200 leading-relaxed break-keep">
-                                    💡 {deepReport.summary_headline}
-                                </div>
-                            )}
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                                {/* 1. 비즈니스 모델 & 글로벌 밸류체인 */}
-                                <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 space-y-1.5">
-                                    <div className="text-[11px] font-black text-cyan-300 flex items-center gap-1.5">
-                                        <span>🏢</span> 1. 비즈니스 구조 &amp; 글로벌 밸류체인 생태계
-                                    </div>
-                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">
-                                        {deepReport.business_model_context}
-                                    </p>
-                                </div>
-
-                                {/* 2. 환율·원가·전방 발주 인과 메커니즘 */}
-                                <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 space-y-1.5">
-                                    <div className="text-[11px] font-black text-amber-300 flex items-center gap-1.5">
-                                        <span>🔄</span> 2. 실시간 거시지표 ➔ 기업 실적 전달 메커니즘
-                                    </div>
-                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">
-                                        {deepReport.transmission_mechanism}
-                                    </p>
-                                </div>
-
-                                {/* 3. 외국인·기관 큰손 수급 논리 */}
-                                <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 space-y-1.5">
-                                    <div className="text-[11px] font-black text-emerald-300 flex items-center gap-1.5">
-                                        <span>📊</span> 3. 메이저 수급(외인·기관)의 자금 집행 기준
-                                    </div>
-                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">
-                                        {deepReport.smart_money_logic}
-                                    </p>
-                                </div>
-
-                                {/* 4. 향후 주가 변곡점 & 핵심 관전 포인트 */}
-                                <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 space-y-1.5">
-                                    <div className="text-[11px] font-black text-purple-300 flex items-center gap-1.5">
-                                        <span>🎯</span> 4. 추세 변곡점 &amp; 핵심 모니터링 체크리스트
-                                    </div>
-                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">
-                                        {deepReport.key_inflection_points}
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* 🔍 실시간 교차 팩트체크 (뉴스·DART공시·수급) */}
-                    {liveDiag && (
-                        <div className={`rounded-2xl p-3.5 sm:p-4 space-y-3 border ${
-                            isDropping
-                                ? 'bg-rose-950/35 border-rose-500/40'
+                        <span className="text-xs font-black text-white">
+                            {isDropping
+                                ? `🚨 오늘 왜 떨어지나요? (${rawChg.toFixed(2)}% 하락 원인 3초 해답)`
                                 : isRising
-                                ? 'bg-emerald-950/35 border-emerald-500/40'
-                                : 'bg-slate-900/60 border-slate-600/40'
-                        }`}>
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-black ${
-                                        isDropping ? 'bg-rose-500 text-white' : isRising ? 'bg-emerald-400 text-slate-950' : 'bg-slate-400 text-slate-950'
-                                    }`}>
-                                        {liveDiag.status_badge}
-                                    </span>
-                                    <span className="text-xs font-black text-white">
-                                        {isDropping
-                                            ? `🚨 오늘 왜 떨어지나요? (${rawChg.toFixed(2)}% 하락 원인 3초 해답)`
-                                            : isRising
-                                            ? `🚀 오늘 왜 오르나요? (+${rawChg.toFixed(2)}% 상승 원인 3초 해답)`
-                                            : `⚖️ 오늘 주가 흐름 판독 (보합 0.00% 원인 판독)`}
-                                    </span>
-                                </div>
-                                <span className="text-[10px] text-gray-300 font-bold">
-                                    박진우 리서치센터장 · 최서연 CRO 합동
-                                </span>
-                            </div>
-
-                            <div className="bg-black/60 border border-white/10 rounded-xl p-3 text-xs sm:text-[13px] font-bold text-white leading-relaxed break-keep">
-                                {liveDiag.primary_cause_title}
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
-                                <div className="bg-black/45 border border-white/10 rounded-xl p-2.5 space-y-1">
-                                    <div className="text-[11px] font-black text-amber-300">📢 1. 전자공시(DART)·고시 판독</div>
-                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{liveDiag.disc_verdict}</p>
-                                </div>
-                                <div className="bg-black/45 border border-white/10 rounded-xl p-2.5 space-y-1">
-                                    <div className="text-[11px] font-black text-sky-300">📰 2. 언론 보도 &amp; 이슈 스캔</div>
-                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{liveDiag.news_verdict}</p>
-                                </div>
-                                <div className="bg-black/45 border border-white/10 rounded-xl p-2.5 space-y-1">
-                                    <div className="text-[11px] font-black text-emerald-300">💰 3. 외국인·기관 큰손 수급 판독</div>
-                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{liveDiag.flow_verdict}</p>
-                                </div>
-                            </div>
-
-                            <div className="bg-black/70 border border-amber-500/35 rounded-xl px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                                <div className="text-gray-200 font-bold break-keep">
-                                    <span className="text-amber-300 font-black mr-1.5">
-                                        {isRising ? '🎯 리서치팀 실전 수익 극대화 지침:' : isDropping ? '🛡️ 리서치팀 & CRO 손실 방어 지침:' : '⚖️ 리서치팀 실전 관망 지침:'}
-                                    </span>
-                                    {liveDiag.action_guide}
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                {/* 📢 최근 금융감독원 전자공시(DART) 글로 바로 읽는 쉬운 요약본 */}
-                    {isKr && (() => {
-                        const resolvedItems = (disclosures || []).map((d: any) => {
-                            const rcp = String(d?.rcept_no || '').trim();
-                            const aiSum = (rcp && dartSummaryMap[rcp]) || d?.ai_summary || null;
-                            const effTone = aiSum?.verdict || d?.tone || 'neutral';
-                            const effBadge = aiSum?.verdict_badge || d?.badge || '📋 공시 확인';
-                            return { d, rcp, aiSum, effTone, effBadge };
-                        });
-                        const summarizedCount = resolvedItems.filter((it) => Boolean(it.aiSum?.headline && it.aiSum?.easy_explanation)).length;
-                        const allSummarized = resolvedItems.length > 0 && summarizedCount === resolvedItems.length;
-                        const posItems = resolvedItems.filter((it) => it.effTone === 'positive');
-                        const negItems = resolvedItems.filter((it) => it.effTone === 'negative');
-                        const neuItems = resolvedItems.filter((it) => it.effTone !== 'positive' && it.effTone !== 'negative');
-                        const isBatchLoading = Boolean(dartBatchLoadingMap[r.stock_code || r.stock_name]);
-
-                        const liveDigestText = (() => {
-                            if (resolvedItems.length === 0) return '';
-                            const hasClientOverrides = resolvedItems.some((it) => Boolean(it.rcp && dartSummaryMap[it.rcp]));
-                            if (!hasClientOverrides && r.disclosures_digest?.summary_text) {
-                                return r.disclosures_digest.summary_text;
-                            }
-                            const cleanHl = (it: any) =>
-                                String(it.aiSum?.headline || it.d?.easy_meaning || it.d?.title || '')
-                                    .trim()
-                                    .replace(/\.$/, '');
-                            const parts: string[] = [
-                                `최근 90일간 ${r.stock_name}의 금융감독원(DART) 주요 공시 ${resolvedItems.length}건 원문을 모두 직접 읽어 쉬운 글로 정리해 드립니다.`,
-                            ];
-                            if (posItems.length > 0) {
-                                const posStr = posItems.slice(0, 4).map((it, i) => `${i + 1}) ${cleanHl(it)}`).join(' / ');
-                                parts.push(`긍정적인 핵심 소식(${posItems.length}건)으로는 ${posStr} 등이 확인되었습니다.`);
-                            }
-                            if (negItems.length > 0) {
-                                const negStr = negItems.slice(0, 3).map((it, i) => `${i + 1}) ${cleanHl(it)}`).join(' / ');
-                                parts.push(`주의해서 보셔야 할 공시(${negItems.length}건)는 ${negStr}입니다.`);
-                            } else {
-                                parts.push('유상증자·전환사채(CB) 발행이나 대주주 대량 매도처럼 주주 가치를 떨어뜨리는 치명적 악재 공시는 발견되지 않았습니다.');
-                            }
-                            if (posItems.length === 0 && negItems.length === 0 && neuItems.length > 0) {
-                                const neuStr = neuItems.slice(0, 3).map((it, i) => `${i + 1}) ${cleanHl(it)}`).join(' / ');
-                                parts.push(`주요 확인 사항으로는 ${neuStr} 등이 있습니다.`);
-                            }
-                            return parts.join(' ');
-                        })();
-
-                        return (
-                            <div className="bg-black/50 border border-white/10 rounded-2xl p-3.5 sm:p-4 space-y-3">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <span className="px-2.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 text-[11px] font-black">
-                                            📝 금융감독원 DART 공시 쉬운 글 요약본
-                                        </span>
-                                        <span className="text-xs font-black text-white">
-                                            최근 90일 {r.stock_name} 주요 공시 {disclosures.length}건 (링크 누를 필요 없이 글로 바로 읽기)
-                                        </span>
-                                    </div>
-                                    {disclosures.length > 0 ? (
-                                        <div className="flex items-center gap-2">
-                                            {allSummarized && !isBatchLoading ? (
-                                                <>
-                                                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 text-[11px] font-black">
-                                                        ✓ 공시 원문 {summarizedCount}건 자동 글 요약 완료
-                                                    </span>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleSummarizeDartBatch(r.stock_name, r.stock_code, disclosures, true)}
-                                                        className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-zinc-200 border border-white/10 text-[10.5px] font-bold transition-all cursor-pointer"
-                                                        title="DART 원문을 다시 읽어 요약본을 새로고침합니다"
-                                                    >
-                                                        ↻ 다시 읽기
-                                                    </button>
-                                                </>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    disabled={isBatchLoading}
-                                                    onClick={() => handleSummarizeDartBatch(r.stock_name, r.stock_code, disclosures, false)}
-                                                    className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/25 via-indigo-500/25 to-purple-500/25 hover:from-amber-500/35 hover:to-purple-500/35 text-amber-200 border border-amber-400/40 text-[11px] font-black transition-all cursor-pointer disabled:opacity-60 flex items-center gap-1.5 shadow-sm"
-                                                >
-                                                    <span>{isBatchLoading ? '⏳' : '✨'}</span>
-                                                    <span>
-                                                        {isBatchLoading
-                                                            ? `공시 원문 ${disclosures.length}건 읽고 글로 정리 중...`
-                                                            : `공시 ${disclosures.length}건 원문 읽어 글 요약본 만들기`}
-                                                    </span>
-                                                </button>
-                                            )}
-                                        </div>
-                                    ) : (
-                                        <span className="text-[11px] text-gray-400">
-                                            유상증자·CB·수주·지분변동 자동 감시
-                                        </span>
-                                    )}
-                                </div>
-
-                                {disclosures.length === 0 ? (
-                                    <div className="bg-emerald-950/20 border border-emerald-500/25 rounded-xl p-3 text-xs text-emerald-200 font-bold flex items-center gap-2">
-                                        <span>✅</span>
-                                        <span>최근 90일 이내 금융감독원(DART)에 제출된 특이 공시나 물량 희석(유상증자·전환사채) 악재 공시가 없습니다.</span>
-                                    </div>
-                                ) : (
-                                    <div className="space-y-3">
-                                        {/* 📖 맨 위 종합 글 브리핑 박스: 링크 클릭 없이 한눈에 전체 공시 파악 */}
-                                        {liveDigestText && (
-                                            <div className="rounded-xl bg-gradient-to-br from-indigo-950/55 via-slate-900/80 to-emerald-950/35 border border-indigo-400/35 p-3.5 sm:p-4 space-y-2.5 shadow-md">
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="text-sm">📖</span>
-                                                        <span className="text-xs sm:text-[13px] font-black text-white">
-                                                            한눈에 읽는 {r.stock_name} 최근 공시 종합 요약 (글 브리핑)
-                                                        </span>
-                                                    </div>
-                                                    <div className="flex items-center gap-1.5 text-[10.5px] font-black">
-                                                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
-                                                            🟢 호재 {posItems.length}건
-                                                        </span>
-                                                        <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/35">
-                                                            🔴 주의 {negItems.length}건
-                                                        </span>
-                                                        <span className="px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-300 border border-slate-400/30">
-                                                            ⚪ 참고 {neuItems.length}건
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                                <p className="text-xs sm:text-[13px] text-zinc-100 leading-7 break-keep font-medium">
-                                                    {liveDigestText}
-                                                </p>
-                                            </div>
-                                        )}
-
-                                        {/* 개별 공시별 글로 풀어쓴 상세 요약본 카드 (기본 펼침) */}
-                                        <div className="space-y-2.5">
-                                            {resolvedItems.map(({ d, rcp, aiSum, effTone, effBadge }, dIdx: number) => {
-                                                const isLoadingThis = Boolean(rcp && dartLoadingMap[rcp]);
-                                                const isExpanded = rcp ? (dartExpandedMap[rcp] ?? true) : true;
-
-                                                return (
-                                                    <div key={rcp || dIdx} className="bg-white/[0.03] hover:bg-white/[0.045] border border-white/10 rounded-xl p-3.5 space-y-2.5 transition-all">
-                                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                                            <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
-                                                                <span className={`text-[10.5px] font-black px-2 py-0.5 rounded border ${
-                                                                    effTone === 'negative'
-                                                                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                                                                        : effTone === 'positive'
-                                                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                                                            : 'bg-slate-500/20 text-slate-300 border-slate-500/30'
-                                                                }`}>
-                                                                    {effBadge}
-                                                                </span>
-                                                                <span className="text-[11px] font-mono text-zinc-400">{d.date}</span>
-                                                                <span className="text-xs sm:text-[13px] font-extrabold text-white">{d.title}</span>
-                                                                {d.filer && (
-                                                                    <span className="text-[10px] text-zinc-400 bg-white/5 px-1.5 py-0.5 rounded">
-                                                                        제출: {d.filer}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-
-                                                            <div className="flex items-center gap-1.5 shrink-0">
-                                                                {rcp && (
-                                                                    <button
-                                                                        type="button"
-                                                                        disabled={isLoadingThis}
-                                                                        onClick={() => handleSummarizeDartSingle(r.stock_name, r.stock_code, d)}
-                                                                        className={`px-2 py-1 rounded-lg border text-[10.5px] font-bold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap ${
-                                                                            aiSum
-                                                                                ? 'bg-white/5 hover:bg-white/10 text-zinc-300 border-white/15'
-                                                                                : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/40 font-black'
-                                                                        }`}
-                                                                    >
-                                                                        {isLoadingThis
-                                                                            ? '⏳ 글로 정리 중...'
-                                                                            : aiSum
-                                                                            ? (isExpanded ? '접기 ▲' : '글 요약 펼치기 ▼')
-                                                                            : '✨ 글 요약본 만들기'}
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                        </div>
-
-                                                        {!aiSum && (
-                                                            <p className="text-xs text-amber-100/90 font-medium leading-relaxed break-keep">
-                                                                💡 <strong>기본 안내:</strong> {d.easy_meaning}
-                                                            </p>
-                                                        )}
-
-                                                        {/* ✨ 링크를 누르지 않고 바로 읽는 DART 공시 쉬운 글 요약본 */}
-                                                        {aiSum && isExpanded && (
-                                                            <div className={`rounded-xl border p-3.5 space-y-3 ${
-                                                                effTone === 'positive'
-                                                                    ? 'bg-emerald-950/25 border-emerald-500/30'
-                                                                    : effTone === 'negative'
-                                                                    ? 'bg-rose-950/25 border-rose-500/30'
-                                                                    : 'bg-indigo-950/25 border-indigo-400/25'
-                                                            }`}>
-                                                                {/* 1) 핵심 한 줄 결론 */}
-                                                                <p className="text-xs sm:text-[13.5px] font-black text-white leading-snug break-keep">
-                                                                    📌 {aiSum.headline}
-                                                                </p>
-
-                                                                {/* 2) 원문 안 눌러도 되는 쉬운 글 요약 문단 */}
-                                                                {aiSum.easy_explanation && (
-                                                                    <div className="rounded-lg bg-black/40 border-l-2 border-amber-400/80 px-3.5 py-2.5 space-y-1">
-                                                                        <div className="text-[10.5px] font-black text-amber-300">
-                                                                            📝 쉽게 풀어쓴 공시 요약본
-                                                                        </div>
-                                                                        <p className="text-xs sm:text-[13px] text-zinc-100 leading-7 break-keep">
-                                                                            {aiSum.easy_explanation}
-                                                                        </p>
-                                                                    </div>
-                                                                )}
-
-                                                                {/* 3) 핵심 숫자 팩트 정리 */}
-                                                                {Array.isArray(aiSum.key_facts) && aiSum.key_facts.length > 0 && (
-                                                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                                                                        {aiSum.key_facts.map((kf: any, kIdx: number) => (
-                                                                            <div key={kIdx} className="rounded-lg bg-black/45 border border-white/10 px-2.5 py-2 space-y-0.5">
-                                                                                <div className="text-[10px] font-bold text-zinc-400">{kf.label}</div>
-                                                                                <div className="text-[11.5px] font-black text-amber-200 break-keep leading-snug">{kf.value}</div>
-                                                                            </div>
-                                                                        ))}
-                                                                    </div>
-                                                                )}
-
-                                                                {/* 4) 대표님 실전 체크포인트 & 조용한 출처 표기 */}
-                                                                <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-                                                                    {aiSum.action_tip ? (
-                                                                        <div className="text-[11.5px] text-cyan-200 font-semibold break-keep flex-1 min-w-[200px]">
-                                                                            🎯 <strong className="text-cyan-300">대표님 체크포인트:</strong> {aiSum.action_tip}
-                                                                        </div>
-                                                                    ) : <div />}
-                                                                    {d.url && (
-                                                                        <a
-                                                                            href={d.url}
-                                                                            target="_blank"
-                                                                            rel="noopener noreferrer"
-                                                                            className="text-[10px] text-zinc-500 hover:text-zinc-300 underline decoration-zinc-600/60 whitespace-nowrap transition-colors"
-                                                                        >
-                                                                            참고: 금감원 원문 출처 ↗
-                                                                        </a>
-                                                                    )}
-                                                                </div>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        );
-                    })()}
-                </div>
-                {/* 1. 기업 비즈니스 모델(BM) & 주력 사업·고객사 심층 해설 */}
-                <div className="bg-gradient-to-br from-slate-900/90 via-[#0a1526] to-slate-900/90 border border-cyan-500/30 rounded-2xl p-4 sm:p-5 space-y-3 shadow-lg">
-                    <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
-                        <div className="flex items-center gap-2">
-                            <span className="p-1 rounded-md bg-cyan-500/20 text-cyan-300 text-xs font-black">🏢</span>
-                            <h5 className="text-xs sm:text-sm font-black text-white">
-                                기업 비즈니스 모델(BM) &amp; 주력 사업·고객사 심층 분석
-                            </h5>
-                        </div>
-                        <span className="text-[11px] font-bold text-cyan-400 bg-cyan-950/60 px-2 py-0.5 rounded-full border border-cyan-500/30">
-                            {r.stock_name} 독점력·경쟁 우위 검증
+                                ? `🚀 오늘 왜 오르나요? (+${rawChg.toFixed(2)}% 상승 원인 3초 해답)`
+                                : `⚖️ 오늘 주가 흐름 판독 (보합 0.00% 원인 판독)`}
                         </span>
                     </div>
-                    {bizSummary.length > 0 ? (
-                        <div className="space-y-2 text-xs text-gray-300 leading-relaxed">
-                            {(bizSummary || []).map((item, idx) => (
-                                <div key={idx} className="flex items-start gap-2 bg-black/40 p-2.5 rounded-xl border border-white/5">
-                                    <span className="text-cyan-400 font-bold shrink-0 mt-0.5">✓</span>
-                                    <p className="font-medium text-gray-200">{item}</p>
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <div className="text-xs text-gray-300 bg-black/30 p-3 rounded-xl border border-white/5">
-                            <p className="font-medium text-gray-300 leading-relaxed">
-                                동사는 해당 산업군 내에서 독보적인 제조·개발 경쟁력과 안정적인 매출 포트폴리오를 확보한 우량 기업입니다. 주요 원천 기술력과 글로벌 고객사 다변화를 통해 안정적인 현금흐름 창출 능력을 지속적으로 입증하고 있습니다.
-                            </p>
-                        </div>
-                    )}
+                    <span className="text-[10px] text-gray-300 font-bold">
+                        박진우 리서치센터장 · 최서연 CRO 합동
+                    </span>
                 </div>
 
-                {/* 2. 최근 3~4개년 실적 & 재무제표 팩트체크 테이블 (초보자 10초 쉬운 해설 탑재) */}
-                {finTable && finTable.years && finTable.years.length > 0 && finTable.rows && finTable.rows.length > 0 && (() => {
-                    const findRow = (kw: string) => finTable.rows.find((r: any) => r.title && r.title.includes(kw));
-                    const cleanNum = (v: any) => {
-                        if (!v || v === '-') return null;
-                        const n = parseFloat(String(v).replace(/,/g, ''));
-                        return isNaN(n) ? null : n;
-                    };
+                <div className="bg-black/60 border border-white/10 rounded-xl p-3 text-xs sm:text-[13px] font-bold text-white leading-relaxed break-keep">
+                    {liveDiag.primary_cause_title}
+                </div>
 
-                    const revRow = findRow('매출액');
-                    const opRow = findRow('영업이익');
-                    const opmRow = findRow('영업이익률');
-                    const debtRow = findRow('부채비율');
-
-                    const getValues = (row: any) => (row?.values || []).map(cleanNum).filter((x: any) => x !== null);
-                    const revVals = getValues(revRow);
-                    const opVals = getValues(opRow);
-                    const opmVals = getValues(opmRow);
-                    const debtVals = getValues(debtRow);
-
-                    const revFirst = revVals.length > 0 ? revVals[0] : null;
-                    const revLast = revVals.length > 0 ? revVals[revVals.length - 1] : null;
-                    const revGrowth = revFirst && revLast && revFirst !== 0 ? Math.round(((revLast - revFirst) / Math.abs(revFirst)) * 100) : null;
-
-                    const opFirst = opVals.length > 0 ? opVals[0] : null;
-                    const opLast = opVals.length > 0 ? opVals[opVals.length - 1] : null;
-                    const opGrowth = opFirst && opLast && opFirst !== 0 ? Math.round(((opLast - opFirst) / Math.abs(opFirst)) * 100) : null;
-
-                    const debtFirst = debtVals.length > 0 ? debtVals[0] : null;
-                    const debtLast = debtVals.length > 0 ? debtVals[debtVals.length - 1] : null;
-
-                    const opmLast = opmVals.length > 0 ? opmVals[opmVals.length - 1] : null;
-
-                    // 쉬운 용어 사전 맵
-                    const easyDict: Record<string, string> = {
-                        '매출액': '장사 규모 (총 판매금액)',
-                        '영업이익': '알짜 수익 (원가·비용 뺀 순이익)',
-                        '당기순이익': '최종 금고에 들어온 순돈 (세금 제외)',
-                        '영업이익률': '100원 팔았을 때 남는 돈',
-                        '순이익률': '최종 마진율',
-                        'ROE': '내 돈 굴린 이자율 (자기자본이익률)',
-                        '부채비율': '빌린 빚의 비중 (100% 이하 안전)',
-                        '유보율': '회사 금고에 쌓아둔 비상금',
-                        'EPS': '주식 1주당 벌어들인 순돈',
-                        'PER': '원금 회수 걸리는 기간 (낮을수록 저평가)',
-                        'BPS': '주식 1주당 순자산 가치',
-                        'PBR': '회사 망해도 건지는 가치 (1배 이하면 염가)',
-                    };
-
-                    return (
-                        <div className="bg-gradient-to-br from-slate-900/90 via-[#0c1a2e] to-slate-900/90 border border-emerald-500/35 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
-                            {/* 섹션 헤더 */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
-                                <div className="flex items-center gap-2">
-                                    <span className="p-1 rounded-md bg-emerald-500/20 text-emerald-300 text-xs font-black">📊</span>
-                                    <h5 className="text-xs sm:text-sm font-black text-white">
-                                        최근 3~4개년 실적 &amp; 재무 건전성 팩트체크
-                                    </h5>
-                                </div>
-                                <span className="text-[11px] font-bold text-emerald-400 bg-emerald-950/60 px-2.5 py-0.5 rounded-full border border-emerald-500/30">
-                                    연간 정기공시 기준 (단위: 억원 / %)
-                                </span>
-                            </div>
-
-                            {/* 💡 대표님을 위한 10초 초간단 쉬운 해설 배너 */}
-                            <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-3.5 space-y-2">
-                                <div className="flex items-center gap-2">
-                                    <span className="px-2 py-0.5 rounded-md bg-emerald-500 text-slate-950 font-black text-[11px]">
-                                        💡 대표님 10초 쉬운 해설
-                                    </span>
-                                    <span className="text-xs font-black text-emerald-300">
-                                        쉽게 말해 이 회사는 어떤 상태인가요?
-                                    </span>
-                                </div>
-                                <p className="text-xs text-gray-200 leading-relaxed font-medium">
-                                    {revGrowth && revGrowth > 0
-                                        ? `회사가 파는 물건의 총규모(매출)가 첫해 대비 +${revGrowth}% 성장하고, 실제 남기는 알짜 이익(영업이익) 역시 크게 늘어나는 강력한 성장 궤도에 있습니다.`
-                                        : '회사가 안정적인 매출 규모를 꾸준히 방어하며 견고한 사업 기반을 유지하고 있습니다.'}
-                                    {debtFirst && debtLast && debtFirst > debtLast
-                                        ? ` 특히 빚(부채비율)을 과거 ${debtFirst}%에서 ${debtLast}% 수준으로 대폭 축소하여 부도 걱정이 전혀 없는 초우량 안전 체질로 탈바꿈했습니다.`
-                                        : ''}
-                                </p>
-                            </div>
-
-                            {/* 4대 핵심 재무 신호등 카드 */}
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                                {/* 1) 매출 파워 */}
-                                <div className="bg-black/50 border border-white/10 rounded-xl p-3 space-y-1">
-                                    <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold">
-                                        <span>장사 규모 (매출액)</span>
-                                        <span className="text-emerald-400 font-bold">성장성 우수</span>
-                                    </div>
-                                    <div className="text-base sm:text-lg font-black font-mono text-white">
-                                        {revLast ? `${revLast.toLocaleString()}억` : '-'}
-                                    </div>
-                                    <div className="text-[11px] font-mono font-bold text-emerald-400">
-                                        {revGrowth !== null ? `첫해 대비 +${revGrowth}% 성장` : '안정적 유지'}
-                                    </div>
-                                    <div className="text-[10px] text-gray-400">물건이 매년 더 많이 팔림</div>
-                                </div>
-
-                                {/* 2) 영업이익 */}
-                                <div className="bg-black/50 border border-white/10 rounded-xl p-3 space-y-1">
-                                    <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold">
-                                        <span>알짜 이익 (영업이익)</span>
-                                        <span className="text-emerald-400 font-bold">흑자 기조</span>
-                                    </div>
-                                    <div className="text-base sm:text-lg font-black font-mono text-white">
-                                        {opLast ? `${opLast.toLocaleString()}억` : '-'}
-                                    </div>
-                                    <div className="text-[11px] font-mono font-bold text-emerald-400">
-                                        {opGrowth !== null ? `첫해 대비 +${opGrowth}% 급증` : '수익성 방어'}
-                                    </div>
-                                    <div className="text-[10px] text-gray-400">원가 빼고 남긴 순수 돈</div>
-                                </div>
-
-                                {/* 3) 부채비율 */}
-                                <div className="bg-black/50 border border-white/10 rounded-xl p-3 space-y-1">
-                                    <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold">
-                                        <span>빚의 비중 (부채비율)</span>
-                                        <span className={debtLast && debtLast <= 100 ? "text-emerald-400 font-bold" : "text-amber-400 font-bold"}>
-                                            {debtLast && debtLast <= 100 ? "초우량 안전" : "적정 수준"}
-                                        </span>
-                                    </div>
-                                    <div className="text-base sm:text-lg font-black font-mono text-white">
-                                        {debtLast ? `${debtLast}%` : '-'}
-                                    </div>
-                                    <div className="text-[11px] font-mono font-bold text-sky-400">
-                                        {debtFirst && debtLast ? `${debtFirst}% → ${debtLast}% 급감` : '100% 이하 안전권'}
-                                    </div>
-                                    <div className="text-[10px] text-gray-400">빚을 갚아 부도 걱정 없음</div>
-                                </div>
-
-                                {/* 4) 영업이익률 */}
-                                <div className="bg-black/50 border border-white/10 rounded-xl p-3 space-y-1">
-                                    <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold">
-                                        <span>마진율 (영업이익률)</span>
-                                        <span className="text-emerald-400 font-bold">두 자릿수 마진</span>
-                                    </div>
-                                    <div className="text-base sm:text-lg font-black font-mono text-white">
-                                        {opmLast ? `${opmLast}%` : '-'}
-                                    </div>
-                                    <div className="text-[11px] font-mono font-bold text-emerald-400">
-                                        100원 팔아 {opmLast ? Math.round(opmLast) : 10}원 남김
-                                    </div>
-                                    <div className="text-[10px] text-gray-400">돈 버는 질적 효율성 우수</div>
-                                </div>
-                            </div>
-
-                            {/* 상세 재무제표 팩트체크 표 (용어 해설 태그 포함) */}
-                            <div className="overflow-x-auto rounded-xl border border-white/10 bg-black/40">
-                                <table className="w-full text-xs text-left border-collapse">
-                                    <thead>
-                                        <tr className="border-b border-white/10 text-gray-300 bg-white/5">
-                                            <th className="py-2.5 px-3 font-bold">재무 지표 &amp; 쉬운 뜻</th>
-                                            {(finTable?.years || []).map((y: string, idx: number) => (
-                                                <th key={idx} className="py-2.5 px-3 font-mono font-bold text-center text-white">
-                                                    {y}
-                                                </th>
-                                            ))}
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-white/5 font-mono">
-                                        {finTable.rows.slice(0, 10).map((row: any, rIdx: number) => {
-                                            const isHighlight = ['매출액', '영업이익', '영업이익률', 'ROE', '부채비율'].includes(row.title);
-                                            const desc = easyDict[row.title];
-
-                                            return (
-                                                <tr key={rIdx} className={isHighlight ? 'bg-white/5 font-bold hover:bg-white/10' : 'hover:bg-white/5'}>
-                                                    <td className="py-2.5 px-3 font-sans">
-                                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                                            <span className={isHighlight ? 'text-emerald-300 font-black' : 'text-gray-200 font-medium'}>
-                                                                {row.title}
-                                                            </span>
-                                                            {desc && (
-                                                                <span className="text-[10px] font-normal text-gray-400 bg-white/5 px-1.5 py-0.5 rounded border border-white/5">
-                                                                    {desc}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    </td>
-                                                    {(row.values || []).map((v: string, cIdx: number) => (
-                                                        <td key={cIdx} className={`py-2.5 px-3 text-center ${v && v.startsWith('-') && v !== '-' ? 'text-blue-400 font-bold' : 'text-gray-200'}`}>
-                                                            {v || '-'}
-                                                        </td>
-                                                    ))}
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    );
-                })()}
-
-                {/* 3. 차트 이동평균선(20일/50일/120일) & 기술적 지지선 진단 */}
-                {tech && (tech.ma20 || tech.ma50 || tech.ma120) && (
-                    <div className="bg-gradient-to-br from-slate-900/90 via-[#101a2e] to-slate-900/90 border border-indigo-500/30 rounded-2xl p-4 sm:p-5 space-y-3 shadow-lg">
-                        <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
-                            <div className="flex items-center gap-2">
-                                <span className="p-1 rounded-md bg-indigo-500/20 text-indigo-300 text-xs font-black">📈</span>
-                                <h5 className="text-xs sm:text-sm font-black text-white">
-                                    차트 이동평균선(20일·50일·120일) &amp; 기술적 지지 진단
-                                </h5>
-                            </div>
-                            <span className="text-[11px] font-black text-indigo-300 bg-indigo-950/60 px-2.5 py-0.5 rounded-full border border-indigo-500/40">
-                                {tech.trend_signal}
-                            </span>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div className="bg-black/40 border border-white/5 rounded-xl p-3">
-                                <div className="text-[11px] text-gray-400 font-bold">20일 이평선 (단기 수급/추세선)</div>
-                                <div className="text-base font-black font-mono text-white mt-1">
-                                    {tech.ma20 ? (isKr ? `${Math.round(tech.ma20).toLocaleString()}원` : `$${tech.ma20}`) : '-'}
-                                </div>
-                                <div className={`text-xs font-bold font-mono mt-0.5 ${tech.ma20_gap && tech.ma20_gap >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
-                                    {tech.ma20_gap ? `현재가 대비 ${tech.ma20_gap > 0 ? '+' : ''}${tech.ma20_gap}%` : ''}
-                                </div>
-                            </div>
-
-                            <div className="bg-black/40 border border-white/5 rounded-xl p-3">
-                                <div className="text-[11px] text-gray-400 font-bold">50일 이평선 (중기 기관 수급선)</div>
-                                <div className="text-base font-black font-mono text-white mt-1">
-                                    {tech.ma50 ? (isKr ? `${Math.round(tech.ma50).toLocaleString()}원` : `$${tech.ma50}`) : '-'}
-                                </div>
-                                <div className={`text-xs font-bold font-mono mt-0.5 ${tech.ma50_gap && tech.ma50_gap >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
-                                    {tech.ma50_gap ? `현재가 대비 ${tech.ma50_gap > 0 ? '+' : ''}${tech.ma50_gap}%` : ''}
-                                </div>
-                            </div>
-
-                            <div className="bg-black/40 border border-white/5 rounded-xl p-3">
-                                <div className="text-[11px] text-gray-400 font-bold">120일 이평선 (중장기 경기·생명선)</div>
-                                <div className="text-base font-black font-mono text-white mt-1">
-                                    {tech.ma120 ? (isKr ? `${Math.round(tech.ma120).toLocaleString()}원` : `$${tech.ma120}`) : '-'}
-                                </div>
-                                <div className={`text-xs font-bold font-mono mt-0.5 ${tech.ma120_gap && tech.ma120_gap >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
-                                    {tech.ma120_gap ? `현재가 대비 ${tech.ma120_gap > 0 ? '+' : ''}${tech.ma120_gap}%` : ''}
-                                </div>
-                            </div>
-                        </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+                    <div className="bg-black/45 border border-white/10 rounded-xl p-2.5 space-y-1">
+                        <div className="text-[11px] font-black text-amber-300">📢 1. 전자공시(DART)·고시 판독</div>
+                        <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{liveDiag.disc_verdict}</p>
                     </div>
-                )}
+                    <div className="bg-black/45 border border-white/10 rounded-xl p-2.5 space-y-1">
+                        <div className="text-[11px] font-black text-sky-300">📰 2. 언론 보도 &amp; 이슈 스캔</div>
+                        <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{decodeHtmlText(liveDiag.news_verdict)}</p>
+                    </div>
+                    <div className="bg-black/45 border border-white/10 rounded-xl p-2.5 space-y-1">
+                        <div className="text-[11px] font-black text-emerald-300">💰 3. 외국인·기관 큰손 수급 판독</div>
+                        <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{liveDiag.flow_verdict}</p>
+                    </div>
+                </div>
 
-                {/* 4. 대표님 맞춤 3단계 실전 자금 집행표 (Tranche Allocation Table) */}
+                <div className="bg-black/70 border border-amber-500/35 rounded-xl px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="text-gray-200 font-bold break-keep">
+                        <span className="text-amber-300 font-black mr-1.5">
+                            {isRising ? '🎯 리서치팀 실전 수익 극대화 지침:' : isDropping ? '🛡️ 리서치팀 & CRO 손실 방어 지침:' : '⚖️ 리서치팀 실전 관망 지침:'}
+                        </span>
+                        {liveDiag.action_guide}
+                    </div>
+                </div>
+            </div>
+        ) : null;
+
+        // ── [섹션 B] 오늘 누가 샀을까요? (외인·기관·개인 수급) ──
+        const flowSection = r.flow ? (
+            <div className="bg-black/35 border border-white/10 rounded-xl p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div className="text-xs font-black text-gray-200">💰 오늘 누가 샀을까요? (투자자별 순매수 수급)</div>
+                    <div className="text-[11px] text-gray-400 font-medium">
+                        최근 3거래일 합계 — 외국인 <span className={flowColor(r.flow.foreign_3d)}>{fmtFlow(r.flow.foreign_3d)}</span> · 기관 <span className={flowColor(r.flow.organ_3d)}>{fmtFlow(r.flow.organ_3d)}</span>
+                        {r.flow.foreign_hold_ratio ? ` · 외국인 보유율 ${r.flow.foreign_hold_ratio}` : ''}
+                    </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5 text-center text-xs">
+                    <div className="bg-white/5 rounded-lg py-2 px-3 border border-white/5">
+                        <div className="text-gray-400 text-[11px] font-bold">외국인 (오늘)</div>
+                        <div className={`text-sm font-black font-mono mt-0.5 ${flowColor(r.flow.foreign_today)}`}>{fmtFlow(r.flow.foreign_today)}</div>
+                    </div>
+                    <div className="bg-white/5 rounded-lg py-2 px-3 border border-white/5">
+                        <div className="text-gray-400 text-[11px] font-bold">기관 (오늘)</div>
+                        <div className={`text-sm font-black font-mono mt-0.5 ${flowColor(r.flow.organ_today)}`}>{fmtFlow(r.flow.organ_today)}</div>
+                    </div>
+                    <div className="bg-white/5 rounded-lg py-2 px-3 border border-white/5">
+                        <div className="text-gray-400 text-[11px] font-bold">개인 (오늘)</div>
+                        <div className={`text-sm font-black font-mono mt-0.5 ${flowColor(r.flow.individual_today)}`}>{fmtFlow(r.flow.individual_today)}</div>
+                    </div>
+                </div>
+            </div>
+        ) : null;
+
+        // ── [섹션 C] 핵심 긍정 요인 vs 주의할 점 ──
+        const goodWarnSection = (
+            <div className="grid md:grid-cols-2 gap-3">
+                <div className="bg-emerald-950/20 border border-emerald-500/25 rounded-xl p-3.5">
+                    <div className="text-xs font-black text-emerald-300 mb-2 flex items-center justify-between">
+                        <span>👍 핵심 긍정 요인 (투자 포인트)</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">호재·모멘텀</span>
+                    </div>
+                    <ul className="space-y-1.5 text-xs text-emerald-100/95 leading-relaxed">
+                        {(r.opinion?.good || []).map((g: string, i: number) => (
+                            <li key={i} className="flex items-start gap-2">
+                                <span className="text-emerald-400 font-black shrink-0">•</span>
+                                <span>{g}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+                <div className="bg-rose-950/20 border border-rose-500/25 rounded-xl p-3.5">
+                    <div className="text-xs font-black text-rose-300 mb-2 flex items-center justify-between">
+                        <span>⚠️ 주의할 점 (리스크 체크포인트)</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-rose-500/20 text-rose-300">안전 점검</span>
+                    </div>
+                    <ul className="space-y-1.5 text-xs text-rose-100/95 leading-relaxed">
+                        {(r.opinion?.warn || []).map((w: string, i: number) => (
+                            <li key={i} className="flex items-start gap-2">
+                                <span className="text-rose-400 font-black shrink-0">•</span>
+                                <span>{w}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            </div>
+        );
+
+        // ── [섹션 D] 매수·손절·리스크 (자금 집행표 + 최서연 CRO 감사 + 이동평균선) ──
+        const strategySection = (
+            <div className="space-y-4">
                 {finPlan && (
                     <div className="bg-gradient-to-br from-slate-900/90 via-[#1f152a] to-slate-900/90 border-2 border-purple-500/40 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
@@ -4541,28 +3895,17 @@ export default function CeoOfficePage() {
                                 <tbody className="divide-y divide-white/5 font-mono">
                                     {(finPlan.tranches || []).map((t, idx) => (
                                         <tr key={idx} className="hover:bg-white/5">
-                                            <td className="py-2.5 px-3 font-sans font-black text-purple-300">
-                                                {t.step}
-                                            </td>
-                                            <td className="py-2.5 px-3 text-center text-white font-bold">
-                                                {t.price}
-                                            </td>
-                                            <td className="py-2.5 px-3 text-center text-amber-300 font-bold">
-                                                {t.shares}
-                                            </td>
-                                            <td className="py-2.5 px-3 text-center text-cyan-300 font-bold">
-                                                {t.amt}
-                                            </td>
-                                            <td className="py-2.5 px-3 text-right font-sans text-gray-300 text-[11px] break-keep">
-                                                {t.whenToBuy || t.desc}
-                                            </td>
+                                            <td className="py-2.5 px-3 font-sans font-black text-purple-300">{t.step}</td>
+                                            <td className="py-2.5 px-3 text-center text-white font-bold">{t.price}</td>
+                                            <td className="py-2.5 px-3 text-center text-amber-300 font-bold">{t.shares}</td>
+                                            <td className="py-2.5 px-3 text-center text-cyan-300 font-bold">{t.amt}</td>
+                                            <td className="py-2.5 px-3 text-right font-sans text-gray-300 text-[11px] break-keep">{t.whenToBuy || t.desc}</td>
                                         </tr>
                                     ))}
                                 </tbody>
                             </table>
                         </div>
 
-                        {/* 자산 보호 & 목표 수익 요약 바 */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                             <div className="bg-black/50 border border-rose-500/30 rounded-xl p-3 flex items-center justify-between">
                                 <div>
@@ -4582,10 +3925,919 @@ export default function CeoOfficePage() {
                                 </div>
                                 <div className="text-right">
                                     <div className="text-xs font-black font-mono text-emerald-400">예상 수익: +{finPlan.finalProfitAmt}</div>
-                                    <div className="text-[10px] text-sky-400 font-mono">기대 수익률: +{finPlan.finalUpsidePct}%</div>
+                                    <div className="text-[10px] text-sky-400 font-mono">기대 수익률: {finPlan.finalUpsidePct}</div>
                                 </div>
                             </div>
                         </div>
+                    </div>
+                )}
+
+                {/* 🛡️ 최서연 CRO 리스크 정밀 진단 & 자산 방어선 가이드 */}
+                <div className="bg-gradient-to-br from-rose-950/25 via-slate-900/90 to-zinc-950 border-2 border-rose-500/35 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                        <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-md bg-rose-500 text-white font-black text-xs">🛡️ 리스크 감사</span>
+                            <span className="text-xs sm:text-sm font-black text-white">
+                                {r.stock_name} 리스크 정밀 진단 &amp; 자산 방어선 가이드 (최서연 CRO)
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <span className={`px-2.5 py-1 rounded-xl text-xs font-black border ${effAudit.badgeClass}`}>
+                                {effAudit.riskLevel} (위험도 {effAudit.riskScore}/5)
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => handleCopyRiskAudit(r, effAudit)}
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 ${
+                                    isCopied
+                                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                        : 'bg-white/5 hover:bg-white/10 text-gray-200 border-white/15'
+                                }`}
+                            >
+                                <span>{isCopied ? '✅ 복사 완료!' : '📋 진단서 복사'}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (typeof window !== 'undefined') window.print();
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-black transition-all cursor-pointer flex items-center gap-1"
+                            >
+                                <Printer className="w-3 h-3" />
+                                <span>1장 인쇄</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                        <div className="bg-black/60 border border-sky-500/25 rounded-xl p-2.5">
+                            <div className="text-[10px] text-sky-300 font-black flex items-center gap-1"><span>🛡️</span><span>안전 권장 진입가</span></div>
+                            <div className="text-xs sm:text-sm font-black font-mono text-white mt-1">{effAudit.safeEntryStr.split(' ')[0]}</div>
+                            <div className="text-[10px] text-gray-400 mt-0.5">추격 매수 금지선</div>
+                        </div>
+                        <div className="bg-black/60 border border-rose-500/35 rounded-xl p-2.5">
+                            <div className="text-[10px] text-rose-300 font-black flex items-center gap-1"><span>🛑</span><span>손절 방어선 (-3.5%)</span></div>
+                            <div className="text-xs sm:text-sm font-black font-mono text-rose-400 mt-1">{effAudit.stopLossStr.split(' ')[0]}</div>
+                            <div className="text-[10px] text-rose-300/80 mt-0.5">기계적 자동 손절</div>
+                        </div>
+                        <div className="bg-black/60 border border-emerald-500/25 rounded-xl p-2.5">
+                            <div className="text-[10px] text-emerald-300 font-black flex items-center gap-1"><span>🎯</span><span>1차 익절가 (50%)</span></div>
+                            <div className="text-xs sm:text-sm font-black font-mono text-emerald-400 mt-1">{effAudit.takeProfitStr.split(' ')[0]}</div>
+                            <div className="text-[10px] text-gray-400 mt-0.5">원금 및 수익 확보</div>
+                        </div>
+                        <div className="bg-black/60 border border-amber-500/25 rounded-xl p-2.5">
+                            <div className="text-[10px] text-amber-300 font-black flex items-center gap-1"><span>⚖️</span><span>최대 계좌 비중</span></div>
+                            <div className="text-xs sm:text-sm font-black font-mono text-amber-300 mt-1">최대 10~15%</div>
+                            <div className="text-[10px] text-gray-400 mt-0.5">안전 포트폴리오</div>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        {(effAudit?.factors || []).map((f, fIdx) => (
+                            <div key={fIdx} className="bg-black/40 border border-white/10 rounded-xl p-3 space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-1.5 text-xs font-black text-white">
+                                        <span>{f.icon}</span>
+                                        <span>{f.title}</span>
+                                    </div>
+                                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${f.tagColor}`}>{f.tag}</span>
+                                </div>
+                                <ul className="space-y-1 text-[11px] text-gray-300 leading-relaxed font-medium">
+                                    {(f.points || []).map((pt, pIdx) => (
+                                        <li key={pIdx} className="flex items-start gap-1">
+                                            <span className="text-rose-400 font-black shrink-0">•</span>
+                                            <span>{pt}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-black/60 border border-rose-500/25 text-xs space-y-1">
+                        <div className="flex items-center gap-1.5 text-rose-300 font-black">
+                            <span>⚠️</span>
+                            <span>최서연 CRO 상무의 직설적 최종 결재 의견</span>
+                        </div>
+                        <p className="text-gray-200 leading-relaxed font-medium">&ldquo;{effAudit.croVerdict}&rdquo;</p>
+                    </div>
+                </div>
+
+                {/* 📈 차트 이동평균선(20일·50일·120일) & 기술적 지지 진단 */}
+                {tech && (tech.ma20 || tech.ma50 || tech.ma120) && (
+                    <div className="bg-gradient-to-br from-slate-900/90 via-[#101a2e] to-slate-900/90 border border-indigo-500/30 rounded-2xl p-4 sm:p-5 space-y-3 shadow-lg">
+                        <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
+                            <div className="flex items-center gap-2">
+                                <span className="p-1 rounded-md bg-indigo-500/20 text-indigo-300 text-xs font-black">📈</span>
+                                <h5 className="text-xs sm:text-sm font-black text-white">
+                                    차트 이동평균선(20일·50일·120일) &amp; 기술적 지지 진단
+                                </h5>
+                            </div>
+                            <span className="text-[11px] font-black text-indigo-300 bg-indigo-950/60 px-2.5 py-0.5 rounded-full border border-indigo-500/40">
+                                {tech.trend_signal}
+                            </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div className="bg-black/40 border border-white/5 rounded-xl p-3">
+                                <div className="text-[11px] text-gray-400 font-bold">20일 이평선 (단기 수급/추세선)</div>
+                                <div className="text-base font-black font-mono text-white mt-1">
+                                    {tech.ma20 ? (isKr ? `${Math.round(tech.ma20).toLocaleString()}원` : `$${tech.ma20}`) : '-'}
+                                </div>
+                                <div className={`text-xs font-bold font-mono mt-0.5 ${tech.ma20_gap && tech.ma20_gap >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
+                                    {tech.ma20_gap ? `현재가 대비 ${tech.ma20_gap > 0 ? '+' : ''}${tech.ma20_gap}%` : ''}
+                                </div>
+                            </div>
+                            <div className="bg-black/40 border border-white/5 rounded-xl p-3">
+                                <div className="text-[11px] text-gray-400 font-bold">50일 이평선 (중기 기관 수급선)</div>
+                                <div className="text-base font-black font-mono text-white mt-1">
+                                    {tech.ma50 ? (isKr ? `${Math.round(tech.ma50).toLocaleString()}원` : `$${tech.ma50}`) : '-'}
+                                </div>
+                                <div className={`text-xs font-bold font-mono mt-0.5 ${tech.ma50_gap && tech.ma50_gap >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
+                                    {tech.ma50_gap ? `현재가 대비 ${tech.ma50_gap > 0 ? '+' : ''}${tech.ma50_gap}%` : ''}
+                                </div>
+                            </div>
+                            <div className="bg-black/40 border border-white/5 rounded-xl p-3">
+                                <div className="text-[11px] text-gray-400 font-bold">120일 이평선 (중장기 경기·생명선)</div>
+                                <div className="text-base font-black font-mono text-white mt-1">
+                                    {tech.ma120 ? (isKr ? `${Math.round(tech.ma120).toLocaleString()}원` : `$${tech.ma120}`) : '-'}
+                                </div>
+                                <div className={`text-xs font-bold font-mono mt-0.5 ${tech.ma120_gap && tech.ma120_gap >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
+                                    {tech.ma120_gap ? `현재가 대비 ${tech.ma120_gap > 0 ? '+' : ''}${tech.ma120_gap}%` : ''}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </div>
+        );
+
+        // ── [섹션 E] 금융감독원 DART 공시 쉬운 글 요약본 전체 ──
+        const dartSection = isKr ? (
+            <div className="bg-black/50 border border-white/10 rounded-2xl p-3.5 sm:p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 text-[11px] font-black">
+                            📝 금융감독원 DART 공시 쉬운 글 요약본
+                        </span>
+                        <span className="text-xs font-black text-white">
+                            최근 90일 {r.stock_name} 주요 공시 {disclosures.length}건 (링크 누를 필요 없이 글로 바로 읽기)
+                        </span>
+                    </div>
+                    {disclosures.length > 0 ? (
+                        <div className="flex items-center gap-2">
+                            {dartAllSummarized && !isDartBatchLoading ? (
+                                <>
+                                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 text-[11px] font-black">
+                                        ✓ 공시 원문 {dartSummarizedCount}건 자동 글 요약 완료
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSummarizeDartBatch(r.stock_name, r.stock_code, disclosures, true)}
+                                        className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-zinc-200 border border-white/10 text-[10.5px] font-bold transition-all cursor-pointer"
+                                        title="DART 원문을 다시 읽어 요약본을 새로고침합니다"
+                                    >
+                                        ↻ 다시 읽기
+                                    </button>
+                                </>
+                            ) : (
+                                <button
+                                    type="button"
+                                    disabled={isDartBatchLoading}
+                                    onClick={() => handleSummarizeDartBatch(r.stock_name, r.stock_code, disclosures, false)}
+                                    className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/25 via-indigo-500/25 to-purple-500/25 hover:from-amber-500/35 hover:to-purple-500/35 text-amber-200 border border-amber-400/40 text-[11px] font-black transition-all cursor-pointer disabled:opacity-60 flex items-center gap-1.5 shadow-sm"
+                                >
+                                    <span>{isDartBatchLoading ? '⏳' : '✨'}</span>
+                                    <span>
+                                        {isDartBatchLoading
+                                            ? `공시 원문 ${disclosures.length}건 읽고 글로 정리 중...`
+                                            : `공시 ${disclosures.length}건 원문 읽어 글 요약본 만들기`}
+                                    </span>
+                                </button>
+                            )}
+                        </div>
+                    ) : (
+                        <span className="text-[11px] text-gray-400">유상증자·CB·수주·지분변동 자동 감시</span>
+                    )}
+                </div>
+
+                {disclosures.length === 0 ? (
+                    <div className="bg-emerald-950/20 border border-emerald-500/25 rounded-xl p-3 text-xs text-emerald-200 font-bold flex items-center gap-2">
+                        <span>✅</span>
+                        <span>최근 90일 이내 금융감독원(DART)에 제출된 특이 공시나 물량 희석(유상증자·전환사채) 악재 공시가 없습니다.</span>
+                    </div>
+                ) : (
+                    <div className="space-y-3">
+                        {dartDigestText && (
+                            <div className="rounded-xl bg-gradient-to-br from-indigo-950/55 via-slate-900/80 to-emerald-950/35 border border-indigo-400/35 p-3.5 sm:p-4 space-y-2.5 shadow-md">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-sm">📖</span>
+                                        <span className="text-xs sm:text-[13px] font-black text-white">
+                                            한눈에 읽는 {r.stock_name} 최근 공시 종합 요약 (글 브리핑)
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 text-[10.5px] font-black">
+                                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">🟢 호재 {dartPosItems.length}건</span>
+                                        <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/35">🔴 주의 {dartNegItems.length}건</span>
+                                        <span className="px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-300 border border-slate-400/30">⚪ 참고 {dartNeuItems.length}건</span>
+                                    </div>
+                                </div>
+                                <p className="text-xs sm:text-[13px] text-zinc-100 leading-7 break-keep font-medium">{dartDigestText}</p>
+                            </div>
+                        )}
+
+                        <div className="space-y-2.5">
+                            {resolvedDartItems.map(({ d, rcp, aiSum, effTone, effBadge }, dIdx: number) => {
+                                const isLoadingThis = Boolean(rcp && dartLoadingMap[rcp]);
+                                const isExpanded = rcp ? (dartExpandedMap[rcp] ?? true) : true;
+
+                                return (
+                                    <div key={rcp || dIdx} className="bg-white/[0.03] hover:bg-white/[0.045] border border-white/10 rounded-xl p-3.5 space-y-2.5 transition-all">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
+                                                <span className={`text-[10.5px] font-black px-2 py-0.5 rounded border ${
+                                                    effTone === 'negative'
+                                                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                                        : effTone === 'positive'
+                                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                                            : 'bg-slate-500/20 text-slate-300 border-slate-500/30'
+                                                }`}>
+                                                    {effBadge}
+                                                </span>
+                                                <span className="text-[11px] font-mono text-zinc-400">{d.date}</span>
+                                                <span className="text-xs sm:text-[13px] font-extrabold text-white">{d.title}</span>
+                                                {d.filer && (
+                                                    <span className="text-[10px] text-zinc-400 bg-white/5 px-1.5 py-0.5 rounded">제출: {d.filer}</span>
+                                                )}
+                                            </div>
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                {rcp && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isLoadingThis}
+                                                        onClick={() => handleSummarizeDartSingle(r.stock_name, r.stock_code, d)}
+                                                        className={`px-2 py-1 rounded-lg border text-[10.5px] font-bold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+                                                            aiSum
+                                                                ? 'bg-white/5 hover:bg-white/10 text-zinc-300 border-white/15'
+                                                                : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/40 font-black'
+                                                        }`}
+                                                    >
+                                                        {isLoadingThis ? '⏳ 글로 정리 중...' : aiSum ? (isExpanded ? '접기 ▲' : '글 요약 펼치기 ▼') : '✨ 글 요약본 만들기'}
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {!aiSum && (
+                                            <p className="text-xs text-amber-100/90 font-medium leading-relaxed break-keep">
+                                                💡 <strong>기본 안내:</strong> {d.easy_meaning}
+                                            </p>
+                                        )}
+
+                                        {aiSum && isExpanded && (
+                                            <div className={`rounded-xl border p-3.5 space-y-3 ${
+                                                effTone === 'positive'
+                                                    ? 'bg-emerald-950/25 border-emerald-500/30'
+                                                    : effTone === 'negative'
+                                                    ? 'bg-rose-950/25 border-rose-500/30'
+                                                    : 'bg-indigo-950/25 border-indigo-400/25'
+                                            }`}>
+                                                <p className="text-xs sm:text-[13.5px] font-black text-white leading-snug break-keep">📌 {aiSum.headline}</p>
+                                                {aiSum.easy_explanation && (
+                                                    <div className="rounded-lg bg-black/40 border-l-2 border-amber-400/80 px-3.5 py-2.5 space-y-1">
+                                                        <div className="text-[10.5px] font-black text-amber-300">📝 쉽게 풀어쓴 공시 요약본</div>
+                                                        <p className="text-xs sm:text-[13px] text-zinc-100 leading-7 break-keep">{aiSum.easy_explanation}</p>
+                                                    </div>
+                                                )}
+                                                {Array.isArray(aiSum.key_facts) && aiSum.key_facts.length > 0 && (
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                                                        {aiSum.key_facts.map((kf: any, kIdx: number) => (
+                                                            <div key={kIdx} className="rounded-lg bg-black/45 border border-white/10 px-2.5 py-2 space-y-0.5">
+                                                                <div className="text-[10px] font-bold text-zinc-400">{kf.label}</div>
+                                                                <div className="text-[11.5px] font-black text-amber-200 break-keep leading-snug">{kf.value}</div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                                <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+                                                    {aiSum.action_tip ? (
+                                                        <div className="text-[11.5px] text-cyan-200 font-semibold break-keep flex-1 min-w-[200px]">
+                                                            🎯 <strong className="text-cyan-300">대표님 체크포인트:</strong> {aiSum.action_tip}
+                                                        </div>
+                                                    ) : <div />}
+                                                    {d.url && (
+                                                        <a
+                                                            href={d.url}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="text-[10px] text-zinc-500 hover:text-zinc-300 underline decoration-zinc-600/60 whitespace-nowrap transition-colors"
+                                                        >
+                                                            참고: 금감원 원문 출처 ↗
+                                                        </a>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+            </div>
+        ) : null;
+
+        // ── [섹션 F] 기업·재무·인과분석 (기회 vs 리스크 + 심층 인과 리포트 + BM + 3~4개년 재무제표) ──
+        const fundamentalsSection = (
+            <div className="space-y-4">
+                <div className="rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xl border-2 bg-gradient-to-br from-slate-900/95 via-[#0e1726] to-slate-950 border-amber-500/40">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <span className="px-2.5 py-1 rounded-lg font-black text-xs flex items-center gap-1 shadow-md bg-gradient-to-r from-emerald-500/20 via-amber-500/20 to-rose-500/20 text-amber-200 border border-amber-400/40">
+                                <span>⚖️</span>
+                                <span>기회 vs 리스크 균형 분석</span>
+                            </span>
+                            <span className="text-xs sm:text-sm font-black text-white">
+                                “{r.stock_name} 🟢 핵심 상승 동력 2선 vs 🔴 핵심 경계 리스크 2선 균형 진단”
+                            </span>
+                        </div>
+                        <span className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full border ${
+                            rawChg > 0 ? 'bg-emerald-400/15 text-emerald-200 border-emerald-400/30' : rawChg < 0 ? 'bg-rose-400/15 text-rose-200 border-rose-400/30' : 'bg-slate-400/15 text-slate-200 border-slate-400/30'
+                        }`}>
+                            {rawChg > 0 ? `+${rawChg.toFixed(2)}% 강세` : rawChg < 0 ? `${rawChg.toFixed(2)}% 조정` : '0.00% 보합'}
+                        </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                        <div className="bg-emerald-950/30 border border-emerald-500/35 rounded-xl p-3 space-y-1">
+                            <div className="text-[11px] font-black text-emerald-300 flex items-center gap-1"><span>🟢</span><span>대표님 1초 기회 요약 (상승 모멘텀)</span></div>
+                            <p className="text-emerald-100 font-bold leading-relaxed break-keep text-[11px]">{riseOneLiner}</p>
+                        </div>
+                        <div className="bg-rose-950/30 border border-rose-500/35 rounded-xl p-3 space-y-1">
+                            <div className="text-[11px] font-black text-rose-300 flex items-center gap-1"><span>🔴</span><span>대표님 1초 경계 요약 (하방 리스크)</span></div>
+                            <p className="text-rose-100 font-bold leading-relaxed break-keep text-[11px]">{riskOneLiner}</p>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between text-xs font-black text-emerald-300 px-1 pb-1 border-b border-emerald-500/20">
+                                <span className="flex items-center gap-1"><span>🟢</span><span>핵심 기회 &amp; 상승 동력 (2선)</span></span>
+                                <span className="text-[10px] text-emerald-400/80 font-normal">왜 사야 하는가?</span>
+                            </div>
+                            <div className="space-y-2">
+                                {riseList.map((t: any, idx: number) => (
+                                    <div key={idx} className="bg-gradient-to-b from-black/60 to-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 space-y-2 shadow-sm">
+                                        <div className="flex items-center justify-between text-[10px] font-black pb-1 border-b border-white/5">
+                                            <span className="text-emerald-300 flex items-center gap-1"><span>{t?.icon || '🚀'}</span><span>상승 동력 {idx + 1}</span></span>
+                                            <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold border bg-emerald-500/20 text-emerald-300 border-emerald-500/40">{t?.impact_degree}</span>
+                                        </div>
+                                        <div className="text-xs font-black text-white leading-snug break-keep">{t?.trigger}</div>
+                                        <div className="bg-white/[0.03] border border-white/5 rounded-lg p-2 text-[10.5px] text-zinc-200 leading-snug break-keep space-y-1">
+                                            {t?.chain?.includes('➔') ? (
+                                                t.chain.split('➔').map((step: string, sIdx: number, arr: string[]) => (
+                                                    <div key={sIdx} className="flex items-start gap-1">
+                                                        {sIdx > 0 && <span className="text-amber-400 font-black shrink-0">➔</span>}
+                                                        <span className={sIdx === arr.length - 1 ? 'font-bold text-emerald-300' : 'text-zinc-300'}>{step.trim()}</span>
+                                                    </div>
+                                                ))
+                                            ) : <div>{t?.chain}</div>}
+                                        </div>
+                                        {t?.detailed_explanation && (
+                                            <details className="group pt-1 border-t border-white/5">
+                                                <summary className="text-[10px] text-amber-300/80 hover:text-amber-300 font-bold cursor-pointer flex items-center justify-between list-none select-none py-0.5">
+                                                    <span className="flex items-center gap-1"><span>📖</span><span>상세 인과 메커니즘</span></span>
+                                                    <span className="text-[9px] group-open:rotate-180 transition-transform text-gray-400">▼</span>
+                                                </summary>
+                                                <div className="text-[10px] text-gray-300 pt-1.5 leading-relaxed break-keep bg-white/[0.02] p-2 rounded-lg mt-1 border border-white/5">{t?.detailed_explanation}</div>
+                                            </details>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between text-xs font-black text-rose-300 px-1 pb-1 border-b border-rose-500/20">
+                                <span className="flex items-center gap-1"><span>🔴</span><span>핵심 위험 &amp; 경계 리스크 (2선)</span></span>
+                                <span className="text-[10px] text-rose-400/80 font-normal">무엇을 조심해야 하는가?</span>
+                            </div>
+                            <div className="space-y-2">
+                                {riskList.map((t: any, idx: number) => (
+                                    <div key={idx} className="bg-gradient-to-b from-black/60 to-rose-950/20 border border-rose-500/30 rounded-xl p-3 space-y-2 shadow-sm">
+                                        <div className="flex items-center justify-between text-[10px] font-black pb-1 border-b border-white/5">
+                                            <span className="text-rose-300 flex items-center gap-1"><span>{t?.icon || '💣'}</span><span>경계 리스크 {idx + 1}</span></span>
+                                            <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold border bg-rose-500/20 text-rose-300 border-rose-500/40">{t?.impact_degree}</span>
+                                        </div>
+                                        <div className="text-xs font-black text-white leading-snug break-keep">{t?.trigger}</div>
+                                        <div className="bg-white/[0.03] border border-white/5 rounded-lg p-2 text-[10.5px] text-zinc-200 leading-snug break-keep space-y-1">
+                                            {t?.chain?.includes('➔') ? (
+                                                t.chain.split('➔').map((step: string, sIdx: number, arr: string[]) => (
+                                                    <div key={sIdx} className="flex items-start gap-1">
+                                                        {sIdx > 0 && <span className="text-amber-400 font-black shrink-0">➔</span>}
+                                                        <span className={sIdx === arr.length - 1 ? 'font-bold text-rose-300' : 'text-zinc-300'}>{step.trim()}</span>
+                                                    </div>
+                                                ))
+                                            ) : <div>{t?.chain}</div>}
+                                        </div>
+                                        {t?.detailed_explanation && (
+                                            <details className="group pt-1 border-t border-white/5">
+                                                <summary className="text-[10px] text-amber-300/80 hover:text-amber-300 font-bold cursor-pointer flex items-center justify-between list-none select-none py-0.5">
+                                                    <span className="flex items-center gap-1"><span>📖</span><span>상세 인과 메커니즘</span></span>
+                                                    <span className="text-[9px] group-open:rotate-180 transition-transform text-gray-400">▼</span>
+                                                </summary>
+                                                <div className="text-[10px] text-gray-300 pt-1.5 leading-relaxed break-keep bg-white/[0.02] p-2 rounded-lg mt-1 border border-white/5">{t?.detailed_explanation}</div>
+                                            </details>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="bg-gradient-to-r from-purple-950/40 via-slate-900/90 to-purple-950/40 border border-purple-500/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-md">
+                        <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/40 font-black text-[10px]">🛡️ CRO 리스크 방어 결론</span>
+                            <span className="text-zinc-200 text-[11px] font-bold break-keep">
+                                상승 동력이 유효하더라도 위 경계 리스크가 돌발할 수 있으므로, <strong className="text-amber-300">시초가 추격매수 금지</strong> 및 <strong className="text-purple-300 font-mono">-3.5% 손절 방어선</strong>을 엄수하십시오.
+                            </span>
+                        </div>
+                        <span className="text-[10px] font-mono text-purple-300 font-bold shrink-0">기안: 최서연 상무 (CRO)</span>
+                    </div>
+
+                    {deepReport && (
+                        <div className="bg-black/70 border border-indigo-500/40 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xl">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+                                <div className="flex items-center gap-2">
+                                    <span className="p-1 rounded-md bg-indigo-500/20 text-indigo-300 text-xs font-black">📖</span>
+                                    <span className="text-xs sm:text-sm font-black text-white">{r.stock_name} 리서치팀 심층 정밀 인과 분석 리포트 (상세 해설)</span>
+                                </div>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-950/80 text-indigo-200 border border-indigo-400/30">수석 애널리스트 정밀 분석</span>
+                            </div>
+                            {deepReport.summary_headline && (
+                                <div className="bg-indigo-950/30 border border-indigo-500/25 rounded-xl p-3 text-xs sm:text-[13px] font-bold text-indigo-200 leading-relaxed break-keep">
+                                    💡 {deepReport.summary_headline}
+                                </div>
+                            )}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                                <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 space-y-1.5">
+                                    <div className="text-[11px] font-black text-cyan-300 flex items-center gap-1.5"><span>🏢</span> 1. 비즈니스 구조 &amp; 글로벌 밸류체인 생태계</div>
+                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{deepReport.business_model_context}</p>
+                                </div>
+                                <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 space-y-1.5">
+                                    <div className="text-[11px] font-black text-amber-300 flex items-center gap-1.5"><span>🔄</span> 2. 실시간 거시지표 ➔ 기업 실적 전달 메커니즘</div>
+                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{deepReport.transmission_mechanism}</p>
+                                </div>
+                                <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 space-y-1.5">
+                                    <div className="text-[11px] font-black text-emerald-300 flex items-center gap-1.5"><span>📊</span> 3. 메이저 수급(외인·기관)의 자금 집행 기준</div>
+                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{deepReport.smart_money_logic}</p>
+                                </div>
+                                <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 space-y-1.5">
+                                    <div className="text-[11px] font-black text-purple-300 flex items-center gap-1.5"><span>🎯</span> 4. 추세 변곡점 &amp; 핵심 모니터링 체크리스트</div>
+                                    <p className="text-[11px] text-gray-200 leading-relaxed break-keep">{deepReport.key_inflection_points}</p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                {/* 🏢 기업 비즈니스 모델(BM) & 주력 사업·고객사 심층 분석 */}
+                <div className="bg-gradient-to-br from-slate-900/90 via-[#0a1526] to-slate-900/90 border border-cyan-500/30 rounded-2xl p-4 sm:p-5 space-y-3 shadow-lg">
+                    <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
+                        <div className="flex items-center gap-2">
+                            <span className="p-1 rounded-md bg-cyan-500/20 text-cyan-300 text-xs font-black">🏢</span>
+                            <h5 className="text-xs sm:text-sm font-black text-white">기업 비즈니스 모델(BM) &amp; 주력 사업·고객사 심층 분석</h5>
+                        </div>
+                        <span className="text-[11px] font-bold text-cyan-400 bg-cyan-950/60 px-2 py-0.5 rounded-full border border-cyan-500/30">
+                            {r.stock_name} 독점력·경쟁 우위 검증
+                        </span>
+                    </div>
+                    {bizSummary.length > 0 ? (
+                        <div className="space-y-2 text-xs text-gray-300 leading-relaxed">
+                            {(bizSummary || []).map((item, idx) => (
+                                <div key={idx} className="flex items-start gap-2 bg-black/40 p-2.5 rounded-xl border border-white/5">
+                                    <span className="text-cyan-400 font-bold shrink-0 mt-0.5">✓</span>
+                                    <p className="font-medium text-gray-200">{item}</p>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="text-xs text-gray-300 bg-black/30 p-3 rounded-xl border border-white/5">
+                            <p className="font-medium text-gray-300 leading-relaxed">
+                                동사는 해당 산업군 내에서 독보적인 제조·개발 경쟁력과 안정적인 매출 포트폴리오를 확보한 우량 기업입니다. 주요 원천 기술력과 글로벌 고객사 다변화를 통해 안정적인 현금흐름 창출 능력을 지속적으로 입증하고 있습니다.
+                            </p>
+                        </div>
+                    )}
+                </div>
+
+                {/* 📊 최근 3~4개년 실적 & 재무제표 팩트체크 테이블 */}
+                {finTable && finTable.years && finTable.years.length > 0 && finTable.rows && finTable.rows.length > 0 && (() => {
+                    const findRow = (kw: string) => finTable.rows.find((row: any) => row.title && row.title.includes(kw));
+                    const cleanNum = (v: any) => {
+                        if (!v || v === '-') return null;
+                        const n = parseFloat(String(v).replace(/,/g, ''));
+                        return isNaN(n) ? null : n;
+                    };
+                    const revRow = findRow('매출액');
+                    const opRow = findRow('영업이익');
+                    const opmRow = findRow('영업이익률');
+                    const debtRow = findRow('부채비율');
+                    const getValues = (row: any) => (row?.values || []).map(cleanNum).filter((x: any) => x !== null);
+                    const revVals = getValues(revRow);
+                    const opVals = getValues(opRow);
+                    const opmVals = getValues(opmRow);
+                    const debtVals = getValues(debtRow);
+
+                    const revFirst = revVals.length > 0 ? revVals[0] : null;
+                    const revLast = revVals.length > 0 ? revVals[revVals.length - 1] : null;
+                    const revGrowth = revFirst && revLast && revFirst !== 0 ? Math.round(((revLast - revFirst) / Math.abs(revFirst)) * 100) : null;
+                    const opFirst = opVals.length > 0 ? opVals[0] : null;
+                    const opLast = opVals.length > 0 ? opVals[opVals.length - 1] : null;
+                    const opGrowth = opFirst && opLast && opFirst !== 0 ? Math.round(((opLast - opFirst) / Math.abs(opFirst)) * 100) : null;
+                    const debtFirst = debtVals.length > 0 ? debtVals[0] : null;
+                    const debtLast = debtVals.length > 0 ? debtVals[debtVals.length - 1] : null;
+                    const opmLast = opmVals.length > 0 ? opmVals[opmVals.length - 1] : null;
+
+                    const easyDict: Record<string, string> = {
+                        '매출액': '장사 규모 (총 판매금액)',
+                        '영업이익': '알짜 수익 (원가·비용 뺀 순이익)',
+                        '당기순이익': '최종 금고에 들어온 순돈 (세금 제외)',
+                        '영업이익률': '100원 팔았을 때 남는 돈',
+                        '순이익률': '최종 마진율',
+                        'ROE': '내 돈 굴린 이자율 (자기자본이익률)',
+                        '부채비율': '빌린 빚의 비중 (100% 이하 안전)',
+                        '유보율': '회사 금고에 쌓아둔 비상금',
+                        'EPS': '주식 1주당 벌어들인 순돈',
+                        'PER': '원금 회수 걸리는 기간 (낮을수록 저평가)',
+                        'BPS': '주식 1주당 순자산 가치',
+                        'PBR': '회사 망해도 건지는 가치 (1배 이하면 염가)',
+                    };
+
+                    return (
+                        <div className="bg-gradient-to-br from-slate-900/90 via-[#0c1a2e] to-slate-900/90 border border-emerald-500/35 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                                <div className="flex items-center gap-2">
+                                    <span className="p-1 rounded-md bg-emerald-500/20 text-emerald-300 text-xs font-black">📊</span>
+                                    <h5 className="text-xs sm:text-sm font-black text-white">최근 3~4개년 실적 &amp; 재무 건전성 팩트체크</h5>
+                                </div>
+                                <span className="text-[11px] font-bold text-emerald-400 bg-emerald-950/60 px-2.5 py-0.5 rounded-full border border-emerald-500/30">연간 정기공시 기준 (단위: 억원 / %)</span>
+                            </div>
+
+                            <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-3.5 space-y-2">
+                                <div className="flex items-center gap-2">
+                                    <span className="px-2 py-0.5 rounded-md bg-emerald-500 text-slate-950 font-black text-[11px]">💡 대표님 10초 쉬운 해설</span>
+                                    <span className="text-xs font-black text-emerald-300">쉽게 말해 이 회사는 어떤 상태인가요?</span>
+                                </div>
+                                <p className="text-xs text-gray-200 leading-relaxed font-medium">
+                                    {revGrowth && revGrowth > 0
+                                        ? `회사가 파는 물건의 총규모(매출)가 첫해 대비 +${revGrowth}% 성장하고, 실제 남기는 알짜 이익(영업이익) 역시 크게 늘어나는 강력한 성장 궤도에 있습니다.`
+                                        : '회사가 안정적인 매출 규모를 꾸준히 방어하며 견고한 사업 기반을 유지하고 있습니다.'}
+                                    {debtFirst && debtLast && debtFirst > debtLast
+                                        ? ` 특히 빚(부채비율)을 과거 ${debtFirst}%에서 ${debtLast}% 수준으로 대폭 축소하여 부도 걱정이 전혀 없는 초우량 안전 체질로 탈바꿈했습니다.`
+                                        : ''}
+                                </p>
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                <div className="bg-black/50 border border-white/10 rounded-xl p-3 space-y-1">
+                                    <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold"><span>장사 규모 (매출액)</span><span className="text-emerald-400 font-bold">성장성 우수</span></div>
+                                    <div className="text-base sm:text-lg font-black font-mono text-white">{revLast ? `${revLast.toLocaleString()}억` : '-'}</div>
+                                    <div className="text-[11px] font-mono font-bold text-emerald-400">{revGrowth !== null ? `첫해 대비 +${revGrowth}% 성장` : '안정적 유지'}</div>
+                                    <div className="text-[10px] text-gray-400">물건이 매년 더 많이 팔림</div>
+                                </div>
+                                <div className="bg-black/50 border border-white/10 rounded-xl p-3 space-y-1">
+                                    <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold"><span>알짜 이익 (영업이익)</span><span className="text-emerald-400 font-bold">흑자 기조</span></div>
+                                    <div className="text-base sm:text-lg font-black font-mono text-white">{opLast ? `${opLast.toLocaleString()}억` : '-'}</div>
+                                    <div className="text-[11px] font-mono font-bold text-emerald-400">{opGrowth !== null ? `첫해 대비 +${opGrowth}% 급증` : '수익성 방어'}</div>
+                                    <div className="text-[10px] text-gray-400">원가 빼고 남긴 순수 돈</div>
+                                </div>
+                                <div className="bg-black/50 border border-white/10 rounded-xl p-3 space-y-1">
+                                    <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold">
+                                        <span>빚의 비중 (부채비율)</span>
+                                        <span className={debtLast && debtLast <= 100 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                                            {debtLast && debtLast <= 100 ? '초우량 안전' : '적정 수준'}
+                                        </span>
+                                    </div>
+                                    <div className="text-base sm:text-lg font-black font-mono text-white">{debtLast ? `${debtLast}%` : '-'}</div>
+                                    <div className="text-[11px] font-mono font-bold text-sky-400">{debtFirst && debtLast ? `${debtFirst}% → ${debtLast}% 급감` : '100% 이하 안전권'}</div>
+                                    <div className="text-[10px] text-gray-400">빚을 갚아 부도 걱정 없음</div>
+                                </div>
+                                <div className="bg-black/50 border border-white/10 rounded-xl p-3 space-y-1">
+                                    <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold"><span>마진율 (영업이익률)</span><span className="text-emerald-400 font-bold">두 자릿수 마진</span></div>
+                                    <div className="text-base sm:text-lg font-black font-mono text-white">{opmLast ? `${opmLast}%` : '-'}</div>
+                                    <div className="text-[11px] font-mono font-bold text-emerald-400">100원 팔아 {opmLast ? Math.round(opmLast) : 10}원 남김</div>
+                                    <div className="text-[10px] text-gray-400">돈 버는 질적 효율성 우수</div>
+                                </div>
+                            </div>
+
+                            <div className="overflow-x-auto rounded-xl border border-white/10 bg-black/40">
+                                <table className="w-full text-xs text-left border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-white/10 text-gray-300 bg-white/5">
+                                            <th className="py-2.5 px-3 font-bold">재무 지표 &amp; 쉬운 뜻</th>
+                                            {(finTable?.years || []).map((y: string, idx: number) => (
+                                                <th key={idx} className="py-2.5 px-3 font-mono font-bold text-center text-white">{y}</th>
+                                            ))}
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-white/5 font-mono">
+                                        {finTable.rows.slice(0, 10).map((row: any, rIdx: number) => {
+                                            const isHighlight = ['매출액', '영업이익', '영업이익률', 'ROE', '부채비율'].includes(row.title);
+                                            const desc = easyDict[row.title];
+                                            return (
+                                                <tr key={rIdx} className={isHighlight ? 'bg-white/5 font-bold hover:bg-white/10' : 'hover:bg-white/5'}>
+                                                    <td className="py-2.5 px-3 font-sans">
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            <span className={isHighlight ? 'text-emerald-300 font-black' : 'text-gray-200 font-medium'}>{row.title}</span>
+                                                            {desc && (
+                                                                <span className="text-[10px] font-normal text-gray-400 bg-white/5 px-1.5 py-0.5 rounded border border-white/5">{desc}</span>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                    {(row.values || []).map((v: string, cIdx: number) => (
+                                                        <td key={cIdx} className={`py-2.5 px-3 text-center ${v && v.startsWith('-') && v !== '-' ? 'text-blue-400 font-bold' : 'text-gray-200'}`}>
+                                                            {v || '-'}
+                                                        </td>
+                                                    ))}
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    );
+                })()}
+            </div>
+        );
+
+        // ── [섹션 G] 증권사 리포트 & 최신 뉴스 ──
+        const reportsSection = (
+            <div className="space-y-4">
+                <div className="bg-gradient-to-br from-amber-950/20 via-slate-900/90 to-zinc-950 border border-amber-500/35 rounded-2xl p-4 sm:p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+                        <div className="flex items-center gap-2">
+                            <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-black text-xs">📑 증권사 리서치 리포트 핵심 요약</span>
+                            <span className="text-xs sm:text-sm font-black text-white">
+                                {brokerReports.length > 0
+                                    ? `${r.stock_name}에 대해 증권사 애널리스트가 발표한 실제 분석 리포트 (${brokerReports.length}건)`
+                                    : `${r.stock_name} AI 리서치센터 종합 밸류에이션 & 수급 분석`}
+                            </span>
+                        </div>
+                        <span className="text-[11px] text-amber-300/90 font-bold">원문 핵심 요약 &amp; PDF 제공</span>
+                    </div>
+
+                    {brokerReports.length > 0 ? (
+                        <div className="grid grid-cols-1 gap-3">
+                            {(brokerReports || []).map((br: any, bIdx: number) => (
+                                <div key={br.id || bIdx} className="bg-black/50 border border-white/10 hover:border-amber-500/40 rounded-xl p-4 transition-all space-y-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-black">🏢 {br.broker}</span>
+                                            <span className="text-xs font-mono text-gray-400">{br.date} 발간</span>
+                                            {br.target_price ? (
+                                                <span className="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-black font-mono">목표주가 {br.target_price}</span>
+                                            ) : (
+                                                <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-bold">{br.opinion || '실적·모멘텀 분석'}</span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            {br.pdf_url && (
+                                                <a href={br.pdf_url} target="_blank" rel="noopener noreferrer" className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-black transition-all flex items-center gap-1">
+                                                    <span>📄 증권사 원문 PDF 보기</span>
+                                                </a>
+                                            )}
+                                            {br.naver_url && (
+                                                <a href={br.naver_url} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 text-[11px] font-bold transition-all">
+                                                    상세 원문 →
+                                                </a>
+                                            )}
+                                        </div>
+                                    </div>
+                                    <h5 className="text-sm sm:text-[15px] font-black text-white">&ldquo;{decodeHtmlText(br.title)}&rdquo;</h5>
+                                    {br.summary_bullets && br.summary_bullets.length > 0 && (
+                                        <ul className="space-y-1.5 pt-1 text-xs text-gray-200 leading-relaxed font-medium">
+                                            {(br.summary_bullets || []).map((line: string, lIdx: number) => (
+                                                <li key={lIdx} className="flex items-start gap-2">
+                                                    <span className="text-amber-400 font-black shrink-0 mt-0.5">•</span>
+                                                    <span>{decodeHtmlText(line)}</span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="bg-black/45 border border-white/10 rounded-xl p-4 text-xs text-gray-200 space-y-1.5">
+                            <div className="font-black text-amber-300 mb-1">💡 AI 리서치센터 자체 재무·수급 진단 요약</div>
+                            <p className="leading-relaxed">
+                                현재 {r.stock_name}({r.stock_code})은(는) 현재가 <strong className="text-white">{r.price_str}</strong> (52주 최저~최고 범위의 <strong className="text-sky-300">{r.range_pos ?? 50}%</strong> 구간)에서 거래되고 있으며,
+                                {r.per ? ` PER ${Number(r.per).toFixed(1)}배` : ''}{r.pbr ? ` · PBR ${Number(r.pbr).toFixed(2)}배` : ''}의 밸류에이션을 기록 중입니다.
+                            </p>
+                        </div>
+                    )}
+                </div>
+
+                {/* 📰 관련 최신 뉴스 */}
+                <div className="bg-black/35 border border-white/10 rounded-xl p-4">
+                    <div className="text-xs font-black text-gray-200 mb-2.5 flex items-center justify-between">
+                        <span>📰 관련 최신 뉴스 ({newsList.length}건)</span>
+                        <span className="text-[11px] text-gray-400">클릭 시 언론사 원문 열람</span>
+                    </div>
+                    {newsList.length === 0 ? (
+                        <div className="text-xs text-gray-500">최근 뉴스가 없습니다.</div>
+                    ) : (
+                        <ul className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-2">
+                            {newsList.map((n: any, i: number) => (
+                                <li key={i} className="text-xs leading-snug flex items-start gap-1.5 min-w-0">
+                                    <span className="text-sky-400 font-bold shrink-0">•</span>
+                                    <div className="min-w-0 truncate">
+                                        {n.url ? (
+                                            <a href={n.url} target="_blank" rel="noopener noreferrer" className="text-sky-300 hover:text-sky-200 hover:underline font-medium">
+                                                {decodeHtmlText(n.title)}
+                                            </a>
+                                        ) : (
+                                            <span className="text-gray-200">{decodeHtmlText(n.title)}</span>
+                                        )}
+                                        {n.press && <span className="text-[10px] text-gray-400 ml-1.5">({n.press}{n.datetime ? ` · ${n.datetime}` : ''})</span>}
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            </div>
+        );
+
+        // ── 🧭 스마트 5대 탭 정의 ──
+        const tabItems: { id: StockDetailTab; icon: string; label: string; badge?: string; activeCls: string }[] = [
+            { id: 'summary', icon: '📌', label: '한눈에 요약', activeCls: 'bg-sky-500 text-slate-950 border-sky-400 shadow-md shadow-sky-500/20' },
+            { id: 'strategy', icon: '💰', label: '매수·손절·리스크', badge: `위험 ${effAudit.riskScore}/5`, activeCls: 'bg-rose-500 text-white border-rose-400 shadow-md shadow-rose-500/20' },
+            ...(isKr ? [{ id: 'dart' as StockDetailTab, icon: '📝', label: 'DART 공시', badge: `${disclosures.length}건`, activeCls: 'bg-indigo-500 text-white border-indigo-400 shadow-md shadow-indigo-500/20' }] : []),
+            { id: 'fundamentals', icon: '🏢', label: '기업·재무·인과', activeCls: 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-md shadow-emerald-500/20' },
+            { id: 'reports', icon: '📑', label: '증권사·뉴스', badge: `${brokerReports.length + newsList.length}건`, activeCls: 'bg-amber-400 text-slate-950 border-amber-300 shadow-md shadow-amber-500/20' },
+        ];
+
+        return (
+            <div className="space-y-4 pt-1">
+                {/* 🧭 종목 상세 5대 스마트 주제 탭 바 + 전체 펼쳐보기 스위치 */}
+                <div className="bg-black/55 border border-white/15 rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {tabItems.map((t) => {
+                            const isActive = activeDetailTab === t.id;
+                            return (
+                                <button
+                                    key={t.id}
+                                    type="button"
+                                    onClick={() => setDetailTab(t.id)}
+                                    className={`px-3 py-1.5 rounded-xl border text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                                        isActive
+                                            ? t.activeCls
+                                            : 'bg-white/[0.04] hover:bg-white/10 text-zinc-300 border-white/10'
+                                    }`}
+                                >
+                                    <span>{t.icon}</span>
+                                    <span>{t.label}</span>
+                                    {t.badge && (
+                                        <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                                            isActive ? 'bg-black/20 text-current' : 'bg-white/10 text-zinc-300'
+                                        }`}>
+                                            {t.badge}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => setDetailTab(showAll ? 'summary' : 'all')}
+                        className={`px-3 py-1.5 rounded-xl border text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 ${
+                            showAll
+                                ? 'bg-purple-500 text-white border-purple-400 shadow-md'
+                                : 'bg-white/5 hover:bg-white/10 text-purple-200 border-purple-400/35'
+                        }`}
+                    >
+                        <span>{showAll ? '✓ 전체 펼침 중 (요약으로 접기)' : '📑 전체 한눈에 펼쳐보기'}</span>
+                    </button>
+                </div>
+
+                {/* ── TAB 1: 📌 한눈에 요약 (스크롤 최소화 1페이지 핵심 브리핑) ── */}
+                {activeDetailTab === 'summary' && (
+                    <div className="space-y-3.5">
+                        {liveDiagSection}
+
+                        <div className="bg-gradient-to-br from-rose-950/25 via-slate-900/90 to-zinc-950 border border-rose-500/35 rounded-2xl p-3.5 sm:p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="px-2 py-0.5 rounded bg-rose-500 text-white text-[11px] font-black">🛡️ 핵심 매매·방어선</span>
+                                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-black border ${effAudit.badgeClass}`}>
+                                        {effAudit.riskLevel} (위험 {effAudit.riskScore}/5)
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setDetailTab('strategy')}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/40 text-[11px] font-black cursor-pointer transition-all"
+                                >
+                                    💰 분할 매수표·이평선 자세히 보기 →
+                                </button>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                                <div className="bg-black/55 border border-sky-500/25 rounded-xl p-2.5">
+                                    <div className="text-[10px] text-sky-300 font-bold">🛡️ 안전 진입가</div>
+                                    <div className="text-sm font-black font-mono text-white mt-0.5">{effAudit.safeEntryStr.split(' ')[0]}</div>
+                                </div>
+                                <div className="bg-black/55 border border-rose-500/35 rounded-xl p-2.5">
+                                    <div className="text-[10px] text-rose-300 font-bold">🛑 손절 방어선 (-3.5%)</div>
+                                    <div className="text-sm font-black font-mono text-rose-400 mt-0.5">{effAudit.stopLossStr.split(' ')[0]}</div>
+                                </div>
+                                <div className="bg-black/55 border border-emerald-500/25 rounded-xl p-2.5">
+                                    <div className="text-[10px] text-emerald-300 font-bold">🎯 1차 익절가 (50%)</div>
+                                    <div className="text-sm font-black font-mono text-emerald-400 mt-0.5">{effAudit.takeProfitStr.split(' ')[0]}</div>
+                                </div>
+                                <div className="bg-black/55 border border-amber-500/25 rounded-xl p-2.5">
+                                    <div className="text-[10px] text-amber-300 font-bold">⚖️ 권장 최대 비중</div>
+                                    <div className="text-sm font-black font-mono text-amber-300 mt-0.5">최대 10~15%</div>
+                                </div>
+                            </div>
+                            <p className="text-xs text-zinc-200 leading-relaxed break-keep bg-black/45 rounded-xl px-3 py-2 border border-white/5">
+                                <strong className="text-rose-300 mr-1">⚠️ 최서연 CRO 한 줄 결론:</strong>
+                                {effAudit.croVerdict}
+                            </p>
+                        </div>
+
+                        {isKr && (
+                            <div className="rounded-2xl bg-gradient-to-br from-indigo-950/50 via-slate-900/80 to-emerald-950/30 border border-indigo-400/35 p-3.5 sm:p-4 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="px-2 py-0.5 rounded bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 text-[11px] font-black">
+                                            📖 최근 공시 3초 글 브리핑
+                                        </span>
+                                        {disclosures.length > 0 && (
+                                            <div className="flex items-center gap-1 text-[10.5px] font-black">
+                                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">🟢 호재 {dartPosItems.length}</span>
+                                                <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/35">🔴 주의 {dartNegItems.length}</span>
+                                                <span className="px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-300 border border-slate-400/30">⚪ 참고 {dartNeuItems.length}</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setDetailTab('dart')}
+                                        className="px-2.5 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-400/40 text-[11px] font-black cursor-pointer transition-all"
+                                    >
+                                        📝 공시 {disclosures.length}건 쉬운 글 전체 읽기 →
+                                    </button>
+                                </div>
+                                <p className="text-xs sm:text-[13px] text-zinc-100 leading-relaxed break-keep font-medium">
+                                    {disclosures.length === 0
+                                        ? '✅ 최근 90일 이내 금융감독원(DART)에 제출된 특이 공시나 물량 희석(유상증자·전환사채) 악재 공시가 없습니다.'
+                                        : dartDigestText}
+                                </p>
+                            </div>
+                        )}
+
+                        {flowSection}
+                        {goodWarnSection}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                            <button
+                                type="button"
+                                onClick={() => setDetailTab('fundamentals')}
+                                className="px-3.5 py-2.5 rounded-xl bg-emerald-950/30 hover:bg-emerald-950/50 border border-emerald-500/30 text-xs font-black text-emerald-200 flex items-center justify-between cursor-pointer transition-all"
+                            >
+                                <span>🏢 기회·리스크 균형 / 심층 인과 / 사업구조 / 4개년 재무 보기</span>
+                                <span>→</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setDetailTab('reports')}
+                                className="px-3.5 py-2.5 rounded-xl bg-amber-950/30 hover:bg-amber-950/50 border border-amber-500/30 text-xs font-black text-amber-200 flex items-center justify-between cursor-pointer transition-all"
+                            >
+                                <span>📑 증권사 리포트 ({brokerReports.length}건) &amp; 최신 뉴스 ({newsList.length}건) 보기</span>
+                                <span>→</span>
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {activeDetailTab === 'strategy' && strategySection}
+                {activeDetailTab === 'dart' && dartSection}
+                {activeDetailTab === 'fundamentals' && fundamentalsSection}
+                {activeDetailTab === 'reports' && reportsSection}
+
+                {showAll && (
+                    <div className="space-y-4">
+                        {liveDiagSection}
+                        {flowSection}
+                        {goodWarnSection}
+                        {strategySection}
+                        {dartSection}
+                        {fundamentalsSection}
+                        {reportsSection}
                     </div>
                 )}
             </div>
@@ -4711,6 +4963,19 @@ export default function CeoOfficePage() {
     const [dartLoadingMap, setDartLoadingMap] = useState<Record<string, boolean>>({});
     const [dartExpandedMap, setDartExpandedMap] = useState<Record<string, boolean>>({});
     const [dartBatchLoadingMap, setDartBatchLoadingMap] = useState<Record<string, boolean>>({});
+    // 🧭 [NEW] 종목별 리서치 카드 5대 스마트 주제 탭 상태 & 관심종목 빠른 필터
+    const [stockDetailTabMap, setStockDetailTabMap] = useState<Record<string, StockDetailTab>>({});
+    const [selectedWatchlistCode, setSelectedWatchlistCode] = useState<string>('ALL');
+
+    const decodeHtmlText = (s?: string | null) => {
+        if (!s) return '';
+        return String(s)
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;|&apos;/g, "'")
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>');
+    };
 
     const handleSummarizeDartSingle = async (stockName: string, stockCode: string, d: any) => {
         const rcp = String(d?.rcept_no || '').trim();
@@ -10251,108 +10516,8 @@ export default function CeoOfficePage() {
                                                     </div>
                                                 </div>
 
-                                                {/* 🛡️ 최서연 CRO 리스크 정밀 감사 & 자산 방어선 모듈 */}
-                                                {renderResearchDetailPanels(r, riskCapital)}
-
-                                                <div className="bg-gradient-to-br from-rose-950/30 via-slate-900/90 to-zinc-950 border-2 border-rose-500/40 rounded-2xl p-4 sm:p-5 space-y-4">
-                                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="text-lg">🛡️</span>
-                                                            <h5 className="text-sm sm:text-base font-black text-white">
-                                                                최서연 CRO 리스크 정밀 감사 &amp; 자산 방어 실천 가이드
-                                                            </h5>
-                                                        </div>
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="text-xs font-bold text-gray-300">종합 리스크 등급:</span>
-                                                            <span className={`px-3 py-1 rounded-xl text-xs font-black border ${audit.badgeClass}`}>
-                                                                {audit.riskLevel} (위험도 {audit.riskScore}/5)
-                                                            </span>
-                                                        </div>
-                                                    </div>
-
-                                                    {/* 대표이사 자산 방어 4대 실천 가이드 (숫자 기반) */}
-                                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                                                        <div className="bg-black/60 border border-sky-500/30 rounded-xl p-3">
-                                                            <div className="text-[11px] text-sky-300 font-black flex items-center gap-1">
-                                                                <span>🛡️</span>
-                                                                <span>안전 권장 진입가</span>
-                                                            </div>
-                                                            <div className="text-sm sm:text-base font-black font-mono text-white mt-1">
-                                                                {audit.safeEntryStr.split(' ')[0]}
-                                                            </div>
-                                                            <div className="text-[10px] text-gray-400 mt-0.5">추격 매수 자제선</div>
-                                                        </div>
-
-                                                        <div className="bg-black/60 border border-rose-500/40 rounded-xl p-3">
-                                                            <div className="text-[11px] text-rose-300 font-black flex items-center gap-1">
-                                                                <span>🛑</span>
-                                                                <span>기계적 손절선 (-3.5%)</span>
-                                                            </div>
-                                                            <div className="text-sm sm:text-base font-black font-mono text-rose-400 mt-1">
-                                                                {audit.stopLossStr.split(' ')[0]}
-                                                            </div>
-                                                            <div className="text-[10px] text-rose-300/80 mt-0.5">이탈 시 즉시 기계적 손절</div>
-                                                        </div>
-
-                                                        <div className="bg-black/60 border border-emerald-500/30 rounded-xl p-3">
-                                                            <div className="text-[11px] text-emerald-300 font-black flex items-center gap-1">
-                                                                <span>🎯</span>
-                                                                <span>1차 분할 익절가 (50%)</span>
-                                                            </div>
-                                                            <div className="text-sm sm:text-base font-black font-mono text-emerald-400 mt-1">
-                                                                {audit.takeProfitStr.split(' ')[0]}
-                                                            </div>
-                                                            <div className="text-[10px] text-gray-400 mt-0.5">원금 및 확정수익 확보</div>
-                                                        </div>
-
-                                                        <div className="bg-black/60 border border-amber-500/30 rounded-xl p-3">
-                                                            <div className="text-[11px] text-amber-300 font-black flex items-center gap-1">
-                                                                <span>⚖️</span>
-                                                                <span>계좌 최대 비중 한도</span>
-                                                            </div>
-                                                            <div className="text-sm sm:text-base font-black font-mono text-amber-300 mt-1">
-                                                                최대 10~15%
-                                                            </div>
-                                                            <div className="text-[10px] text-gray-400 mt-0.5">몰빵 절대 금지 룰</div>
-                                                        </div>
-                                                    </div>
-
-                                                    {/* 3대 정밀 리스크 팩터 세부 진단 */}
-                                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                                        {(audit?.factors || []).map((f, fIdx) => (
-                                                            <div key={fIdx} className="bg-black/50 border border-white/10 rounded-xl p-3.5 space-y-2">
-                                                                <div className="flex items-center justify-between">
-                                                                    <div className="flex items-center gap-1.5 text-xs font-black text-white">
-                                                                        <span>{f.icon}</span>
-                                                                        <span>{f.title}</span>
-                                                                    </div>
-                                                                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${f.tagColor}`}>
-                                                                        {f.tag}
-                                                                    </span>
-                                                                </div>
-                                                                <ul className="space-y-1.5 text-[11px] text-gray-300 leading-relaxed font-medium">
-                                                                    {(f.points || []).map((pt, pIdx) => (
-                                                                        <li key={pIdx} className="flex items-start gap-1.5">
-                                                                            <span className="text-rose-400 font-black shrink-0">•</span>
-                                                                            <span>{pt}</span>
-                                                                        </li>
-                                                                    ))}
-                                                                </ul>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-
-                                                    {/* 최서연 상무 최종 소견 */}
-                                                    <div className="p-3.5 rounded-xl bg-black/70 border border-rose-500/30 text-xs space-y-1">
-                                                        <div className="flex items-center gap-1.5 text-rose-300 font-black">
-                                                            <span>⚠️</span>
-                                                            <span>최서연 CRO 상무의 직설적 최종 결재 의견</span>
-                                                        </div>
-                                                        <p className="text-gray-200 leading-relaxed font-medium">
-                                                            &ldquo;{audit.croVerdict}&rdquo;
-                                                        </p>
-                                                    </div>
-                                                </div>
+                                                {/* 🧭 통합 5대 스마트 주제 탭 리포트 (핵심요약 · 매수/손절/CRO · DART공시 · 기업/재무/인과 · 증권사/뉴스 + 전체 펼쳐보기) */}
+                                                {renderResearchDetailPanels(r, riskCapital, audit)}
                                             </div>
                                         );
                                     })()}
@@ -10388,398 +10553,160 @@ export default function CeoOfficePage() {
                                                 </span>
                                             </div>
 
-                                            {researchReports.map((r: any) => {
-                                                const isKr = r.category === 'kr_stock';
-                                                const audit = computeStockRiskDiagnostic(r, riskCapital);
-                                                const isCopied = copiedRiskStock === r.stock_code;
-                                                const fmtFlow = (v: number | null | undefined) =>
-                                                    v === null || v === undefined ? '-' : `${v > 0 ? '+' : ''}${Math.round(v).toLocaleString()}주`;
-                                                const flowColor = (v: number | null | undefined) =>
-                                                    !v ? 'text-gray-300' : v > 0 ? 'text-rose-400' : 'text-blue-400';
-                                                const badge: Record<string, string> = {
-                                                    emerald: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-                                                    blue: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
-                                                    slate: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
-                                                    rose: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-                                                };
-                                                const brokerReports: any[] = r.broker_reports || [];
+                                            {/* 🎯 관심종목이 2개 이상일 때 원하는 종목 1개만 집중 보기 빠른 선택 바 */}
+                                            {researchReports.length > 1 && (
+                                                <div className="bg-black/45 border border-white/10 rounded-2xl p-2.5 flex flex-wrap items-center gap-2">
+                                                    <span className="text-[11px] font-black text-zinc-400 px-1.5">⚡ 종목 빠른 선택:</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSelectedWatchlistCode('ALL')}
+                                                        className={`px-3 py-1 rounded-xl text-xs font-black border transition-all cursor-pointer ${
+                                                            selectedWatchlistCode === 'ALL'
+                                                                ? 'bg-sky-500 text-slate-950 border-sky-400 shadow-sm'
+                                                                : 'bg-white/5 hover:bg-white/10 text-zinc-300 border-white/10'
+                                                        }`}
+                                                    >
+                                                        전체 ({researchReports.length}개)
+                                                    </button>
+                                                    {researchReports.map((item: any) => {
+                                                        const isSel = selectedWatchlistCode === item.stock_code;
+                                                        const chg = Number(item.change_pct || 0);
+                                                        return (
+                                                            <button
+                                                                key={item.stock_code}
+                                                                type="button"
+                                                                onClick={() => setSelectedWatchlistCode(isSel ? 'ALL' : item.stock_code)}
+                                                                className={`px-3 py-1 rounded-xl text-xs font-black border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                                                    isSel
+                                                                        ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
+                                                                        : 'bg-white/5 hover:bg-white/10 text-zinc-200 border-white/10'
+                                                                }`}
+                                                            >
+                                                                <span>{item.stock_name}</span>
+                                                                <span className={`font-mono text-[11px] ${
+                                                                    isSel ? 'text-slate-900' : chg > 0 ? 'text-rose-400' : chg < 0 ? 'text-blue-400' : 'text-zinc-400'
+                                                                }`}>
+                                                                    {chg > 0 ? '+' : ''}{chg}%
+                                                                </span>
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
 
-                                                return (
-                                                    <div key={r.stock_code} className="bg-gradient-to-br from-[#0f172a] via-[#0c1324] to-[#0f172a] border border-white/15 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl">
-                                                        {/* 1. 종목 헤더 */}
-                                                        <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-white/10">
-                                                            <div>
-                                                                <div className="flex items-center gap-2 flex-wrap">
-                                                                    <span className={`text-[11px] font-black px-2 py-0.5 rounded-md ${isKr ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'}`}>
-                                                                        {isKr ? '🇰🇷 국내주식' : '🌎 미국주식'}
-                                                                    </span>
-                                                                    <h4 className="text-xl font-black text-white">{r.stock_name}</h4>
-                                                                    <span className="text-xs font-mono text-gray-400 bg-white/5 px-2 py-0.5 rounded">{r.stock_code}</span>
-                                                                    {brokerReports.length > 0 && (
-                                                                        <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                                                            📑 증권사 리포트 {brokerReports.length}건 수록
+                                            {(() => {
+                                                const filteredReports =
+                                                    selectedWatchlistCode === 'ALL' || !researchReports.some((x: any) => x.stock_code === selectedWatchlistCode)
+                                                        ? researchReports
+                                                        : researchReports.filter((x: any) => x.stock_code === selectedWatchlistCode);
+                                                return filteredReports.map((r: any) => {
+                                                    const isKr = r.category === 'kr_stock';
+                                                    const audit = computeStockRiskDiagnostic(r, riskCapital);
+                                                    const isCopied = copiedRiskStock === r.stock_code;
+                                                    const badge: Record<string, string> = {
+                                                        emerald: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                                                        blue: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
+                                                        slate: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                                                        rose: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+                                                    };
+                                                    const brokerReports: any[] = r.broker_reports || [];
+
+                                                    return (
+                                                        <div key={r.stock_code} className="bg-gradient-to-br from-[#0f172a] via-[#0c1324] to-[#0f172a] border border-white/15 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl">
+                                                            {/* 1. 종목 헤더 */}
+                                                            <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-white/10">
+                                                                <div>
+                                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                                        <span className={`text-[11px] font-black px-2 py-0.5 rounded-md ${isKr ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'}`}>
+                                                                            {isKr ? '🇰🇷 국내주식' : '🌎 미국주식'}
                                                                         </span>
-                                                                    )}
+                                                                        <h4 className="text-xl font-black text-white">{r.stock_name}</h4>
+                                                                        <span className="text-xs font-mono text-gray-400 bg-white/5 px-2 py-0.5 rounded">{r.stock_code}</span>
+                                                                        {brokerReports.length > 0 && (
+                                                                            <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                                                                📑 증권사 리포트 {brokerReports.length}건 수록
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <p className="text-xs sm:text-sm text-gray-300 mt-1.5 font-medium">{r.headline}</p>
                                                                 </div>
-                                                                <p className="text-xs sm:text-sm text-gray-300 mt-1.5 font-medium">{r.headline}</p>
-                                                            </div>
-                                                            <span className={`px-3.5 py-1.5 rounded-xl text-xs font-black border shadow-sm ${badge[r.opinion?.color] || badge.slate}`}>
-                                                                종합 의견 · {r.opinion?.label}
-                                                            </span>
-                                                        </div>
-
-                                                        {/* 2. 4대 핵심 시세 & 밸류에이션 지표 */}
-                                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                                                            <div className="bg-black/45 border border-white/10 rounded-xl p-3.5">
-                                                                <div className="text-[11px] text-gray-400 font-bold">실시간 현재가</div>
-                                                                <div className="text-base sm:text-lg font-black font-mono text-white mt-0.5">{r.price_str}</div>
-                                                                <div className={`text-xs font-bold font-mono mt-0.5 ${r.change_pct > 0 ? 'text-rose-400' : r.change_pct < 0 ? 'text-blue-400' : 'text-gray-400'}`}>
-                                                                    {r.change_pct > 0 ? '+' : ''}{r.change_pct}% {r.trading_value ? `· 거래대금 ${r.trading_value}` : ''}
-                                                                </div>
-                                                            </div>
-
-                                                            <div className="bg-black/45 border border-amber-500/25 rounded-xl p-3.5">
-                                                                <div className="text-[11px] text-amber-300/90 font-bold">증권사 목표가 / 리포트 기준</div>
-                                                                <div className="text-base sm:text-lg font-black font-mono text-amber-300 mt-0.5">{r.consensus?.target_mean_str || '실적 리포트 참고'}</div>
-                                                                <div className="text-[11px] text-gray-300 mt-0.5 font-medium">
-                                                                    {r.consensus?.upside_pct !== null && r.consensus?.upside_pct !== undefined
-                                                                        ? `현재가 대비 ${r.consensus.upside_pct > 0 ? '+' : ''}${r.consensus.upside_pct}% 상승여력`
-                                                                        : (r.consensus?.note || '아래 증권사 리포트 요약 참고')}
-                                                                </div>
-                                                            </div>
-
-                                                            <div className="bg-black/45 border border-white/10 rounded-xl p-3.5">
-                                                                <div className="text-[11px] text-gray-400 font-bold">PER · PBR (재무 가성비)</div>
-                                                                <div className="text-base sm:text-lg font-black font-mono text-white mt-0.5">
-                                                                    {r.per ? `PER ${Number(r.per).toFixed(1)}배` : '집계 중'}
-                                                                    {r.pbr ? <span className="text-xs text-sky-300 ml-1.5">· PBR {Number(r.pbr).toFixed(2)}배</span> : null}
-                                                                </div>
-                                                                <div className="text-[11px] text-gray-400 mt-0.5">
-                                                                    {r.market_cap ? `시총 ${r.market_cap}` : ''}
-                                                                    {r.eps ? ` · EPS ${Number(r.eps).toLocaleString()}원` : ''}
-                                                                </div>
-                                                            </div>
-
-                                                            <div className="bg-black/45 border border-white/10 rounded-xl p-3.5">
-                                                                <div className="text-[11px] text-gray-400 font-bold">52주 주가 위치 (최저~최고)</div>
-                                                                <div className="text-base sm:text-lg font-black font-mono text-white mt-0.5">
-                                                                    {r.range_pos !== null && r.range_pos !== undefined ? `하단 대비 ${r.range_pos}%` : '-'}
-                                                                </div>
-                                                                <div className="text-[11px] text-gray-400 mt-0.5 truncate">
-                                                                    {r.low52_str && r.high52_str ? `${r.low52_str} ~ ${r.high52_str}` : '0%=52주 최저 · 100%=52주 최고'}
-                                                                </div>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* 🛡️ 2.5 [최서연 CRO 리스크 정밀 감사 & 자산 방어선 보고서] */}
-                                                        {renderResearchDetailPanels(r, riskCapital)}
-
-                                                        <div className="bg-gradient-to-br from-rose-950/25 via-slate-900/90 to-zinc-950 border-2 border-rose-500/35 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
-                                                            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
-                                                                <div className="flex items-center gap-2">
-                                                                    <span className="px-2 py-0.5 rounded-md bg-rose-500 text-white font-black text-xs">
-                                                                        🛡️ 리스크 감사
-                                                                    </span>
-                                                                    <span className="text-xs sm:text-sm font-black text-white">
-                                                                        {r.stock_name} 리스크 정밀 진단 &amp; 자산 방어선 가이드 (최서연 CRO)
-                                                                    </span>
-                                                                </div>
-
-                                                                <div className="flex items-center gap-2">
-                                                                    <span className={`px-2.5 py-1 rounded-xl text-xs font-black border ${audit.badgeClass}`}>
-                                                                        {audit.riskLevel} (위험도 {audit.riskScore}/5)
+                                                                <div className="flex items-center gap-2 flex-wrap">
+                                                                    <span className={`px-3 py-1.5 rounded-xl text-xs font-black border shadow-sm ${badge[r.opinion?.color] || badge.slate}`}>
+                                                                        종합 의견 · {r.opinion?.label}
                                                                     </span>
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => handleCopyRiskAudit(r, audit)}
-                                                                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 ${
+                                                                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-black transition-all cursor-pointer ${
                                                                             isCopied
                                                                                 ? 'bg-emerald-500 text-slate-950 border-emerald-400'
                                                                                 : 'bg-white/5 hover:bg-white/10 text-gray-200 border-white/15'
                                                                         }`}
                                                                     >
-                                                                        <span>{isCopied ? '✅ 복사 완료!' : '📋 진단서 복사'}</span>
+                                                                        {isCopied ? '✅ 복사 완료' : '📋 복사'}
                                                                     </button>
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => {
                                                                             if (typeof window !== 'undefined') window.print();
                                                                         }}
-                                                                        className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-black transition-all cursor-pointer flex items-center gap-1"
+                                                                        className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-black transition-all cursor-pointer flex items-center gap-1"
                                                                     >
                                                                         <Printer className="w-3 h-3" />
-                                                                        <span>1장 인쇄</span>
+                                                                        <span>인쇄</span>
                                                                     </button>
                                                                 </div>
                                                             </div>
 
-                                                            {/* 대표이사 자산 방어 4대 실천 가이드 */}
-                                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                                                                <div className="bg-black/60 border border-sky-500/25 rounded-xl p-2.5">
-                                                                    <div className="text-[10px] text-sky-300 font-black flex items-center gap-1">
-                                                                        <span>🛡️</span>
-                                                                        <span>안전 권장 진입가</span>
+                                                            {/* 2. 4대 핵심 시세 & 밸류에이션 지표 */}
+                                                            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                                                                <div className="bg-black/45 border border-white/10 rounded-xl p-3.5">
+                                                                    <div className="text-[11px] text-gray-400 font-bold">실시간 현재가</div>
+                                                                    <div className="text-base sm:text-lg font-black font-mono text-white mt-0.5">{r.price_str}</div>
+                                                                    <div className={`text-xs font-bold font-mono mt-0.5 ${r.change_pct > 0 ? 'text-rose-400' : r.change_pct < 0 ? 'text-blue-400' : 'text-gray-400'}`}>
+                                                                        {r.change_pct > 0 ? '+' : ''}{r.change_pct}% {r.trading_value ? `· 거래대금 ${r.trading_value}` : ''}
                                                                     </div>
-                                                                    <div className="text-xs sm:text-sm font-black font-mono text-white mt-1">
-                                                                        {audit.safeEntryStr.split(' ')[0]}
-                                                                    </div>
-                                                                    <div className="text-[10px] text-gray-400 mt-0.5">추격 매수 금지선</div>
                                                                 </div>
 
-                                                                <div className="bg-black/60 border border-rose-500/35 rounded-xl p-2.5">
-                                                                    <div className="text-[10px] text-rose-300 font-black flex items-center gap-1">
-                                                                        <span>🛑</span>
-                                                                        <span>손절 방어선 (-3.5%)</span>
+                                                                <div className="bg-black/45 border border-amber-500/25 rounded-xl p-3.5">
+                                                                    <div className="text-[11px] text-amber-300/90 font-bold">증권사 목표가 / 리포트 기준</div>
+                                                                    <div className="text-base sm:text-lg font-black font-mono text-amber-300 mt-0.5">{r.consensus?.target_mean_str || '실적 리포트 참고'}</div>
+                                                                    <div className="text-[11px] text-gray-300 mt-0.5 font-medium">
+                                                                        {r.consensus?.upside_pct !== null && r.consensus?.upside_pct !== undefined
+                                                                            ? `현재가 대비 ${r.consensus.upside_pct > 0 ? '+' : ''}${r.consensus.upside_pct}% 상승여력`
+                                                                            : (r.consensus?.note || '증권사·뉴스 탭 리포트 참고')}
                                                                     </div>
-                                                                    <div className="text-xs sm:text-sm font-black font-mono text-rose-400 mt-1">
-                                                                        {audit.stopLossStr.split(' ')[0]}
-                                                                    </div>
-                                                                    <div className="text-[10px] text-rose-300/80 mt-0.5">기계적 자동 손절</div>
                                                                 </div>
 
-                                                                <div className="bg-black/60 border border-emerald-500/25 rounded-xl p-2.5">
-                                                                    <div className="text-[10px] text-emerald-300 font-black flex items-center gap-1">
-                                                                        <span>🎯</span>
-                                                                        <span>1차 익절가 (50%)</span>
+                                                                <div className="bg-black/45 border border-white/10 rounded-xl p-3.5">
+                                                                    <div className="text-[11px] text-gray-400 font-bold">PER · PBR (재무 가성비)</div>
+                                                                    <div className="text-base sm:text-lg font-black font-mono text-white mt-0.5">
+                                                                        {r.per ? `PER ${Number(r.per).toFixed(1)}배` : '집계 중'}
+                                                                        {r.pbr ? <span className="text-xs text-sky-300 ml-1.5">· PBR {Number(r.pbr).toFixed(2)}배</span> : null}
                                                                     </div>
-                                                                    <div className="text-xs sm:text-sm font-black font-mono text-emerald-400 mt-1">
-                                                                        {audit.takeProfitStr.split(' ')[0]}
+                                                                    <div className="text-[11px] text-gray-400 mt-0.5">
+                                                                        {r.market_cap ? `시총 ${r.market_cap}` : ''}
+                                                                        {r.eps ? ` · EPS ${Number(r.eps).toLocaleString()}원` : ''}
                                                                     </div>
-                                                                    <div className="text-[10px] text-gray-400 mt-0.5">원금 및 수익 확보</div>
                                                                 </div>
 
-                                                                <div className="bg-black/60 border border-amber-500/25 rounded-xl p-2.5">
-                                                                    <div className="text-[10px] text-amber-300 font-black flex items-center gap-1">
-                                                                        <span>⚖️</span>
-                                                                        <span>최대 계좌 비중</span>
+                                                                <div className="bg-black/45 border border-white/10 rounded-xl p-3.5">
+                                                                    <div className="text-[11px] text-gray-400 font-bold">52주 주가 위치 (최저~최고)</div>
+                                                                    <div className="text-base sm:text-lg font-black font-mono text-white mt-0.5">
+                                                                        {r.range_pos !== null && r.range_pos !== undefined ? `하단 대비 ${r.range_pos}%` : '-'}
                                                                     </div>
-                                                                    <div className="text-xs sm:text-sm font-black font-mono text-amber-300 mt-1">
-                                                                        최대 10~15%
+                                                                    <div className="text-[11px] text-gray-400 mt-0.5 truncate">
+                                                                        {r.low52_str && r.high52_str ? `${r.low52_str} ~ ${r.high52_str}` : '0%=52주 최저 · 100%=52주 최고'}
                                                                     </div>
-                                                                    <div className="text-[10px] text-gray-400 mt-0.5">안전 포트폴리오</div>
                                                                 </div>
                                                             </div>
 
-                                                            {/* 3대 정밀 리스크 팩터 세부 진단 */}
-                                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                                                                {(audit?.factors || []).map((f, fIdx) => (
-                                                                    <div key={fIdx} className="bg-black/40 border border-white/10 rounded-xl p-3 space-y-1.5">
-                                                                        <div className="flex items-center justify-between">
-                                                                            <div className="flex items-center gap-1.5 text-xs font-black text-white">
-                                                                                <span>{f.icon}</span>
-                                                                                <span>{f.title}</span>
-                                                                            </div>
-                                                                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${f.tagColor}`}>
-                                                                                {f.tag}
-                                                                            </span>
-                                                                        </div>
-                                                                        <ul className="space-y-1 text-[11px] text-gray-300 leading-relaxed font-medium">
-                                                                            {(f.points || []).map((pt, pIdx) => (
-                                                                                <li key={pIdx} className="flex items-start gap-1">
-                                                                                    <span className="text-rose-400 font-black shrink-0">•</span>
-                                                                                    <span>{pt}</span>
-                                                                                </li>
-                                                                            ))}
-                                                                        </ul>
-                                                                    </div>
-                                                                ))}
-                                                            </div>
-
-                                                            {/* 최서연 상무 최종 소견 */}
-                                                            <div className="p-3 rounded-xl bg-black/60 border border-rose-500/25 text-xs space-y-1">
-                                                                <div className="flex items-center gap-1.5 text-rose-300 font-black">
-                                                                    <span>⚠️</span>
-                                                                    <span>최서연 CRO 상무의 직설적 최종 결재 의견</span>
-                                                                </div>
-                                                                <p className="text-gray-200 leading-relaxed font-medium">
-                                                                    &ldquo;{audit.croVerdict}&rdquo;
-                                                                </p>
-                                                            </div>
+                                                            {/* 3. 🧭 5대 스마트 주제 탭 리포트 (전체 14개 항목 100% 포함 + 스크롤 최소화) */}
+                                                            {renderResearchDetailPanels(r, riskCapital, audit)}
                                                         </div>
-
-                                                        {/* 3. 📑 증권사 애널리스트 리서치 리포트 본문 핵심 요약 & PDF 원문 (가장 핵심!) */}
-                                                        <div className="bg-gradient-to-br from-amber-950/20 via-slate-900/90 to-zinc-950 border border-amber-500/35 rounded-2xl p-4 sm:p-5 space-y-3.5">
-                                                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
-                                                                <div className="flex items-center gap-2">
-                                                                    <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-black text-xs">
-                                                                        📑 증권사 리서치 리포트 핵심 요약
-                                                                    </span>
-                                                                    <span className="text-xs sm:text-sm font-black text-white">
-                                                                        {brokerReports.length > 0
-                                                                            ? `${r.stock_name}에 대해 증권사 애널리스트가 발표한 실제 분석 리포트 (${brokerReports.length}건)`
-                                                                            : `${r.stock_name} AI 리서치센터 종합 밸류에이션 & 수급 분석`}
-                                                                    </span>
-                                                                </div>
-                                                                <span className="text-[11px] text-amber-300/90 font-bold">
-                                                                    원문 핵심 요약 & PDF 제공
-                                                                </span>
-                                                            </div>
-
-                                                            {brokerReports.length > 0 ? (
-                                                                <div className="grid grid-cols-1 gap-3">
-                                                                    {(brokerReports || []).map((br: any, bIdx: number) => (
-                                                                        <div
-                                                                            key={br.id || bIdx}
-                                                                            className="bg-black/50 border border-white/10 hover:border-amber-500/40 rounded-xl p-4 transition-all space-y-2.5"
-                                                                        >
-                                                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                                                                <div className="flex items-center gap-2 flex-wrap">
-                                                                                    <span className="px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-black">
-                                                                                        🏢 {br.broker}
-                                                                                    </span>
-                                                                                    <span className="text-xs font-mono text-gray-400">
-                                                                                        {br.date} 발간
-                                                                                    </span>
-                                                                                    {br.target_price ? (
-                                                                                        <span className="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-black font-mono">
-                                                                                            목표주가 {br.target_price}
-                                                                                        </span>
-                                                                                    ) : (
-                                                                                        <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-bold">
-                                                                                            {br.opinion || '실적·모멘텀 분석'}
-                                                                                        </span>
-                                                                                    )}
-                                                                                </div>
-                                                                                <div className="flex items-center gap-2">
-                                                                                    {br.pdf_url && (
-                                                                                        <a
-                                                                                            href={br.pdf_url}
-                                                                                            target="_blank"
-                                                                                            rel="noopener noreferrer"
-                                                                                            className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-black transition-all flex items-center gap-1"
-                                                                                        >
-                                                                                            <span>📄 증권사 원문 PDF 보기</span>
-                                                                                        </a>
-                                                                                    )}
-                                                                                    {br.naver_url && (
-                                                                                        <a
-                                                                                            href={br.naver_url}
-                                                                                            target="_blank"
-                                                                                            rel="noopener noreferrer"
-                                                                                            className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 text-[11px] font-bold transition-all"
-                                                                                        >
-                                                                                            상세 원문 →
-                                                                                        </a>
-                                                                                    )}
-                                                                                </div>
-                                                                            </div>
-
-                                                                            <h5 className="text-sm sm:text-[15px] font-black text-white">
-                                                                                &ldquo;{br.title}&rdquo;
-                                                                            </h5>
-
-                                                                            {br.summary_bullets && br.summary_bullets.length > 0 && (
-                                                                                <ul className="space-y-1.5 pt-1 text-xs text-gray-200 leading-relaxed font-medium">
-                                                                                    {(br.summary_bullets || []).map((line: string, lIdx: number) => (
-                                                                                        <li key={lIdx} className="flex items-start gap-2">
-                                                                                            <span className="text-amber-400 font-black shrink-0 mt-0.5">•</span>
-                                                                                            <span>{line}</span>
-                                                                                        </li>
-                                                                                    ))}
-                                                                                </ul>
-                                                                            )}
-                                                                        </div>
-                                                                    ))}
-                                                                </div>
-                                                            ) : (
-                                                                <div className="bg-black/45 border border-white/10 rounded-xl p-4 text-xs text-gray-200 space-y-1.5">
-                                                                    <div className="font-black text-amber-300 mb-1">💡 AI 리서치센터 자체 재무·수급 진단 요약</div>
-                                                                    <p className="leading-relaxed">
-                                                                        현재 {r.stock_name}({r.stock_code})은(는) 현재가 <strong className="text-white">{r.price_str}</strong> (52주 최저~최고 범위의 <strong className="text-sky-300">{r.range_pos ?? 50}%</strong> 구간)에서 거래되고 있으며,
-                                                                        {r.per ? ` PER ${Number(r.per).toFixed(1)}배` : ''}{r.pbr ? ` · PBR ${Number(r.pbr).toFixed(2)}배` : ''}의 밸류에이션을 기록 중입니다. 아래 수급 지표와 투자 포인트를 함께 참고해 주십시오.
-                                                                    </p>
-                                                                </div>
-                                                            )}
-                                                        </div>
-
-                                                        {/* 4. 외국인·기관·개인 수급 동향 */}
-                                                        {r.flow && (
-                                                            <div className="bg-black/35 border border-white/10 rounded-xl p-3.5">
-                                                                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                                                                    <div className="text-xs font-black text-gray-200">💰 오늘 누가 샀을까요? (투자자별 순매수 수급)</div>
-                                                                    <div className="text-[11px] text-gray-400 font-medium">
-                                                                        최근 3거래일 합계 — 외국인 <span className={flowColor(r.flow.foreign_3d)}>{fmtFlow(r.flow.foreign_3d)}</span> · 기관 <span className={flowColor(r.flow.organ_3d)}>{fmtFlow(r.flow.organ_3d)}</span>
-                                                                        {r.flow.foreign_hold_ratio ? ` · 외국인 보유율 ${r.flow.foreign_hold_ratio}` : ''}
-                                                                    </div>
-                                                                </div>
-                                                                <div className="grid grid-cols-3 gap-2.5 text-center text-xs">
-                                                                    <div className="bg-white/5 rounded-lg py-2 px-3 border border-white/5">
-                                                                        <div className="text-gray-400 text-[11px] font-bold">외국인 (오늘)</div>
-                                                                        <div className={`text-sm font-black font-mono mt-0.5 ${flowColor(r.flow.foreign_today)}`}>{fmtFlow(r.flow.foreign_today)}</div>
-                                                                    </div>
-                                                                    <div className="bg-white/5 rounded-lg py-2 px-3 border border-white/5">
-                                                                        <div className="text-gray-400 text-[11px] font-bold">기관 (오늘)</div>
-                                                                        <div className={`text-sm font-black font-mono mt-0.5 ${flowColor(r.flow.organ_today)}`}>{fmtFlow(r.flow.organ_today)}</div>
-                                                                    </div>
-                                                                    <div className="bg-white/5 rounded-lg py-2 px-3 border border-white/5">
-                                                                        <div className="text-gray-400 text-[11px] font-bold">개인 (오늘)</div>
-                                                                        <div className={`text-sm font-black font-mono mt-0.5 ${flowColor(r.flow.individual_today)}`}>{fmtFlow(r.flow.individual_today)}</div>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        )}
-
-                                                        {/* 5. 좋은 점 (핵심 호재) & 주의할 점 (리스크 체크포인트) */}
-                                                        <div className="grid md:grid-cols-2 gap-3">
-                                                            <div className="bg-emerald-950/20 border border-emerald-500/25 rounded-xl p-3.5">
-                                                                <div className="text-xs font-black text-emerald-300 mb-2 flex items-center justify-between">
-                                                                    <span>👍 핵심 긍정 요인 (투자 포인트)</span>
-                                                                    <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">호재·모멘텀</span>
-                                                                </div>
-                                                                <ul className="space-y-1.5 text-xs text-emerald-100/95 leading-relaxed">
-                                                                    {(r.opinion?.good || []).map((g: string, i: number) => (
-                                                                        <li key={i} className="flex items-start gap-2">
-                                                                            <span className="text-emerald-400 font-black shrink-0">•</span>
-                                                                            <span>{g}</span>
-                                                                        </li>
-                                                                    ))}
-                                                                </ul>
-                                                            </div>
-                                                            <div className="bg-rose-950/20 border border-rose-500/25 rounded-xl p-3.5">
-                                                                <div className="text-xs font-black text-rose-300 mb-2 flex items-center justify-between">
-                                                                    <span>⚠️ 주의할 점 (리스크 체크포인트)</span>
-                                                                    <span className="text-[10px] px-2 py-0.5 rounded bg-rose-500/20 text-rose-300">안전 점검</span>
-                                                                </div>
-                                                                <ul className="space-y-1.5 text-xs text-rose-100/95 leading-relaxed">
-                                                                    {(r.opinion?.warn || []).map((w: string, i: number) => (
-                                                                        <li key={i} className="flex items-start gap-2">
-                                                                            <span className="text-rose-400 font-black shrink-0">•</span>
-                                                                            <span>{w}</span>
-                                                                        </li>
-                                                                    ))}
-                                                                </ul>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* 6. 최신 뉴스 (최대 5건) */}
-                                                        <div className="bg-black/35 border border-white/10 rounded-xl p-3.5">
-                                                            <div className="text-xs font-black text-gray-200 mb-2 flex items-center justify-between">
-                                                                <span>📰 관련 최신 뉴스 ({(r.news || []).length}건)</span>
-                                                                <span className="text-[11px] text-gray-400">클릭 시 언론사 원문 열람</span>
-                                                            </div>
-                                                            {(r.news || []).length === 0 ? (
-                                                                <div className="text-xs text-gray-500">최근 뉴스가 없습니다.</div>
-                                                            ) : (
-                                                                <ul className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1.5">
-                                                                    {(r.news || []).map((n: any, i: number) => (
-                                                                        <li key={i} className="text-xs leading-snug flex items-start gap-1.5 truncate">
-                                                                            <span className="text-sky-400 font-bold shrink-0">•</span>
-                                                                            <div className="truncate">
-                                                                                {n.url ? (
-                                                                                    <a href={n.url} target="_blank" rel="noopener noreferrer" className="text-sky-300 hover:text-sky-200 hover:underline font-medium">{n.title}</a>
-                                                                                ) : (
-                                                                                    <span className="text-gray-200">{n.title}</span>
-                                                                                )}
-                                                                                {n.press && <span className="text-[10px] text-gray-400 ml-1.5">({n.press}{n.datetime ? ` · ${n.datetime}` : ''})</span>}
-                                                                            </div>
-                                                                        </li>
-                                                                    ))}
-                                                                </ul>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
+                                                    );
+                                                });
+                                            })()}
                                             <p className="text-[11px] text-gray-500 px-1 leading-relaxed">
                                                 ※ 공개된 시세·수급·증권사 리서치 리포트·뉴스를 자동으로 요약한 참고 자료이며 투자 권유가 아닙니다. 최종 판단과 책임은 투자자 본인에게 있습니다.
                                             </p>
