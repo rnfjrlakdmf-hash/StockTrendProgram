@@ -4969,9 +4969,27 @@ def _build_weekly_review_and_calendar(
                 {"term": cur_cfg["events"][0]["name"].split()[0] if cur_cfg["events"] else "경제지표", "desc": cur_cfg["events"][0].get("consensus", "시장 방향성을 결정하는 중요 지표입니다.") if cur_cfg["events"] else "시장 지표"},
                 {"term": "골디락스 (Goldilocks)", "desc": "경기가 너무 과열되지도 않고 차갑게 식지도 않아, 주식 투자하기에 가장 이상적인 온도의 경제 상태를 뜻합니다."},
             ],
+            "calendar_day_context": {
+                "date_str": cur_day_obj.get("date_str", f"{cur_date_str} ({cur_cfg['day_ko'][0]})"),
+                "full_date": cur_day_obj.get("full_date", now_kst.strftime("%Y-%m-%d")),
+                "day_name": cur_cfg["day_ko"],
+                "theme": cur_theme_clean,
+                "active_scenario": cur_day_obj.get("active_scenario", "pending"),
+                "scenario_status_badge": cur_day_obj.get("scenario_status_badge", "정상 가동"),
+                "focus_sectors": list(cur_cfg["focus_sectors"]),
+                "events": cur_evs,
+            },
         }
     else:
         # 주말 모드: 차주(한 주 전체) 캘린더
+        wk_all_events = []
+        wk_all_sectors = []
+        for _cd in calendar_days:
+            for _ev in (_cd.get("events") or [])[:2]:
+                wk_all_events.append({**_ev, "time": f"{_cd.get('day_name', '')[:1]} {_ev.get('time', '')}".strip()})
+            for _fs in (_cd.get("focus_sectors") or []):
+                if _fs not in wk_all_sectors:
+                    wk_all_sectors.append(_fs)
         calendar_doc = {
             "doc_id": f"DOC-{date_doc_str}-WKCAL",
             "doc_number": f"제 {date_doc_str}-일정호",
@@ -5001,6 +5019,16 @@ def _build_weekly_review_and_calendar(
             "recommendation": f"{week_range_str} 주간 경제일정 시나리오 대응 승인",
             "detail_url": "https://stock.naver.com/research/economy",
             "easy_terms": wk_easy_terms,
+            "calendar_day_context": {
+                "date_str": week_range_str,
+                "full_date": now_kst.strftime("%Y-%m-%d"),
+                "day_name": "이번 주 전체",
+                "theme": f"{early_week_label} · {late_week_label}",
+                "active_scenario": "pending",
+                "scenario_status_badge": "⏳ 주간 핵심 경제일정 사전 대비",
+                "focus_sectors": wk_all_sectors[:6],
+                "events": wk_all_events[:5],
+            },
         }
 
     return weekly_review, weekly_calendar, review_doc, calendar_doc
@@ -8301,4 +8329,94 @@ def post_ceo_office_live_meeting(
         holding_qty=float(raw_qty) if raw_qty not in (None, "", 0, "0") else None,
         purchases=payload.get("purchases") if isinstance(payload.get("purchases"), list) else None,
     )
+
+
+@router.post("/ceo-office/calendar-watchlist-impact")
+def post_calendar_watchlist_impact(
+    payload: Dict[str, Any] = Body(default={}),
+    ceo_email: Optional[str] = Query(None),
+    x_ceo_email: Optional[str] = Header(None),
+    x_user_id: Optional[str] = Header(None),
+):
+    """
+    오늘(또는 선택된 요일)의 핵심 경제일정이 대표님 관심종목(및 즉석 추가 종목) 각각에
+    호재인지·중립(발표 확인 필요)인지·악재(변동성 주의)인지 0.05초 내 정밀 교차 분석(AI 과금 0원).
+    """
+    _verify_ceo_clearance(x_ceo_email, ceo_email, payload.get("ceo_email"))
+    from economic_watchlist_impact import analyze_watchlist_vs_calendar
+
+    # 1. 분석 대상 종목 수집 (프론트 전달 관심종목 + DB 관심종목 자동 보완 + 즉석 추가 종목)
+    req_watchlist = payload.get("watchlist") or payload.get("symbols") or []
+    custom_stocks = payload.get("custom_stocks") or []
+    merged_items: List[Dict[str, Any]] = []
+
+    if isinstance(req_watchlist, list):
+        for it in req_watchlist:
+            if isinstance(it, dict):
+                merged_items.append(it)
+            elif isinstance(it, str) and it.strip():
+                merged_items.append({"symbol": it.strip(), "name": it.strip()})
+
+    # 프론트에서 관심종목이 비어 오거나 user_id가 주어졌으면 DB watchlist에서도 조회해 보완
+    uid = (x_user_id or payload.get("user_id") or "").strip()
+    if uid and not uid.lower().startswith("guest"):
+        try:
+            from db_manager import get_watchlist
+            db_rows = get_watchlist(uid) or []
+            for row in db_rows:
+                sym = str(row[0]).strip() if row else ""
+                if sym:
+                    merged_items.append({
+                        "symbol": sym,
+                        "name": sym,
+                        "added_price": row[1] if len(row) > 1 else None,
+                        "quantity": row[2] if len(row) > 2 else None,
+                    })
+        except Exception as e:
+            print(f"[CalendarWatchlistImpact] DB watchlist lookup note: {e}")
+
+    if isinstance(custom_stocks, list):
+        for cs in custom_stocks:
+            if isinstance(cs, dict):
+                merged_items.append({**cs, "is_custom": True})
+            elif isinstance(cs, str) and cs.strip():
+                merged_items.append({"symbol": cs.strip(), "name": cs.strip(), "is_custom": True})
+
+    # 2. 분석 대상 경제일정 컨텍스트 결정 (요청 전달값 우선 -> 캐시된 오늘 일정 -> 실시간 생성)
+    cal_day = payload.get("calendar_day") if isinstance(payload.get("calendar_day"), dict) else None
+    if not cal_day or not cal_day.get("events"):
+        try:
+            cached_cal = (_CEO_OFFICE_CACHE.get("data") or {}).get("weekly_calendar") if isinstance(_CEO_OFFICE_CACHE, dict) else None
+            days = (cached_cal or {}).get("days") or []
+            today_d = next((d for d in days if d.get("is_today")), None)
+            if today_d:
+                cal_day = today_d
+            elif days:
+                cal_day = days[0]
+        except Exception:
+            cal_day = None
+
+    if not cal_day or not cal_day.get("events"):
+        try:
+            from datetime import datetime, timezone, timedelta
+            kst_tz = timezone(timedelta(hours=9))
+            now_kst = datetime.now(kst_tz)
+            _, wk_cal, _, wk_cal_doc = _build_weekly_review_and_calendar(
+                now_kst=now_kst,
+                desk_company_reports=[],
+                kr_realtime_quotes={},
+                fx_price_str="1,330.00원",
+                nq_price_str="21,000pt",
+                cl_price_str="$72.00",
+                t_state={},
+                date_doc_str=now_kst.strftime("%Y%m%d"),
+                time_str=now_kst.strftime("%H:%M"),
+            )
+            cal_day = wk_cal_doc.get("calendar_day_context") or ((wk_cal.get("days") or [{}])[0])
+        except Exception as e:
+            print(f"[CalendarWatchlistImpact] fallback calendar build error: {e}")
+            cal_day = {"day_name": "오늘", "events": [], "focus_sectors": [], "active_scenario": "pending"}
+
+    return analyze_watchlist_vs_calendar(merged_items, cal_day)
+
 

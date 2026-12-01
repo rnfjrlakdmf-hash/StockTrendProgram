@@ -10,6 +10,7 @@ import { useAuth, isAdminEmail } from '@/context/AuthContext';
 import { Compass, TrendingUp, ShieldAlert, Sparkles, AlertTriangle, BookOpen, CheckCircle2, FileText, ArrowRight, Users, Target, Shield, Award, Flame, Briefcase, DollarSign, RefreshCw, Printer, X, BarChart3, Clock, Loader2, Zap, Globe } from 'lucide-react';
 import StrategyLabWidget from '@/components/StrategyLabWidget';
 import AccountSidecarControlPanel from '@/components/AccountSidecarControlPanel';
+import CalendarWatchlistImpactWidget from '@/components/CalendarWatchlistImpactWidget';
 
 
 // [Smart Executive Opinion Parser]
@@ -598,7 +599,7 @@ function renderExecutiveKeyNumber(kn: { label: string; value: string }): {
                 'bg-rose-500/10 border-rose-500/30 text-rose-200'
             }`}>
                 <span className="text-sm shrink-0">{isPending ? '⏳' : isBull ? '🟢' : '🛡️'}</span>
-                <span className="tracking-tight">{rawVal.replace(/^[⏳🟢🔴🟡]\s*/, '')}</span>
+                <span className="tracking-tight">{rawVal.replace(/^(?:⏳|🟢|🔴|🟡|🛡️)\s*/u, '')}</span>
             </div>
         );
     } else if (isFinancialPrice) {
@@ -805,6 +806,7 @@ interface AutoApprovalDoc {
     recommendation: string;
     detail_url?: string;
     easy_terms?: { term: string; desc: string }[];
+    calendar_day_context?: any;
 }
 
 interface RiskFactor {
@@ -8185,7 +8187,7 @@ export default function CeoOfficePage() {
                                                         const card1Headline = isWeeklyReviewDoc
                                                             ? `🏆 10만원 이하 알짜 추천주 성적표 복기 & 최우선 Top 3(${activeDoc.target_price || '목표가'} · ${activeDoc.upside_pct || '강세'}) 엄선`
                                                             : isCalendarDoc
-                                                            ? `🗓️ 오늘 핵심 지표 발표 & 집중 수혜 섹터(${activeDoc.key_numbers?.find(k => k.label.includes('테마'))?.value?.slice(0, 22) || '주요 지표'}) 시황 분석`
+                                                            ? `🗓️ 오늘 핵심 지표 발표 & 집중 수혜 섹터(${(activeDoc.key_numbers?.find(k => k.label.includes('테마'))?.value || '주요 지표').split('&')[0].trim().slice(0, 34)}) 시황 분석`
                                                             : isMacroDoc
                                                             ? (isCautiousResearch ? '⚠️ 미 반도체·기술주 급락 여파 · 장초반 매물 주의 (환율은 안정)' : '🟢 글로벌 거시환경 우호적 · 수출·대형주 모멘텀 양호')
                                                             : isStockDown
@@ -8258,6 +8260,28 @@ export default function CeoOfficePage() {
                                                                         </span>
                                                                     </div>
                                                                 </div>
+
+                                                                {/* ── [STEP 2.2] ⭐ 경제일정 × 내 관심종목 호재·악재 실시간 교차 진단 (일정 결재 서류 전용) ── */}
+                                                                {(isCalendarDoc || String(activeDoc?.stock_name || '').includes('경제일정')) && (
+                                                                    <CalendarWatchlistImpactWidget
+                                                                        watchlistItems={myWatchlistItems}
+                                                                        calendarDay={activeDoc.calendar_day_context}
+                                                                        weeklyDays={weeklyCalendar?.days || []}
+                                                                        ceoEmail={getCeoEmail()}
+                                                                        userId={user?.id || (user as any)?.uid || ''}
+                                                                        onRefreshWatchlist={fetchMyWatchlistForBoardroom}
+                                                                        onOpenBoardroom={(stock) => {
+                                                                            const matched = myWatchlistItems.find(
+                                                                                (w: any) => normalizeWatchSym(w?.symbol || w?.stock_code || w?.name) === normalizeWatchSym(stock.symbol)
+                                                                            );
+                                                                            handleSelectWatchlistForMeeting(matched || stock);
+                                                                            setActiveTab('boardroom');
+                                                                            if (typeof window !== 'undefined') {
+                                                                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                                                                            }
+                                                                        }}
+                                                                    />
+                                                                )}
 
                                                                 {/* ── [STEP 2.5] 🏛️ 월가 5대 전설 AI 투자자문단 (VIRATTT AI 헤지펀드 아키텍처 연동) ── */}
                                                                     {(() => {
