@@ -433,6 +433,8 @@ def _default_state() -> Dict[str, Any]:
                 "manual_lock": False,
                 "fcm_notify": True,
             },
+            "hedge_fund_gate_enabled": False,  # [TradingAgents 13인 헤지펀드 자동 매수 심사 스위치] ON 시 매수 직전 PM 승인 종목만 진입
+            "hedge_fund_gate_min_confidence": 60,
         },
         "account": {
             "cash_krw": 10000000,
@@ -453,6 +455,7 @@ def _default_state() -> Dict[str, Any]:
             "real_enabled": False,   # 실전매매(한투 실계좌) 마스터 스위치 (안전 기본 OFF)
         },
         "sidecar_events": [],  # 계좌 보호 사이드카 발동 이력
+        "hedge_fund_gate_logs": [],  # 13인 AI 헤지펀드 자동매매 매수 심사 통과/차단 로그
         "last_cycle_at": "",
         "kis_token": {"access_token": "", "expires_at": 0},
         "kis_token_real": {"access_token": "", "expires_at": 0},
@@ -2127,6 +2130,21 @@ def run_auto_trader_cycle(force_buy: bool = False) -> Dict[str, Any]:
             if buy_amount_krw > acct["cash_krw"] or (max_invest_cap > 0 and buy_amount_krw > rem_cap):
                 continue
 
+            # [🏛️ TradingAgents 13인 AI 헤지펀드 자동 매수 심사 게이트]
+            hf_buy_tag = ""
+            if cfg.get("hedge_fund_gate_enabled", False) and not force_buy:
+                gate_res = _check_hedge_fund_buy_gate(
+                    state,
+                    symbol=cand["symbol"],
+                    name=cand.get("name", cand["symbol"]),
+                    alloc_krw=buy_amount_krw,
+                    trade_mode=str(cfg.get("mode", "KIS_REAL")),
+                )
+                if not gate_res.get("approved", True):
+                    continue
+                if gate_res.get("decision") == "BUY":
+                    hf_buy_tag = f" [🏛️13인헤지펀드 승인·{gate_res.get('confidence', 0)}점]"
+
             # 한국투자증권 API 모드일 경우: 반드시 실제 KIS 주문 전송 및 체결(rt_cd=0)이 성공했을 때만 실전 보유 종목에 추가!
             # (주문 잠금 상태이거나 장 마감 시간이라 KIS가 접수하지 않은 경우 절대 가짜 실전 보유를 만들지 않음)
             kis_buy_tag = ""
@@ -2160,7 +2178,7 @@ def run_auto_trader_cycle(force_buy: bool = False) -> Dict[str, Any]:
                 "pnl_pct": 0.0,
                 "pnl_krw": 0,
                 "bought_at": now_str,
-                "reason": f"AI 퀀트 {cand['ai_score']}점 · {cand['reason']}{kis_buy_tag}",
+                "reason": f"AI 퀀트 {cand['ai_score']}점 · {cand['reason']}{hf_buy_tag}{kis_buy_tag}",
                 "is_us": cand["is_us"],
                 "trade_mode": "KIS_REAL" if (cfg.get("mode") == "KIS_REAL" and kis_confirmed) else "AI_PAPER",
                 "kis_order_confirmed": kis_confirmed,
@@ -3437,6 +3455,21 @@ def _sync_and_trade_paper_portfolio(state: Dict[str, Any], candidates: List[Dict
                     continue
                 buy_amt_krw = int(round(qty * unit_krw))
 
+            # [🏛️ TradingAgents 13인 AI 헤지펀드 자동 매수 심사 게이트 (모의투자)]
+            hf_paper_tag = ""
+            if cfg.get("hedge_fund_gate_enabled", False):
+                gate_res = _check_hedge_fund_buy_gate(
+                    state,
+                    symbol=c_sym,
+                    name=cand.get("name", c_sym),
+                    alloc_krw=buy_amt_krw,
+                    trade_mode="AI_PAPER",
+                )
+                if not gate_res.get("approved", True):
+                    continue
+                if gate_res.get("decision") == "BUY":
+                    hf_paper_tag = f" · [🏛️13인헤지펀드 승인·{gate_res.get('confidence', 0)}점]"
+
             c_sector = cand.get("sector") or get_stock_sector(c_sym, cand.get("name", c_sym))
             new_paper_pos = {
                 "symbol": c_sym,
@@ -3451,7 +3484,7 @@ def _sync_and_trade_paper_portfolio(state: Dict[str, Any], candidates: List[Dict
                 "pnl_pct": 0.0,
                 "pnl_krw": 0,
                 "bought_at": now_str,
-                "reason": f"AI 퀀트 {cand.get('ai_score', 98)}점 · [{market_label} 정규장 실시간 포착 · {buy_amt_krw:,}원 배분] · {cand.get('reason', '')}",
+                "reason": f"AI 퀀트 {cand.get('ai_score', 98)}점 · [{market_label} 정규장 실시간 포착 · {buy_amt_krw:,}원 배분]{hf_paper_tag} · {cand.get('reason', '')}",
                 "is_us": c_is_us,
                 "trade_mode": "AI_PAPER",
                 "kis_order_confirmed": False,
@@ -3934,6 +3967,7 @@ def get_dashboard_summary(state: Optional[Dict[str, Any]] = None) -> Dict[str, A
             __import__("sidecar_monitor").evaluate_account_sidecar(state)
         ),
         "sidecar_events": state.get("sidecar_events", [])[:20],
+        "hedge_fund_gate_logs": state.get("hedge_fund_gate_logs", [])[:25],
         "last_cycle_at": state.get("last_cycle_at", ""),
         "last_quote_refresh_at": state.get("last_quote_refresh_at", datetime.now(KST).strftime("%H:%M:%S")),
     }
@@ -4052,6 +4086,158 @@ def update_sidecar_guard_config(payload: Dict[str, Any]) -> Dict[str, Any]:
         "auto_trader_enabled": bool(state.get("config", {}).get("enabled", True)),
         "auto_trader_mode": state.get("config", {}).get("mode", "AI_PAPER"),
         "strategy_lab_settings": state.get("strategy_lab_settings", {"paper_enabled": True, "real_enabled": False}),
+    }
+
+
+def _check_hedge_fund_buy_gate(
+    state: Dict[str, Any],
+    symbol: str,
+    name: str,
+    alloc_krw: int = 100000,
+    trade_mode: str = "AI_PAPER",
+) -> Dict[str, Any]:
+    """
+    자동매매가 종목을 매수하기 직전 13인 AI 헤지펀드(TradingAgents)에 자동 심사를 요청합니다.
+    - 30분 캐시를 사용해 중복 호출·과금 방지
+    - 통과/차단 로그를 state['hedge_fund_gate_logs']에 자동 기록
+    """
+    cfg = state.get("config") or {}
+    min_conf = int(cfg.get("hedge_fund_gate_min_confidence", 60) or 60)
+    try:
+        from trading_agents_service import evaluate_hedge_fund_buy_gate
+        res = evaluate_hedge_fund_buy_gate(
+            symbol=symbol,
+            name=name,
+            capital_krw=max(10000, int(alloc_krw or 100000)),
+            min_confidence=min_conf,
+        )
+    except Exception as e:
+        print(f"[AutoTrader] HedgeFund gate error ({symbol}): {e}")
+        return {"approved": True, "decision": "BYPASS", "confidence": 0, "reason": str(e)}
+
+    now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    logs = state.setdefault("hedge_fund_gate_logs", [])
+    # 같은 종목에 대한 직전 기록이 5분 이내이고 판정이 같으면 중복 쌓기 대신 시간만 갱신
+    entry = {
+        "id": f"HFG-{int(time.time()*1000)}-{symbol}",
+        "timestamp": now_str,
+        "symbol": symbol,
+        "name": name,
+        "trade_mode": trade_mode,
+        "decision": res.get("decision", "HOLD"),
+        "decision_badge": res.get("decision_badge", res.get("decision", "HOLD")),
+        "confidence": int(res.get("confidence", 0)),
+        "approved": bool(res.get("approved", False)),
+        "reason": str(res.get("reason", ""))[:220],
+        "from_cache": bool(res.get("from_cache", False)),
+    }
+    if logs and logs[0].get("symbol") == symbol and logs[0].get("decision") == entry["decision"] and logs[0].get("approved") == entry["approved"]:
+        logs[0]["timestamp"] = now_str
+    else:
+        logs.insert(0, entry)
+    state["hedge_fund_gate_logs"] = logs[:30]
+    return res
+
+
+def update_hedge_fund_gate_config(enabled: Optional[bool] = None, min_confidence: Optional[int] = None) -> Dict[str, Any]:
+    state = load_state()
+    cfg = state.setdefault("config", {})
+    if enabled is not None:
+        cfg["hedge_fund_gate_enabled"] = bool(enabled)
+    if min_confidence is not None:
+        cfg["hedge_fund_gate_min_confidence"] = max(40, min(90, int(min_confidence)))
+    save_state(state)
+    return {
+        "hedge_fund_gate_enabled": bool(cfg.get("hedge_fund_gate_enabled", False)),
+        "hedge_fund_gate_min_confidence": int(cfg.get("hedge_fund_gate_min_confidence", 60)),
+        "gate_logs": state.get("hedge_fund_gate_logs", [])[:25],
+    }
+
+
+def deploy_hedge_fund_to_bot(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    13인 AI 헤지펀드 PM 최종 결재 결과(진입가·목표가·손절가·투자금)를
+    가상매매(PAPER) 또는 실전매매(REAL) 45초 감시 엔진(custom_ai_strategies)에 원클릭 등록합니다.
+    """
+    sym = str(payload.get("symbol") or "").strip().upper()
+    if not sym:
+        raise ValueError("종목 코드(symbol)가 필요합니다.")
+
+    stock_name = str(payload.get("name") or payload.get("stock_name") or sym).strip()
+    trade_mode = str(payload.get("trade_mode") or "PAPER").strip().upper()
+    trade_mode = "REAL" if trade_mode in ("REAL", "KIS_REAL") else "PAPER"
+    allocation_krw = max(10000, int(payload.get("allocation_krw") or 100000))
+    tp_pct = max(2.0, min(50.0, abs(float(payload.get("take_profit_pct") or 10.0))))
+    sl_pct = max(1.5, min(15.0, abs(float(payload.get("stop_loss_pct") or 3.8))))
+    entry_price = float(payload.get("entry_price") or 0.0)
+    target_price = float(payload.get("target_price") or 0.0)
+    stop_loss_price = float(payload.get("stop_loss_price") or 0.0)
+    pm_confidence = int(payload.get("pm_confidence") or 70)
+    pm_decision = str(payload.get("pm_decision") or "BUY").upper()
+    auto_enable_master = bool(payload.get("auto_enable_master", False))
+
+    state = load_state()
+    cfg = state.get("config", {})
+    kis_configured = bool(
+        (cfg.get("kis_app_key") or "") and (cfg.get("kis_app_secret") or "") and (cfg.get("kis_account_no") or "")
+    )
+
+    custom_strategies = state.get("custom_ai_strategies", [])
+    custom_strategies = [
+        s for s in custom_strategies
+        if not (str(s.get("symbol", "")).upper() == sym and str(s.get("trade_mode", "PAPER")).upper() == trade_mode)
+    ]
+
+    now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    strat_id = f"HF13-{trade_mode}-{sym}-{datetime.now(KST).strftime('%m%d%H%M%S')}"
+    new_strat = {
+        "strategy_id": strat_id,
+        "symbol": sym,
+        "stock_name": stock_name,
+        "strategy_type": "SAFE_DIP",
+        "strategy_name": f"🏛️ 13인 헤지펀드 PM ({pm_decision}·{pm_confidence}점)",
+        "knife_filter_enabled": True,
+        "vol_mult": 1.3,
+        "trade_mode": trade_mode,
+        "allocation_krw": allocation_krw,
+        "enabled": True,
+        "buy_dip_threshold_pct": 1.5,
+        "take_profit_threshold_pct": round(tp_pct, 1),
+        "stop_loss_pct": round(sl_pct, 1),
+        "hedge_fund_entry_price": entry_price,
+        "hedge_fund_target_price": target_price,
+        "hedge_fund_stop_price": stop_loss_price,
+        "deployed_at": now_str,
+        "source": "TRADING_AGENTS_13",
+    }
+    custom_strategies.insert(0, new_strat)
+    state["custom_ai_strategies"] = custom_strategies[:30]
+
+    watched = state.get("watchlist", [])
+    if sym not in watched:
+        watched.append(sym)
+        state["watchlist"] = watched
+
+    lab_settings = state.get("strategy_lab_settings") or {"paper_enabled": True, "real_enabled": False}
+    if trade_mode == "PAPER":
+        lab_settings["paper_enabled"] = True
+    elif trade_mode == "REAL" and auto_enable_master:
+        lab_settings["real_enabled"] = True
+    state["strategy_lab_settings"] = lab_settings
+
+    try:
+        execute_custom_ai_strategies(state)
+    except Exception as _ex:
+        print(f"[HedgeFundDeploy] Initial monitor refresh note: {_ex}")
+
+    save_state(state)
+    mode_ko = "🔥 실전매매 (한국투자증권 실계좌)" if trade_mode == "REAL" else "🧪 가상매매 (모의투자 엔진)"
+    return {
+        "status": "success",
+        "message": f"[{mode_ko}] '{stock_name}({sym})' 13인 헤지펀드 PM 전략(익절 +{tp_pct:.1f}% / 손절 -{sl_pct:.1f}% / {allocation_krw:,}원)이 자동매매 감시 엔진에 등록되었습니다!",
+        "strategy": new_strat,
+        "strategy_lab_settings": state["strategy_lab_settings"],
+        "kis_configured": kis_configured,
     }
 
 

@@ -2,13 +2,14 @@
 
 export const dynamic = "force-dynamic";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
 import { API_BASE_URL } from "@/lib/config";
 import Header from "@/components/Header";
 import AccountSidecarControlPanel from "@/components/AccountSidecarControlPanel";
+import TradingAgentsFloorWidget from "@/components/TradingAgentsFloorWidget";
 import { getMarketInfo } from "@/lib/marketTag";
 import {
   Bot,
@@ -395,6 +396,14 @@ function formatTradeReason(rawReason: any = "") {
 export default function AdminAutoTradePage() {
   const { user: currentUser, isLoading: authLoading } = useAuth();
   const router = useRouter();
+
+  const hfAdminHeaders = useMemo<Record<string, string>>(
+    () => ({
+      "X-Admin-Key": ADMIN_KEY,
+      ...(currentUser?.email ? { "X-CEO-Email": currentUser.email } : {}),
+    }),
+    [currentUser?.email]
+  );
 
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -1515,6 +1524,32 @@ export default function AdminAutoTradePage() {
 
         {/* 🛡️ [통합 패키지] 시장 매도 사이드카 연동 & 계좌 보호 비상 브레이크 사령부 */}
         <AccountSidecarControlPanel adminKey={ADMIN_KEY} />
+
+        {/* 🏛️ [TradingAgents] AI 직원 13인 헤지펀드 관제실 · 차트 오버레이 · 자동매매 매수 게이트 */}
+        <TradingAgentsFloorWidget
+          adminHeaders={hfAdminHeaders}
+          userId={currentUser?.id || (currentUser as any)?.uid || ""}
+          quickCandidates={(() => {
+            const seen = new Set<string>();
+            const list: { symbol: string; name: string; badge?: string }[] = [];
+            (data?.positions || []).forEach((p: any) => {
+              const s = String(p?.symbol || "").trim();
+              if (s && !seen.has(s.toUpperCase())) {
+                seen.add(s.toUpperCase());
+                list.push({ symbol: s, name: p?.name || s, badge: "보유" });
+              }
+            });
+            (data?.candidates || []).forEach((c: any) => {
+              const s = String(c?.symbol || "").trim();
+              if (s && !seen.has(s.toUpperCase())) {
+                seen.add(s.toUpperCase());
+                list.push({ symbol: s, name: c?.name || s, badge: `${c?.ai_score || ""}점` });
+              }
+            });
+            return list.slice(0, 10);
+          })()}
+          onDeployed={() => fetchStatus(true)}
+        />
 
         {/* 🏢 0. AI 증권사 9대 부서 24시간 무인 협업 파이프라인 (기본 1줄 슬림 접힘 · 클릭 시 9대 부서 전체 펼침) */}
         <div

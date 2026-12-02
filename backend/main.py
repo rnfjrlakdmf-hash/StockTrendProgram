@@ -924,6 +924,82 @@ def api_admin_auto_trader_test_fcm():
     return {"status": "success", "message": "✅ 대표님 스마트폰(FCM) 및 [🤖 자동매매 알림] 탭으로 실시간 체결 알림이 발송되었습니다!", "data": res}
 
 
+@app.post("/api/system/admin/auto-trader/hedge-fund/analyze")
+def api_admin_hedge_fund_analyze(
+    payload: dict = Body(default={}),
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from trading_agents_service import run_trading_agents_council
+    target = str(payload.get("target") or payload.get("symbol") or "").strip()
+    capital_krw = int(payload.get("capital_krw") or 100000)
+    force_refresh = bool(payload.get("force_refresh", False))
+    return run_trading_agents_council(
+        target=target,
+        capital_krw=capital_krw,
+        force_refresh=force_refresh,
+        fast_gate=False,
+        source="MANUAL",
+    )
+
+
+@app.get("/api/system/admin/auto-trader/hedge-fund/history")
+def api_admin_hedge_fund_history(
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from trading_agents_service import get_hedge_fund_history
+    from auto_trader_service import load_state
+    st = load_state()
+    cfg = st.get("config") or {}
+    return {
+        "status": "success",
+        "gate_enabled": bool(cfg.get("hedge_fund_gate_enabled", False)),
+        "gate_min_confidence": int(cfg.get("hedge_fund_gate_min_confidence", 60)),
+        "gate_logs": st.get("hedge_fund_gate_logs", [])[:25],
+        "history": get_hedge_fund_history(limit=15),
+    }
+
+
+@app.post("/api/system/admin/auto-trader/hedge-fund/gate-toggle")
+def api_admin_hedge_fund_gate_toggle(
+    payload: dict = Body(default={}),
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from auto_trader_service import update_hedge_fund_gate_config
+    enabled = payload.get("enabled") if "enabled" in payload else None
+    min_conf = payload.get("min_confidence") if "min_confidence" in payload else None
+    data = update_hedge_fund_gate_config(enabled=enabled, min_confidence=min_conf)
+    return {"status": "success", "data": data}
+
+
+@app.post("/api/system/admin/auto-trader/hedge-fund/deploy")
+def api_admin_hedge_fund_deploy(
+    payload: dict = Body(...),
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from auto_trader_service import deploy_hedge_fund_to_bot
+    return deploy_hedge_fund_to_bot(payload)
+
+
 @app.get("/api/system/admin/sidecar-guard")
 def api_admin_get_sidecar_guard(
     x_admin_key: Optional[str] = Header(None),
