@@ -3041,6 +3041,7 @@ def _kr_report(code: str, fast_mode: bool = False) -> Optional[Dict[str, Any]]:
                         "press": it.get("officeName"),
                         "datetime": dt_fmt,
                         "url": f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else None,
+                        "summary": html.unescape(str(it.get("body") or "")).strip() or None,
                     })
                     if len(items) >= 5:
                         break
@@ -3315,6 +3316,7 @@ def _us_report(ticker: str) -> Optional[Dict[str, Any]]:
                 "press": (c.get("provider") or {}).get("displayName") if isinstance(c.get("provider"), dict) else None,
                 "datetime": str(c.get("pubDate") or "")[:10],
                 "url": ((c.get("canonicalUrl") or {}).get("url") if isinstance(c.get("canonicalUrl"), dict) else None) or n.get("link"),
+                "summary": str(c.get("summary") or c.get("description") or "").strip() or None,
             })
     except Exception as e:
         print(f"[WatchlistResearch] US news error {ticker}: {e}")

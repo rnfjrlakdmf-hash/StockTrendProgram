@@ -16,6 +16,8 @@ import {
     Users,
     Clock,
     Loader2,
+    ExternalLink,
+    Newspaper,
 } from 'lucide-react';
 
 interface ChartBar {
@@ -47,6 +49,23 @@ interface RiskVoteItem {
     icon: string;
     vote: 'APPROVE' | 'REDUCE' | 'REJECT';
     comment: string;
+}
+
+interface NewsArticleItem {
+    title: string;
+    press: string;
+    datetime: string;
+    url?: string | null;
+    source: string;
+    snippet?: string;
+    body_scanned?: boolean;
+}
+
+interface NewsScanStats {
+    total?: number;
+    google_count?: number;
+    primary_count?: number;
+    body_scanned_count?: number;
 }
 
 interface HedgeFundResult {
@@ -117,6 +136,8 @@ interface HedgeFundResult {
         status_text: string;
         deploy_params: any;
     };
+    news_articles?: NewsArticleItem[];
+    news_scan_stats?: NewsScanStats;
     ai_powered?: boolean;
     ai_model?: string;
 }
@@ -934,6 +955,23 @@ export default function TradingAgentsFloorWidget({
                         body: result.trader.proposal,
                         tone: 'neutral',
                     });
+                    if (result.news_articles?.length) {
+                        const st = result.news_scan_stats || {};
+                        const gCnt = st.google_count ?? result.news_articles.filter((a) => a.source === '구글뉴스').length;
+                        const bCnt = st.body_scanned_count ?? result.news_articles.filter((a) => a.body_scanned).length;
+                        const pCnt = st.primary_count ?? Math.max(0, result.news_articles.length - gCnt);
+                        const primaryLabel = result.is_us ? '야후' : '네이버';
+                        const previewHeadlines = result.news_articles
+                            .slice(0, 2)
+                            .map((a) => `[${a.source}] ${a.title}${a.body_scanned ? ' (본문스캔)' : ''}`)
+                            .join(' / ');
+                        logs.push({
+                            category: 'all',
+                            title: `📰 실시간 인터넷 기사 ${result.news_articles.length}건 스캔 (${primaryLabel} ${pCnt} · 구글 ${gCnt} · 본문읽기 ${bCnt}건)`,
+                            body: previewHeadlines,
+                            tone: 'neutral',
+                        });
+                    }
                     if (result.debate?.bull?.points?.length) {
                         logs.push({
                             category: 'debate',
@@ -1184,7 +1222,12 @@ export default function TradingAgentsFloorWidget({
                     <div className="bg-black/45 border border-white/10 rounded-2xl p-3.5 space-y-3">
                         <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 pb-2.5">
                             {[
-                                { id: 'analysts', label: '📊 애널리스트 4인 보고서' },
+                                {
+                                    id: 'analysts',
+                                    label: result.news_articles?.length
+                                        ? `📊 애널리스트 4인 · 📰 기사 ${result.news_articles.length}건`
+                                        : '📊 애널리스트 4인 보고서',
+                                },
                                 { id: 'debate', label: '⚔️ 매수파 vs 매도파 끝장토론 (3인)' },
                                 { id: 'risk', label: '🛡️ 트레이더 & 리스크 위원회 (4인)' },
                                 { id: 'history', label: `📜 심사 기록 (${historyList.length}) · 게이트 로그 (${gateLogs.length})` },
@@ -1204,35 +1247,139 @@ export default function TradingAgentsFloorWidget({
                             ))}
                         </div>
 
-                        {/* 탭 1: 애널리스트 4인 */}
+                        {/* 탭 1: 애널리스트 4인 + 방금 읽은 실시간 인터넷 기사 보드 */}
                         {detailTab === 'analysts' && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                                {result.analysts.map((an) => {
-                                    const badgeStyle =
-                                        an.stance === 'BULL'
-                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
-                                            : an.stance === 'BEAR'
-                                            ? 'bg-rose-500/20 text-rose-300 border-rose-400/40'
-                                            : 'bg-amber-500/20 text-amber-200 border-amber-400/40';
-                                    const stanceKo = an.stance === 'BULL' ? '🟢 긍정' : an.stance === 'BEAR' ? '🔴 주의' : '🟡 중립';
-                                    return (
-                                        <div key={an.id} className="rounded-xl bg-slate-950/90 border border-white/10 p-3 space-y-2">
-                                            <div className="flex items-center justify-between gap-1">
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="text-base">{an.icon}</span>
-                                                    <div>
-                                                        <div className="text-xs font-black text-white">{an.name}</div>
-                                                        <div className="text-[10px] text-zinc-400 font-bold">{an.role}</div>
+                            <div className="space-y-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                                    {result.analysts.map((an) => {
+                                        const badgeStyle =
+                                            an.stance === 'BULL'
+                                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                                                : an.stance === 'BEAR'
+                                                ? 'bg-rose-500/20 text-rose-300 border-rose-400/40'
+                                                : 'bg-amber-500/20 text-amber-200 border-amber-400/40';
+                                        const stanceKo = an.stance === 'BULL' ? '🟢 긍정' : an.stance === 'BEAR' ? '🔴 주의' : '🟡 중립';
+                                        return (
+                                            <div key={an.id} className="rounded-xl bg-slate-950/90 border border-white/10 p-3 space-y-2">
+                                                <div className="flex items-center justify-between gap-1">
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="text-base">{an.icon}</span>
+                                                        <div>
+                                                            <div className="text-xs font-black text-white">{an.name}</div>
+                                                            <div className="text-[10px] text-zinc-400 font-bold">{an.role}</div>
+                                                        </div>
                                                     </div>
+                                                    <span className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-black ${badgeStyle}`}>
+                                                        {stanceKo} {an.score}점
+                                                    </span>
                                                 </div>
-                                                <span className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-black ${badgeStyle}`}>
-                                                    {stanceKo} {an.score}점
-                                                </span>
+                                                <p className="text-xs text-zinc-200 leading-relaxed break-keep">{an.summary}</p>
                                             </div>
-                                            <p className="text-xs text-zinc-200 leading-relaxed break-keep">{an.summary}</p>
+                                        );
+                                    })}
+                                </div>
+
+                                {/* 실시간 인터넷 기사 스캔 보드 (네이버/야후 + 구글 뉴스 RSS + 핵심 본문 스캔) */}
+                                <div className="rounded-xl bg-slate-950/85 border border-cyan-500/25 p-3 space-y-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5 text-xs font-black text-cyan-200">
+                                            <Newspaper className="w-4 h-4 text-cyan-300 shrink-0" />
+                                            <span>박준영 뉴스 애널리스트가 방금 읽은 실시간 인터넷 기사</span>
                                         </div>
-                                    );
-                                })}
+                                        {(() => {
+                                            const arts = result.news_articles || [];
+                                            const st = result.news_scan_stats || {};
+                                            const totalCnt = st.total ?? arts.length;
+                                            const gCnt = st.google_count ?? arts.filter((a) => a.source === '구글뉴스').length;
+                                            const pCnt = st.primary_count ?? Math.max(0, totalCnt - gCnt);
+                                            const bCnt = st.body_scanned_count ?? arts.filter((a) => a.body_scanned).length;
+                                            return (
+                                                <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-bold">
+                                                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-200">
+                                                        총 {totalCnt}건
+                                                    </span>
+                                                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-emerald-300">
+                                                        {result.is_us ? '🟣 야후파이낸스' : '🟢 네이버뉴스'} {pCnt}건
+                                                    </span>
+                                                    <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-300">
+                                                        🔵 구글뉴스 {gCnt}건
+                                                    </span>
+                                                    <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200">
+                                                        📄 본문 정밀읽기 {bCnt}건
+                                                    </span>
+                                                </div>
+                                            );
+                                        })()}
+                                    </div>
+
+                                    {result.news_articles && result.news_articles.length > 0 ? (
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                            {result.news_articles.map((art, idx) => {
+                                                const srcBadge =
+                                                    art.source === '구글뉴스'
+                                                        ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
+                                                        : art.source === '야후파이낸스'
+                                                        ? 'bg-violet-500/20 text-violet-200 border-violet-400/40'
+                                                        : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40';
+                                                return (
+                                                    <div
+                                                        key={`${art.title}-${idx}`}
+                                                        className={`rounded-lg border p-2.5 space-y-1.5 transition-colors ${
+                                                            art.body_scanned
+                                                                ? 'bg-cyan-950/25 border-cyan-400/35'
+                                                                : 'bg-black/45 border-white/10'
+                                                        }`}
+                                                    >
+                                                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                <span className={`px-1.5 py-0.5 rounded border font-black ${srcBadge}`}>
+                                                                    {art.source}
+                                                                </span>
+                                                                {art.body_scanned && (
+                                                                    <span className="px-1.5 py-0.5 rounded border bg-amber-500/20 border-amber-400/40 text-amber-200 font-black">
+                                                                        📄 본문 스캔 완료
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <span className="text-zinc-400 font-mono truncate max-w-[160px]">
+                                                                {art.press}{art.datetime ? ` · ${art.datetime}` : ''}
+                                                            </span>
+                                                        </div>
+
+                                                        {art.url ? (
+                                                            <a
+                                                                href={art.url}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="block text-xs font-bold text-white hover:text-cyan-300 transition-colors leading-snug break-keep group"
+                                                            >
+                                                                <span>{art.title}</span>
+                                                                <ExternalLink className="w-3 h-3 inline-block ml-1 mb-0.5 text-zinc-400 group-hover:text-cyan-300" />
+                                                            </a>
+                                                        ) : (
+                                                            <div className="text-xs font-bold text-white leading-snug break-keep">
+                                                                {art.title}
+                                                            </div>
+                                                        )}
+
+                                                        {art.snippet && (
+                                                            <div className="text-[11px] text-zinc-300 bg-black/55 border border-white/10 rounded-md px-2 py-1.5 leading-relaxed break-keep line-clamp-3">
+                                                                <span className="text-cyan-300 font-black mr-1">
+                                                                    {art.body_scanned ? 'AI가 읽은 본문:' : '기사 요약:'}
+                                                                </span>
+                                                                {art.snippet}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    ) : (
+                                        <div className="text-xs text-zinc-400 py-2">
+                                            최근 7일 내 검색된 주요 인터넷 속보 기사가 없어 차트·수급·재무 팩트를 중심으로 분석했습니다.
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         )}
 

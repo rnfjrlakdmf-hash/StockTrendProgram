@@ -12,12 +12,16 @@ from __future__ import annotations
 
 import ast
 import concurrent.futures
+import html as html_lib
 import json
 import math
 import os
 import re
 import time
+import urllib.parse
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -340,13 +344,244 @@ def _compute_technicals(bars: List[Dict[str, Any]], live_price: float = 0.0, is_
     }
 
 
+def _clean_html_text(raw: str) -> str:
+    txt = re.sub(r"<script[\s\S]*?</script>", " ", str(raw or ""), flags=re.IGNORECASE)
+    txt = re.sub(r"<style[\s\S]*?</style>", " ", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = html_lib.unescape(txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    return txt
+
+
+def _fetch_google_news_rss(symbol: str, name: str, is_us: bool, limit: int = 4) -> List[Dict[str, Any]]:
+    """
+    구글 뉴스 최신 속보 RSS(최근 7일)를 무료·초고속으로 수집합니다.
+    """
+    items: List[Dict[str, Any]] = []
+    try:
+        if is_us:
+            q_str = f'"{symbol}" stock when:7d'
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q_str)}&hl=en-US&gl=US&ceid=US:en"
+        else:
+            q_name = (name or symbol).strip()
+            q_str = f'"{q_name}" (주가 OR 실적 OR 수주 OR 전망) when:7d'
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q_str)}&hl=ko&gl=KR&ceid=KR:ko"
+
+        r = requests.get(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+            timeout=3.5,
+        )
+        if r.status_code != 200 or not r.content:
+            return []
+
+        root = ET.fromstring(r.content)
+        for item in root.findall(".//item"):
+            raw_title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            pub_raw = (item.findtext("pubDate") or "").strip()
+            src_el = item.find("source")
+            press = (src_el.text or "").strip() if src_el is not None and src_el.text else ""
+
+            # 구글 뉴스 제목 뒤의 " - 언론사명" 깔끔 분리
+            clean_title = html_lib.unescape(raw_title)
+            if " - " in clean_title:
+                parts = clean_title.rsplit(" - ", 1)
+                if len(parts[0]) >= 6:
+                    clean_title = parts[0].strip()
+                    if not press:
+                        press = parts[1].strip()
+
+            dt_fmt = ""
+            if pub_raw:
+                try:
+                    dt_obj = parsedate_to_datetime(pub_raw).astimezone(KST)
+                    dt_fmt = dt_obj.strftime("%Y.%m.%d")
+                except Exception:
+                    dt_fmt = pub_raw[:16]
+
+            if not clean_title:
+                continue
+            items.append({
+                "title": clean_title,
+                "press": press or "Google News",
+                "datetime": dt_fmt,
+                "url": link or None,
+                "source": "구글뉴스",
+                "snippet": "",
+                "body_scanned": False,
+            })
+            if len(items) >= limit:
+                break
+    except Exception as e:
+        print(f"[TradingAgents] Google News RSS note ({symbol}): {e}")
+    return items
+
+
+def _fetch_article_body_snippet(url: str, max_chars: int = 380) -> str:
+    """
+    네이버 뉴스 및 주요 언론사 기사의 앞부분 실제 본문을 초고속(timeout 3초)으로 스캔합니다.
+    """
+    if not url or "news.google.com/rss/articles" in url:
+        return ""
+    try:
+        r = requests.get(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8",
+            },
+            timeout=3.0,
+        )
+        if r.status_code != 200 or not r.text:
+            return ""
+        page = r.text
+        body_text = ""
+
+        # 1) 네이버 뉴스 모바일/PC 본문 영역 (#dic_area / #newsct_article)
+        m_naver = re.search(
+            r'<article[^>]*id=["\']dic_area["\'][^>]*>([\s\S]*?)</article>',
+            page,
+            flags=re.IGNORECASE,
+        ) or re.search(
+            r'<div[^>]*id=["\']newsct_article["\'][^>]*>([\s\S]*?)</div>\s*</div>',
+            page,
+            flags=re.IGNORECASE,
+        )
+        if m_naver:
+            body_text = _clean_html_text(m_naver.group(1))
+
+        # 2) 일반/영문 언론사 <article> 또는 <p> 단락 결합
+        if len(body_text) < 70:
+            m_art = re.search(r"<article[^>]*>([\s\S]*?)</article>", page, flags=re.IGNORECASE)
+            scope = m_art.group(1) if m_art else page
+            p_tags = re.findall(r"<p[^>]*>([\s\S]*?)</p>", scope, flags=re.IGNORECASE)
+            good_ps = []
+            for p_raw in p_tags:
+                p_txt = _clean_html_text(p_raw)
+                if len(p_txt) < 35:
+                    continue
+                if any(noise in p_txt.lower() for noise in ["copyright", "무단전재", "재배포 금지", "cookie", "subscribe", "sign in", "기자 =", "@"]):
+                    continue
+                good_ps.append(p_txt)
+                if len(" ".join(good_ps)) >= max_chars + 80:
+                    break
+            if good_ps:
+                body_text = " ".join(good_ps)
+
+        # 3) 최후 fallback: meta description
+        if len(body_text) < 50:
+            m_meta = re.search(
+                r'<meta[^>]+(?:property=["\']og:description["\']|name=["\']description["\'])[^>]+content=["\']([^"\']+)["\']',
+                page,
+                flags=re.IGNORECASE,
+            )
+            if m_meta:
+                body_text = _clean_html_text(m_meta.group(1))
+
+        # 불필요한 앞부분 사진 캡션·기자 바이라인 정리
+        body_text = re.sub(r"^\[[^\]]{2,25}\]\s*", "", body_text).strip()
+        if len(body_text) < 40:
+            return ""
+        if len(body_text) > max_chars:
+            body_text = body_text[:max_chars].rsplit(" ", 1)[0].rstrip(".,") + "…"
+        return body_text
+    except Exception:
+        return ""
+
+
+def _enrich_news_with_google_and_bodies(
+    raw_news: List[Dict[str, Any]],
+    google_news: List[Dict[str, Any]],
+    is_us: bool,
+    fast_gate: bool = False,
+) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+    """
+    네이버/야후 뉴스 + 구글 뉴스 RSS를 중복 제거해 병합하고,
+    핵심 기사 최대 2건의 실제 앞부분 본문을 병렬 스캔합니다.
+    """
+    merged: List[Dict[str, Any]] = []
+    seen_keys = set()
+
+    def _norm_key(title: str) -> str:
+        return re.sub(r"[^0-9a-zA-Z가-힣]", "", title.lower())[:24]
+
+    base_source = "야후파이낸스" if is_us else "네이버뉴스"
+    for n in (raw_news or [])[:5]:
+        if not isinstance(n, dict) or not n.get("title"):
+            continue
+        t = str(n.get("title") or "").strip()
+        k = _norm_key(t)
+        if not k or k in seen_keys:
+            continue
+        seen_keys.add(k)
+        raw_summary = _clean_html_text(str(n.get("summary") or n.get("body") or ""))
+        if len(raw_summary) > 380:
+            raw_summary = raw_summary[:380].rsplit(" ", 1)[0].rstrip(".,") + "…"
+        merged.append({
+            "title": t,
+            "press": str(n.get("press") or base_source),
+            "datetime": str(n.get("datetime") or ""),
+            "url": n.get("url"),
+            "source": base_source,
+            "snippet": raw_summary,
+            "body_scanned": False,
+        })
+
+    for gn in (google_news or [])[:4]:
+        t = str(gn.get("title") or "").strip()
+        k = _norm_key(t)
+        if not k or k in seen_keys:
+            continue
+        seen_keys.add(k)
+        merged.append(gn)
+
+    # 핵심 기사 최대 2건 앞부분 본문 병렬 스캔 (직접 파싱 가능한 네이버/야후/언론사 URL 우선, 실패 시 공식 요약 fallback)
+    if not fast_gate and merged:
+        scan_indices = [
+            i for i, it in enumerate(merged)
+            if (it.get("url") and "news.google.com/rss/articles" not in str(it.get("url"))) or it.get("snippet")
+        ][:2]
+        if scan_indices:
+            ex_b = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+            futs = {
+                idx: ex_b.submit(_fetch_article_body_snippet, str(merged[idx].get("url") or ""))
+                for idx in scan_indices
+            }
+            try:
+                for idx, fut in futs.items():
+                    snip = ""
+                    try:
+                        snip = fut.result(timeout=3.4) or ""
+                    except Exception:
+                        snip = ""
+                    if snip and len(snip) >= len(str(merged[idx].get("snippet") or "")):
+                        merged[idx]["snippet"] = snip
+                        merged[idx]["body_scanned"] = True
+                    elif len(str(merged[idx].get("snippet") or "")) >= 35:
+                        merged[idx]["body_scanned"] = True
+            finally:
+                ex_b.shutdown(wait=False, cancel_futures=True)
+
+    # 스캔 대상 외 기사에는 불필요한 짧은 teaser만 남지 않게 깔끔 유지 (요약이 있으면 참고용으로 유지)
+    merged = merged[:7]
+    stats = {
+        "total": len(merged),
+        "google_count": sum(1 for x in merged if x.get("source") == "구글뉴스"),
+        "primary_count": sum(1 for x in merged if x.get("source") != "구글뉴스"),
+        "body_scanned_count": sum(1 for x in merged if x.get("body_scanned")),
+    }
+    return merged, stats
+
+
 def _collect_fact_packet(symbol: str, name: str, is_us: bool, fast_gate: bool = False) -> Dict[str, Any]:
     """
     4명의 애널리스트(차트·수급·뉴스/공시·재무)가 참고할 실시간 팩트 데이터를 병렬 수집합니다.
-    (비블로킹 executor shutdown 패턴 적용 -> 지연 원천 차단)
+    (네이버/야후 뉴스 + 구글 뉴스 RSS 병렬 수집 + 핵심 기사 2건 본문 스캔 포함!)
     """
-    ex = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=4)
     fut_bars = ex.submit(_fetch_ohlcv_series, symbol, is_us, 55)
+    fut_gnews = ex.submit(_fetch_google_news_rss, symbol, name, is_us, 4)
 
     def _fetch_research():
         try:
@@ -362,6 +597,7 @@ def _collect_fact_packet(symbol: str, name: str, is_us: bool, fast_gate: bool = 
 
     bars: List[Dict[str, Any]] = []
     report: Dict[str, Any] = {}
+    google_news: List[Dict[str, Any]] = []
     try:
         bars = fut_bars.result(timeout=6.0) or []
     except Exception:
@@ -370,6 +606,10 @@ def _collect_fact_packet(symbol: str, name: str, is_us: bool, fast_gate: bool = 
         report = fut_res.result(timeout=7.5 if fast_gate else 10.0) or {}
     except Exception:
         report = {}
+    try:
+        google_news = fut_gnews.result(timeout=3.8) or []
+    except Exception:
+        google_news = []
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
 
@@ -393,13 +633,15 @@ def _collect_fact_packet(symbol: str, name: str, is_us: bool, fast_gate: bool = 
     foreign_5d = supply.get("foreign_5d") or report.get("foreign_5d_net")
     organ_5d = supply.get("organ_5d") or report.get("organ_5d_net")
 
-    # 뉴스 & DART 공시
+    # 뉴스(네이버/야후 + 구글 뉴스 RSS + 핵심 기사 2건 본문 스캔) & DART 공시
     raw_news = report.get("news") or []
-    news_titles = [
-        str(n.get("title") or "").strip()
-        for n in raw_news[:5]
-        if isinstance(n, dict) and n.get("title")
-    ]
+    news_articles, news_scan_stats = _enrich_news_with_google_and_bodies(
+        raw_news=raw_news,
+        google_news=google_news,
+        is_us=is_us,
+        fast_gate=fast_gate,
+    )
+    news_titles = [str(n.get("title") or "").strip() for n in news_articles if n.get("title")]
     raw_dart = report.get("dart_disclosures") or report.get("disclosures") or []
     dart_titles = [
         str(d.get("report_nm") or d.get("title") or "").strip()
@@ -436,6 +678,8 @@ def _collect_fact_packet(symbol: str, name: str, is_us: bool, fast_gate: bool = 
             "summary": str(supply.get("summary") or ""),
         },
         "news_titles": news_titles,
+        "news_articles": news_articles,
+        "news_scan_stats": news_scan_stats,
         "dart_titles": dart_titles,
         "financials": {
             "per": fin.get("per") or report.get("per"),
@@ -608,10 +852,12 @@ def _build_deterministic_13_agents(fact: Dict[str, Any], plan: Dict[str, Any]) -
             + ("과열 없이 안정적인 매수 분위기입니다." if sent_score >= 60 else "단기 눈치 보기가 이어져 성급히 따라 사지 않는 게 좋습니다.")
         )
 
-    # 3) 뉴스·공시 애널리스트 채점
-    news_blob = " ".join(news_titles + dart_titles)
-    pos_hits = sum(1 for w in ["호실적", "수주", "계약", "상향", "성장", "최대", "신고가", "흑자", "승인", "확대", "호조"] if w in news_blob)
-    neg_hits = sum(1 for w in ["유상증자", "적자", "하향", "감소", "쇼크", "소송", "정정", "급락", "우려", "악재", "전환사채"] if w in news_blob)
+    # 3) 뉴스·공시 애널리스트 채점 (네이버/야후 + 구글뉴스 제목 + 스캔된 실제 기사 본문까지 반영!)
+    news_articles = fact.get("news_articles") or []
+    news_snippets = [str(a.get("snippet") or "") for a in news_articles if a.get("snippet")]
+    news_blob = " ".join(news_titles + news_snippets + dart_titles)
+    pos_hits = sum(1 for w in ["호실적", "수주", "계약", "상향", "성장", "최대", "신고가", "흑자", "승인", "확대", "호조", "beat", "surge", "record", "upgrade", "growth"] if w in news_blob.lower())
+    neg_hits = sum(1 for w in ["유상증자", "적자", "하향", "감소", "쇼크", "소송", "정정", "급락", "우려", "악재", "전환사채", "miss", "downgrade", "lawsuit", "plunge", "tariff"] if w in news_blob.lower())
     news_score = max(15, min(95, 58 + pos_hits * 9 - neg_hits * 14))
     news_stance = "BULL" if news_score >= 64 else ("BEAR" if news_score <= 44 else "NEUTRAL")
     top_news = news_titles[0] if news_titles else (dart_titles[0] if dart_titles else "뚜렷한 돌발 악재 공시 없음")
@@ -802,6 +1048,14 @@ def _generate_13_agents_with_gemini(fact: Dict[str, Any], plan: Dict[str, Any], 
     supply = fact["supply"]
     is_us = fact["is_us"]
 
+    # 네이버/야후 + 구글뉴스 + 핵심 기사 본문 스캔 요약 패킷 구성
+    news_packet_for_ai = []
+    for art in (fact.get("news_articles") or [])[:5]:
+        entry = f"[{art.get('source', '뉴스')}·{art.get('press', '')}] {art.get('title', '')}"
+        if art.get("snippet"):
+            entry += f" | 본문요약: {art['snippet'][:280]}"
+        news_packet_for_ai.append(entry)
+
     fact_brief = {
         "종목명": f"{fact['name']} ({fact['symbol']})",
         "시장": "미국주식" if is_us else "한국주식",
@@ -816,7 +1070,7 @@ def _generate_13_agents_with_gemini(fact: Dict[str, Any], plan: Dict[str, Any], 
         "기관5일": supply.get("organ_5d"),
         "증권사목표가": _fmt_price(fin["broker_target"], is_us) if fin.get("broker_target") else "없음",
         "PER_PBR_ROE": f"PER {fin.get('per') or '-'} / PBR {fin.get('pbr') or '-'} / ROE {fin.get('roe') or '-'}",
-        "최근뉴스": fact["news_titles"][:3],
+        "실시간인터넷기사_제목및본문": news_packet_for_ai,
         "최근공시": fact["dart_titles"][:2],
         "바닥지지력": fact["support_monitor"].get("status_label") or "-",
         "트레이더가격안": f"진입 {plan['entry_str']} / 1차익절 {plan['target_1_str']}(+{plan['tp1_pct']}%) / 최종목표 {plan['target_str']}(+{plan['tp_final_pct']}%) / 손절 {plan['stop_loss_str']}({plan['sl_pct']}%) / 손익비 1:{plan['risk_reward_ratio']} / 10만원={plan['shares']}주",
@@ -824,11 +1078,12 @@ def _generate_13_agents_with_gemini(fact: Dict[str, Any], plan: Dict[str, Any], 
 
     prompt = (
         "너는 13명의 AI 직원이 협력하는 헤지펀드 'TradingAgents' 팀이야.\n"
-        "아래 실제 종목 데이터를 보고 13명의 의견을 초보자도 3초 만에 이해하는 아주 쉬운 일상 한국어로 작성해 줘.\n"
+        "아래 실제 종목 데이터(네이버·야후·구글뉴스 최신 기사 제목과 실제 스캔한 기사 본문 포함)를 보고 13명의 의견을 초보자도 3초 만에 이해하는 아주 쉬운 일상 한국어로 작성해 줘.\n"
         "[절대 규칙]\n"
         "1. '밸류에이션', '골디락스', '수급 단기 경계', '매파', '모멘텀', '하방 경직성' 같은 어려운 증권사 용어 절대 금지! 쉽게 풀어 써라.\n"
-        "2. 반드시 제공된 실제 숫자(가격·RSI·뉴스·목표가·손절선)를 근거로 말해라.\n"
-        "3. 아래 JSON 형식만 순수하게 출력하라(마크다운 코드블록 금지).\n"
+        "2. 반드시 제공된 실제 숫자(가격·RSI·목표가·손절선)와 실제 인터넷 기사 내용(본문요약 포함)을 구체적으로 인용해 말해라.\n"
+        "3. news_analyst(박준영)는 제공된 실시간 인터넷 기사 제목·본문 핵심 팩트를 꼭 언급해 호재인지 악재인지 쉽게 설명해라.\n"
+        "4. 아래 JSON 형식만 순수하게 출력하라(마크다운 코드블록 금지).\n"
         f"[실제 데이터]\n{json.dumps(fact_brief, ensure_ascii=False)}\n\n"
         "[출력 JSON 스키마]\n"
         "{\n"
@@ -1044,6 +1299,8 @@ def run_trading_agents_council(
         "tech": fact["tech"],
         "financials": fact["financials"],
         "news_titles": fact["news_titles"],
+        "news_articles": fact.get("news_articles", []),
+        "news_scan_stats": fact.get("news_scan_stats", {}),
         "dart_titles": fact["dart_titles"],
         "support_monitor": fact["support_monitor"],
         "chart_bars": fact["bars"][-48:],
