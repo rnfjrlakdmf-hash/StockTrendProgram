@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause, Volume2 } from 'lucide-react';
+import { Play, Pause, Terminal } from 'lucide-react';
 
 export interface OfficeAgentSummary {
     id: string;
@@ -14,16 +14,26 @@ export interface OfficeAgentSummary {
     tone?: 'bull' | 'bear' | 'neutral';
 }
 
+export interface OfficeConsoleLog {
+    category: 'all' | 'debate' | 'risk';
+    title: string;
+    body: string;
+    tone?: 'bull' | 'bear' | 'neutral' | 'gold';
+}
+
 interface TradingOfficeAnimationProps {
     isAnalyzing: boolean;
     activeStage: number; // 0(대기), 1(애널리스트), 2(토론), 3(트레이더/리스크), 4(PM결재/집행)
     stockLabel?: string;
+    priceLabel?: string;
     pmDecision?: 'BUY' | 'HOLD' | 'SELL' | null;
     pmConfidence?: number;
     entryLabel?: string;
     targetLabel?: string;
     stopLabel?: string;
+    rrRatio?: number;
     agentSummaries?: OfficeAgentSummary[];
+    consoleLogs?: OfficeConsoleLog[];
     onSelectAgent?: (agentId: string, stage: 1 | 2 | 3 | 4) => void;
 }
 
@@ -34,56 +44,70 @@ interface CharacterDef {
     stage: 1 | 2 | 3 | 4;
     shirt: string;
     hair: string;
-    accent: string;
+    pants: string;
+    glasses?: boolean;
     homeX: number;
     homeY: number;
+    room: 'analysts' | 'debate' | 'risk' | 'pm' | 'trading';
     idleSpeech: string[];
 }
 
-// 920 x 440 가상 좌표계 기준 13인 헤지펀드 회사 평면도 배치
-const W = 920;
-const H = 440;
+// 760 x 470 우드 마루 픽셀 오피스 좌표계 (사진 속 5개 방 구성 재현!)
+// [좌상단] 애널리스트 팀 (4인) | [중앙상단] 리서치 토론 회의실 (3인) | [우측] 트레이딩 본부 & 집행 (2인)
+// [좌하단] PM 최종 결재실 (1인) | [중앙하단] 리스크 위원회 (3인)      | (우측 전체 높이에 트레이딩 본부)
+const W = 760;
+const H = 470;
+
+// 방별 문(Doorway) 좌표 — 캐릭터가 벽을 뚫지 않고 문을 통과해 걸어감!
+const DOORS = {
+    analystsToDebate: { x: 256, y: 142 },
+    analystsToPm: { x: 132, y: 312 },
+    debateToRisk: { x: 392, y: 274 },
+    debateToTrading: { x: 528, y: 142 },
+    riskToPm: { x: 256, y: 392 },
+    riskToTrading: { x: 528, y: 372 },
+};
 
 const CHARACTERS: CharacterDef[] = [
-    // [구역 1 · 좌상단] 애널리스트 4인
-    { id: 'chart_analyst', name: '민재현', shortRole: '차트', stage: 1, shirt: '#38bdf8', hair: '#1e293b', accent: '#7dd3fc', homeX: 88, homeY: 112, idleSpeech: ['20일선 체크!', '캔들 패턴 분석중'] },
-    { id: 'sentiment_analyst', name: '이수진', shortRole: '수급', stage: 1, shirt: '#22d3ee', hair: '#451a03', accent: '#67e8f9', homeX: 192, homeY: 112, idleSpeech: ['외국인 매수 감시', '거래량 체크 중'] },
-    { id: 'news_analyst', name: '박준영', shortRole: '뉴스', stage: 1, shirt: '#60a5fa', hair: '#0f172a', accent: '#93c5fd', homeX: 88, homeY: 190, idleSpeech: ['DART 공시 확인!', '미국 뉴스 속보!'] },
-    { id: 'fundamental_analyst', name: '한소연', shortRole: '재무', stage: 1, shirt: '#818cf8', hair: '#3b0764', accent: '#a5b4fc', homeX: 192, homeY: 190, idleSpeech: ['실적·목표가 점검', '영업이익 확인!'] },
+    // [방 1 · 좌상단] 애널리스트 팀 (4인)
+    { id: 'chart_analyst', name: '민재현', shortRole: '차트', stage: 1, shirt: '#3b82f6', hair: '#27272a', pants: '#1e293b', glasses: true, homeX: 84, homeY: 112, room: 'analysts', idleSpeech: ['20일선 체크!', '캔들 지지 확인'] },
+    { id: 'sentiment_analyst', name: '이수진', shortRole: '수급', stage: 1, shirt: '#06b6d4', hair: '#713f12', pants: '#1e293b', homeX: 186, homeY: 112, room: 'analysts', idleSpeech: ['외국인 매수 감시', '거래량 체크 중'] },
+    { id: 'news_analyst', name: '박준영', shortRole: '뉴스', stage: 1, shirt: '#6366f1', hair: '#18181b', pants: '#1f2937', homeX: 84, homeY: 224, room: 'analysts', idleSpeech: ['공시 이상 무!', '뉴스 속보 체크'] },
+    { id: 'fundamental_analyst', name: '한소연', shortRole: '재무', stage: 1, shirt: '#8b5cf6', hair: '#4a044e', pants: '#1f2937', glasses: true, homeX: 186, homeY: 224, room: 'analysts', idleSpeech: ['목표가 여유 OK', '실적 턴어라운드!'] },
 
-    // [구역 2 · 중앙 상단] 리서치 끝장토론 3인 (매수파 vs 매도파 + 팀장)
-    { id: 'bull_researcher', name: '강태훈', shortRole: '매수파', stage: 2, shirt: '#10b981', hair: '#1e293b', accent: '#6ee7b7', homeX: 392, homeY: 148, idleSpeech: ['기회 놓치면 손해!', '상승 근거 찾는 중'] },
-    { id: 'bear_researcher', name: '윤지민', shortRole: '매도파', stage: 2, shirt: '#f43f5e', hair: '#4c0519', accent: '#fda4af', homeX: 528, homeY: 148, idleSpeech: ['함정부터 찾자!', '고점 위험 체크'] },
-    { id: 'research_manager', name: '오승우', shortRole: '팀장', stage: 2, shirt: '#a855f7', hair: '#1e1b4b', accent: '#d8b4fe', homeX: 460, homeY: 96, idleSpeech: ['양쪽 의견 정리중', '공정하게 판정!'] },
+    // [방 2 · 중앙상단] 리서치 토론 회의실 (3인: 매수파 vs 매도파 + 팀장)
+    { id: 'bull_researcher', name: '강태훈', shortRole: '매수파', stage: 2, shirt: '#10b981', hair: '#1e293b', pants: '#14532d', homeX: 318, homeY: 162, room: 'debate', idleSpeech: ['지금이 매수 기회!', '상승 근거 탄탄'] },
+    { id: 'bear_researcher', name: '윤지민', shortRole: '매도파', stage: 2, shirt: '#f43f5e', hair: '#4c0519', pants: '#3f1d2e', homeX: 466, homeY: 162, room: 'debate', idleSpeech: ['함정부터 찾자!', '고점 조심해야 함'] },
+    { id: 'research_manager', name: '오승우', shortRole: '팀장', stage: 2, shirt: '#a855f7', hair: '#1e1b4b', pants: '#1e1b4b', glasses: true, homeX: 392, homeY: 96, room: 'debate', idleSpeech: ['양측 의견 정리!', '공정하게 판정'] },
 
-    // [구역 3 · 우상단] 트레이더 + 리스크 위원회 3인
-    { id: 'trader', name: '최도윤', shortRole: '트레이더', stage: 3, shirt: '#f59e0b', hair: '#1c1917', accent: '#fcd34d', homeX: 694, homeY: 112, idleSpeech: ['진입·손절 계산!', '호가창 집중!'] },
-    { id: 'risk_aggressive', name: '정민수', shortRole: '공격파', stage: 3, shirt: '#fb923c', hair: '#431407', accent: '#fdba74', homeX: 816, homeY: 108, idleSpeech: ['손익비 좋으면 고!', '과감하게 검토'] },
-    { id: 'risk_neutral', name: '김하늘', shortRole: '중립파', stage: 3, shirt: '#eab308', hair: '#3f3f46', accent: '#fde047', homeX: 694, homeY: 192, idleSpeech: ['분할 매수가 안전', '균형 맞추는 중'] },
-    { id: 'risk_conservative', name: '서유진', shortRole: '보수파', stage: 3, shirt: '#ef4444', hair: '#1e293b', accent: '#fca5a5', homeX: 816, homeY: 192, idleSpeech: ['원금 보호 1순위!', '손절선 꼭 체크'] },
+    // [방 3 · 중앙하단] 리스크 위원회 (3인: 공격·중립·보수)
+    { id: 'risk_aggressive', name: '정민수', shortRole: '공격파', stage: 3, shirt: '#f97316', hair: '#431407', pants: '#292524', homeX: 306, homeY: 382, room: 'risk', idleSpeech: ['손익비 좋으면 고!', '기회 놓치지 말자'] },
+    { id: 'risk_neutral', name: '김하늘', shortRole: '중립파', stage: 3, shirt: '#eab308', hair: '#27272a', pants: '#1f2937', homeX: 392, homeY: 382, room: 'risk', idleSpeech: ['나눠 사기가 정답', '균형 맞추는 중'] },
+    { id: 'risk_conservative', name: '서유진', shortRole: '보수파', stage: 3, shirt: '#ef4444', hair: '#18181b', pants: '#1e293b', glasses: true, homeX: 478, homeY: 382, room: 'risk', idleSpeech: ['원금 보호 1순위!', '손절선 꼭 지켜요'] },
 
-    // [구역 4 · 하단 VIP 룸] PM 최종 결재자 + 자동매매 집행 엔진
-    { id: 'portfolio_manager', name: '권혁진', shortRole: 'PM실장', stage: 4, shirt: '#fbbf24', hair: '#0f172a', accent: '#fef08a', homeX: 425, homeY: 344, idleSpeech: ['최종 결재 대기', '대표님 수익 최우선'] },
-    { id: 'execution_engine', name: '집행봇', shortRole: '자동매매', stage: 4, shirt: '#34d399', hair: '#064e3b', accent: '#6ee7b7', homeX: 742, homeY: 344, idleSpeech: ['45초 감시 정상', '주문 서버 대기중'] },
+    // [방 4 · 좌하단] PM 대표실 (최종 결재)
+    { id: 'portfolio_manager', name: '권혁진', shortRole: 'PM실장', stage: 4, shirt: '#f59e0b', hair: '#0f172a', pants: '#1e293b', glasses: true, homeX: 132, homeY: 392, room: 'pm', idleSpeech: ['최종 결재 대기', '대표님 수익 최우선'] },
+
+    // [방 5 · 우측] 트레이딩 본부 & 자동매매 집행 (2인)
+    { id: 'trader', name: '최도윤', shortRole: '트레이더', stage: 3, shirt: '#0ea5e9', hair: '#1c1917', pants: '#0f172a', homeX: 604, homeY: 162, room: 'trading', idleSpeech: ['진입·손절 계산!', '호가창 집중 감시'] },
+    { id: 'execution_engine', name: '집행봇', shortRole: '자동매매', stage: 4, shirt: '#10b981', hair: '#064e3b', pants: '#022c22', homeX: 650, homeY: 386, room: 'trading', idleSpeech: ['45초 감시 정상!', '주문 서버 대기중'] },
 ];
 
 interface RuntimeChar {
     def: CharacterDef;
     x: number;
     y: number;
-    targetX: number;
-    targetY: number;
+    waypoints: { x: number; y: number }[];
     carryingDoc: boolean;
     docColor: string;
     speech: string;
-    speechColor: string;
-    voteBadge: string;
+    speechTone: 'normal' | 'bull' | 'bear' | 'gold';
     walkPhase: number;
-    facing: number; // 1 right, -1 left
+    facing: number;
     idleTimer: number;
 }
 
-interface PacketAnim {
+interface FlyDoc {
     fromX: number;
     fromY: number;
     toX: number;
@@ -93,41 +117,55 @@ interface PacketAnim {
     label: string;
 }
 
-function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
+function drawPixelRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, fill: string, stroke?: string, lw = 1) {
+    ctx.fillStyle = fill;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lw;
+        ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w) - 1, Math.round(h) - 1);
+    }
 }
 
 export default function TradingOfficeAnimation({
     isAnalyzing,
     activeStage,
     stockLabel = '',
+    priceLabel = '',
     pmDecision = null,
     pmConfidence = 0,
     entryLabel = '',
     targetLabel = '',
     stopLabel = '',
+    rrRatio = 0,
     agentSummaries = [],
+    consoleLogs = [],
     onSelectAgent,
 }: TradingOfficeAnimationProps) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const [replayStage, setReplayStage] = useState<number>(0); // 0이면 리플레이 아님, 1~4 리플레이 중
+    const [replayStage, setReplayStage] = useState<number>(0);
     const [isPaused, setIsPaused] = useState<boolean>(false);
     const [hoveredAgent, setHoveredAgent] = useState<string | null>(null);
-    const [liveCaption, setLiveCaption] = useState<string>('🏢 AI 직원 13명이 각 부서에서 실시간 시장을 감시 중입니다. 종목을 맡기면 회의실로 모여 토론하고 결재합니다!');
+    const [consoleTab, setConsoleTab] = useState<'all' | 'debate' | 'risk'>('all');
+    const [clockStr, setClockStr] = useState<string>('');
 
     const effectiveStage = isAnalyzing ? Math.max(1, activeStage) : replayStage;
 
-    // 외부 props를 ref로 동기화 (60fps 애니메이션 루프 재시작 없이 즉시 반영)
+    // 실시간 시계 (KST)
+    useEffect(() => {
+        const tick = () => {
+            const now = new Date();
+            const kst = new Date(now.getTime() + (now.getTimezoneOffset() + 540) * 60000);
+            const hh = String(kst.getHours()).padStart(2, '0');
+            const mm = String(kst.getMinutes()).padStart(2, '0');
+            const ss = String(kst.getSeconds()).padStart(2, '0');
+            setClockStr(`KST ${hh}:${mm}:${ss}`);
+        };
+        tick();
+        const id = setInterval(tick, 1000);
+        return () => clearInterval(id);
+    }, []);
+
     const stateRef = useRef({
         effectiveStage: 0,
         isAnalyzing: false,
@@ -138,6 +176,7 @@ export default function TradingOfficeAnimation({
         entryLabel: '',
         targetLabel: '',
         stopLabel: '',
+        rrRatio: 0,
         summariesMap: {} as Record<string, OfficeAgentSummary>,
         hoveredId: null as string | null,
     });
@@ -157,40 +196,12 @@ export default function TradingOfficeAnimation({
             entryLabel,
             targetLabel,
             stopLabel,
+            rrRatio,
             summariesMap: map,
             hoveredId: hoveredAgent,
         };
-    }, [effectiveStage, isAnalyzing, isPaused, pmDecision, pmConfidence, stockLabel, entryLabel, targetLabel, stopLabel, agentSummaries, hoveredAgent]);
+    }, [effectiveStage, isAnalyzing, isPaused, pmDecision, pmConfidence, stockLabel, entryLabel, targetLabel, stopLabel, rrRatio, agentSummaries, hoveredAgent]);
 
-    // 단계 변경 시 라이브 중계 자막 업데이트
-    useEffect(() => {
-        const st = stockLabel || '대상 종목';
-        if (effectiveStage === 1) {
-            setLiveCaption(`📊 [1단계] 애널리스트 4인이 [${st}] 차트·수급·뉴스·재무 보고서를 작성해 중앙 회의실로 걸어가는 중!`);
-        } else if (effectiveStage === 2) {
-            setLiveCaption(`⚔️ [2단계] 중앙 회의실 집합! 매수파 강태훈 vs 매도파 윤지민이 정면 반박 토론을 벌이고 오승우 팀장이 심판 중!`);
-        } else if (effectiveStage === 3) {
-            setLiveCaption(`🛡️ [3단계] 최도윤 트레이더가 진입·목표·손절 가격표를 들고 리스크 위원회 3인(공격·중립·보수)의 투표를 받는 중!`);
-        } else if (effectiveStage === 4) {
-            const decTxt =
-                pmDecision === 'BUY'
-                    ? `🟢 PM 권혁진 실장 최종 매수 승인 (${pmConfidence}점)! 자동매매 집행 서버로 결재 서류 전송 완료!`
-                    : pmDecision === 'SELL'
-                    ? `🔴 PM 권혁진 실장 매수 거절 (${pmConfidence}점)! 위험 경보 발령 · 자동매수 차단!`
-                    : pmDecision === 'HOLD'
-                    ? `🟡 PM 권혁진 실장 관망 보류 (${pmConfidence}점)! 바닥 확인 전까지 현금 보호 대기!`
-                    : `👔 [4단계] PM 권혁진 실장이 모든 보고서를 최종 검토하고 결재 도장을 찍는 중!`;
-            setLiveCaption(decTxt);
-        } else if (pmDecision && stockLabel) {
-            setLiveCaption(
-                `✅ [${st}] 13인 헤지펀드 회의 완료 (${pmDecision === 'BUY' ? '🟢 매수 승인' : pmDecision === 'SELL' ? '🔴 매수 거절' : '🟡 관망 보류'} · ${pmConfidence}점) — 직원 클릭 시 발언 보기 · [▶️ 리플레이]로 이동 장면 다시 감상!`
-            );
-        } else {
-            setLiveCaption('🏢 AI 직원 13명이 각 부서에서 실시간 시장을 감시 중입니다. 종목을 맡기면 회의실로 모여 토론하고 결재합니다!');
-        }
-    }, [effectiveStage, stockLabel, pmDecision, pmConfidence]);
-
-    // 리플레이 버튼 핸들러 (1단계 -> 2단계 -> 3단계 -> 4단계 10초 영화처럼 재생!)
     const startReplay = () => {
         setIsPaused(false);
         setReplayStage(1);
@@ -198,41 +209,35 @@ export default function TradingOfficeAnimation({
 
     useEffect(() => {
         if (replayStage === 0) return;
-        const durations: Record<number, number> = { 1: 2600, 2: 2800, 3: 2600, 4: 3400 };
+        const durations: Record<number, number> = { 1: 2800, 2: 2800, 3: 2800, 4: 3600 };
         const timer = setTimeout(() => {
-            if (replayStage < 4) {
-                setReplayStage((s) => s + 1);
-            } else {
-                setReplayStage(0);
-            }
-        }, durations[replayStage] || 2500);
+            if (replayStage < 4) setReplayStage((s) => s + 1);
+            else setReplayStage(0);
+        }, durations[replayStage] || 2600);
         return () => clearTimeout(timer);
     }, [replayStage]);
 
-    // 13인 캐릭터 런타임 상태 ref
     const charsRef = useRef<RuntimeChar[]>(
         CHARACTERS.map((def, idx) => ({
             def,
             x: def.homeX,
             y: def.homeY,
-            targetX: def.homeX,
-            targetY: def.homeY,
+            waypoints: [],
             carryingDoc: false,
             docColor: '#38bdf8',
             speech: '',
-            speechColor: '#ffffff',
-            voteBadge: '',
+            speechTone: 'normal',
             walkPhase: idx * 0.7,
             facing: 1,
-            idleTimer: 1.5 + (idx % 5) * 1.2,
+            idleTimer: 1.4 + (idx % 5) * 1.1,
         }))
     );
 
-    const packetsRef = useRef<PacketAnim[]>([]);
+    const docsRef = useRef<FlyDoc[]>([]);
     const prevStageRef = useRef<number>(0);
-    const stampAnimRef = useRef<number>(0);
+    const stampPopRef = useRef<number>(0);
 
-    // 60fps 메인 Canvas 렌더 루프
+    // 60fps 픽셀 트레이딩 오피스 렌더 루프
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas) return;
@@ -242,123 +247,105 @@ export default function TradingOfficeAnimation({
         let rafId = 0;
         let lastTime = performance.now();
 
-        const updateTargetsForStage = (stage: number, prevStage: number) => {
-            const chars = charsRef.current;
+        const setStagePaths = (stage: number, prevStage: number) => {
             const sMap = stateRef.current.summariesMap;
             const pmDec = stateRef.current.pmDecision;
 
-            // 단계 전환 시 날아가는 결재 패킷 생성
             if (stage !== prevStage && stage > 0) {
                 if (stage === 2) {
-                    packetsRef.current.push({ fromX: 220, fromY: 150, toX: 460, toY: 150, progress: 0, color: '#38bdf8', label: '4인 분석서' });
+                    docsRef.current.push({ fromX: 215, fromY: 142, toX: 392, toY: 152, progress: 0, color: '#38bdf8', label: '4인 분석서' });
                 } else if (stage === 3) {
-                    packetsRef.current.push({ fromX: 520, fromY: 150, toX: 700, toY: 145, progress: 0, color: '#a855f7', label: '토론 판결서' });
+                    docsRef.current.push({ fromX: 460, fromY: 155, toX: 595, toY: 162, progress: 0, color: '#a855f7', label: '토론 판결서' });
                 } else if (stage === 4) {
-                    packetsRef.current.push({ fromX: 740, fromY: 200, toX: 430, toY: 335, progress: 0, color: '#f59e0b', label: '리스크 심사서' });
-                    stampAnimRef.current = 1.0;
+                    docsRef.current.push({ fromX: 392, fromY: 382, toX: 132, toY: 392, progress: 0, color: '#f59e0b', label: '최종 보고서' });
+                    stampPopRef.current = 1.0;
                     if (pmDec === 'BUY') {
                         setTimeout(() => {
-                            packetsRef.current.push({ fromX: 465, fromY: 344, toX: 735, toY: 344, progress: 0, color: '#10b981', label: '⚡ 매수 승인!' });
+                            docsRef.current.push({ fromX: 160, fromY: 392, toX: 650, toY: 386, progress: 0, color: '#10b981', label: '⚡ 매수 승인!' });
                         }, 650);
                     }
                 }
             }
 
-            chars.forEach((c) => {
+            charsRef.current.forEach((c) => {
                 const sum = sMap[c.def.id];
                 c.carryingDoc = false;
-                c.voteBadge = '';
+                c.speechTone = 'normal';
 
                 if (stage === 1) {
-                    // 1단계: 애널리스트 4명이 중앙 회의실 입구로 서류 들고 이동!
-                    if (c.def.stage === 1) {
-                        const offsets: Record<string, [number, number]> = {
-                            chart_analyst: [320, 118],
-                            sentiment_analyst: [320, 152],
-                            news_analyst: [320, 186],
-                            fundamental_analyst: [358, 206],
-                        };
-                        const [tx, ty] = offsets[c.def.id] || [c.def.homeX, c.def.homeY];
-                        c.targetX = tx;
-                        c.targetY = ty;
+                    // 1단계: 애널리스트 4명 중 차트·수급 담당이 문을 통해 중앙 회의실로 서류 배달, 뉴스·재무는 자리에서 보고서 완성!
+                    if (c.def.id === 'chart_analyst') {
+                        c.waypoints = [DOORS.analystsToDebate, { x: 296, y: 126 }];
                         c.carryingDoc = true;
                         c.docColor = '#38bdf8';
-                        c.speech = sum?.badge || `${c.def.shortRole} 보고서 전달!`;
-                        c.speechColor = '#7dd3fc';
+                        c.speech = sum?.badge || '차트 분석 완료!';
+                        c.speechTone = 'bull';
+                    } else if (c.def.id === 'sentiment_analyst') {
+                        c.waypoints = [DOORS.analystsToDebate, { x: 296, y: 174 }];
+                        c.carryingDoc = true;
+                        c.docColor = '#06b6d4';
+                        c.speech = sum?.badge || '수급 보고서 전달!';
+                    } else if (c.def.stage === 1) {
+                        c.waypoints = [{ x: c.def.homeX, y: c.def.homeY }];
+                        c.carryingDoc = true;
+                        c.speech = sum?.badge || `${c.def.shortRole} 조사 완료!`;
                     } else {
-                        c.targetX = c.def.homeX;
-                        c.targetY = c.def.homeY;
+                        c.waypoints = [{ x: c.def.homeX, y: c.def.homeY }];
                         c.speech = c.def.id === 'research_manager' ? '애널리스트 보고 접수!' : '';
                     }
                 } else if (stage === 2) {
-                    // 2단계: 애널리스트는 자리 복귀, 매수파 vs 매도파 원탁 중앙으로 다가와 격론!
-                    if (c.def.id === 'bull_researcher') {
-                        c.targetX = 420;
-                        c.targetY = 152;
-                        c.speech = '지금이 매수 찬스!';
-                        c.speechColor = '#6ee7b7';
-                        c.voteBadge = '🐂 매수!';
+                    // 2단계: 애널리스트 복귀, 매수파 vs 매도파 회의 탁자 양옆으로 다가와 격론!
+                    if (c.def.id === 'chart_analyst' || c.def.id === 'sentiment_analyst') {
+                        c.waypoints = [DOORS.analystsToDebate, { x: c.def.homeX, y: c.def.homeY }];
+                        c.speech = '';
+                    } else if (c.def.id === 'bull_researcher') {
+                        c.waypoints = [{ x: 344, y: 162 }];
+                        c.speech = '손익비 유리! 매수 찬성!';
+                        c.speechTone = 'bull';
                     } else if (c.def.id === 'bear_researcher') {
-                        c.targetX = 500;
-                        c.targetY = 152;
-                        c.speech = '잠깐! 하락 위험 체크!';
-                        c.speechColor = '#fda4af';
-                        c.voteBadge = '🐻 주의!';
+                        c.waypoints = [{ x: 440, y: 162 }];
+                        c.speech = '잠깐! 하락 위험 확인!';
+                        c.speechTone = 'bear';
                     } else if (c.def.id === 'research_manager') {
-                        c.targetX = 460;
-                        c.targetY = 104;
+                        c.waypoints = [{ x: 392, y: 106 }];
                         c.carryingDoc = true;
                         c.docColor = '#a855f7';
-                        c.speech = sum?.badge || '양측 근거 판정 중!';
-                        c.speechColor = '#d8b4fe';
+                        c.speech = sum?.badge || '양쪽 의견 판정 중!';
+                        c.speechTone = 'gold';
                     } else {
-                        c.targetX = c.def.homeX;
-                        c.targetY = c.def.homeY;
+                        c.waypoints = [{ x: c.def.homeX, y: c.def.homeY }];
                         c.speech = '';
                     }
                 } else if (stage === 3) {
-                    // 3단계: 리서치 팀장이 트레이더에게 서류 전달, 트레이더가 리스크 위원회 중앙으로 이동 + 3인 투표!
+                    // 3단계: 트레이더가 문(riskToTrading)을 지나 리스크 위원회실로 걸어와 진입·손절안 보고, 리스크 3인 투표!
                     if (c.def.id === 'trader') {
-                        c.targetX = 752;
-                        c.targetY = 148;
+                        c.waypoints = [{ x: 562, y: 372 }, DOORS.riskToTrading, { x: 432, y: 332 }];
                         c.carryingDoc = true;
                         c.docColor = '#fbbf24';
-                        c.speech = stateRef.current.entryLabel ? `진입 ${stateRef.current.entryLabel} 제안!` : '진입·손절가 제안!';
-                        c.speechColor = '#fde68a';
-                    } else if (c.def.stage === 3) {
-                        const rPos: Record<string, [number, number]> = {
-                            risk_aggressive: [805, 118],
-                            risk_neutral: [710, 188],
-                            risk_conservative: [805, 188],
-                        };
-                        const [tx, ty] = rPos[c.def.id] || [c.def.homeX, c.def.homeY];
-                        c.targetX = tx;
-                        c.targetY = ty;
-                        c.voteBadge = sum?.badge || (c.def.id === 'risk_aggressive' ? '✅ 찬성' : c.def.id === 'risk_neutral' ? '⚖️ 분할' : '🛡️ 방어');
+                        c.speech = stateRef.current.entryLabel ? `진입 ${stateRef.current.entryLabel} 제안!` : '진입·손절안 보고!';
+                        c.speechTone = 'gold';
+                    } else if (c.def.room === 'risk') {
+                        c.waypoints = [{ x: c.def.homeX, y: c.def.homeY - 8 }];
                         c.speech = sum?.badge ? `${c.def.shortRole}: ${sum.badge}` : '위험 심사 중!';
-                        c.speechColor = '#fcd34d';
+                        c.speechTone = sum?.badge?.includes('승인') ? 'bull' : sum?.badge?.includes('반대') ? 'bear' : 'gold';
                     } else {
-                        c.targetX = c.def.homeX;
-                        c.targetY = c.def.homeY;
+                        c.waypoints = [{ x: c.def.homeX, y: c.def.homeY }];
                         c.speech = '';
                     }
                 } else if (stage === 4) {
-                    // 4단계: 트레이더 & 보수파 리스크 팀원이 하단 VIP PM실로 결재 서류 들고 걸어옴!
+                    // 4단계: 트레이더 & 보수파가 문(riskToPm)을 통과해 좌하단 PM 대표실로 걸어와 최종 결재 보고!
                     if (c.def.id === 'trader') {
-                        c.targetX = 348;
-                        c.targetY = 342;
+                        c.waypoints = [DOORS.riskToPm, { x: 186, y: 368 }];
                         c.carryingDoc = true;
                         c.docColor = '#fbbf24';
                         c.speech = 'PM님 최종 결재 올립니다!';
-                        c.speechColor = '#fde68a';
+                        c.speechTone = 'gold';
                     } else if (c.def.id === 'risk_conservative') {
-                        c.targetX = 505;
-                        c.targetY = 342;
-                        c.speech = '손절선 확인 완료!';
-                        c.speechColor = '#fca5a5';
+                        c.waypoints = [DOORS.riskToPm, { x: 196, y: 416 }];
+                        c.speech = '손절 방어선 확인 완료!';
+                        c.speechTone = 'bear';
                     } else if (c.def.id === 'portfolio_manager') {
-                        c.targetX = 425;
-                        c.targetY = 338;
+                        c.waypoints = [{ x: 112, y: 392 }];
                         c.carryingDoc = true;
                         c.docColor = pmDec === 'BUY' ? '#10b981' : pmDec === 'SELL' ? '#f43f5e' : '#f59e0b';
                         c.speech =
@@ -369,15 +356,13 @@ export default function TradingOfficeAnimation({
                                 : pmDec === 'HOLD'
                                 ? `🟡 관망 보류! (${stateRef.current.pmConfidence}점)`
                                 : '최종 결재 검토 중!';
-                        c.speechColor = pmDec === 'BUY' ? '#6ee7b7' : pmDec === 'SELL' ? '#fda4af' : '#fde68a';
+                        c.speechTone = pmDec === 'BUY' ? 'bull' : pmDec === 'SELL' ? 'bear' : 'gold';
                     } else if (c.def.id === 'execution_engine') {
-                        c.targetX = 742;
-                        c.targetY = 344;
-                        c.speech = pmDec === 'BUY' ? '⚡ 자동매매 감시 대기 완료!' : '🛡️ 매수 보류 · 안전 대기';
-                        c.speechColor = pmDec === 'BUY' ? '#6ee7b7' : '#cbd5e1';
+                        c.waypoints = [{ x: 644, y: 386 }];
+                        c.speech = pmDec === 'BUY' ? '⚡ 자동매매 등록 준비 완료!' : '🛡️ 안전 대기 유지';
+                        c.speechTone = pmDec === 'BUY' ? 'bull' : 'normal';
                     } else {
-                        c.targetX = c.def.homeX;
-                        c.targetY = c.def.homeY;
+                        c.waypoints = [{ x: c.def.homeX, y: c.def.homeY }];
                         c.speech = '';
                     }
                 }
@@ -391,71 +376,69 @@ export default function TradingOfficeAnimation({
 
             if (!st.isPaused) {
                 if (st.effectiveStage !== prevStageRef.current) {
-                    updateTargetsForStage(st.effectiveStage, prevStageRef.current);
+                    setStagePaths(st.effectiveStage, prevStageRef.current);
                     prevStageRef.current = st.effectiveStage;
-                } else if (st.effectiveStage > 0) {
-                    // 분석 중 최신 summary 반영
-                    updateTargetsForStage(st.effectiveStage, st.effectiveStage);
+                } else if (st.effectiveStage === 0 && prevStageRef.current !== 0) {
+                    prevStageRef.current = 0;
                 }
 
-                // 캐릭터 이동 & Idle(살아 숨 쉬는 회사) 모션 업데이트
+                // 캐릭터 길찾기 이동 & 대기 시 자연스러운 사무실 산책
                 charsRef.current.forEach((c, idx) => {
-                    if (st.effectiveStage === 0) {
+                    if (st.effectiveStage === 0 && c.waypoints.length === 0) {
                         c.idleTimer -= dt;
                         if (c.idleTimer <= 0) {
-                            c.idleTimer = 3.2 + ((idx * 1.37 + now * 0.001) % 3.8);
-                            // 자기 구역 안에서 살짝 걸어 다니거나 커피머신/화이트보드 근처 산책!
-                            const roll = Math.random();
-                            if (roll < 0.35 && c.def.stage <= 3) {
-                                c.targetX = c.def.homeX + (Math.random() - 0.5) * 34;
-                                c.targetY = c.def.homeY + (Math.random() - 0.5) * 20;
-                            } else if (roll < 0.48 && c.def.stage === 1) {
-                                // 휴게 라운지 커피머신 앞 산책
-                                c.targetX = 128 + (Math.random() - 0.5) * 28;
-                                c.targetY = 344 + (Math.random() - 0.5) * 18;
+                            c.idleTimer = 3.0 + ((idx * 1.3 + now * 0.001) % 3.5);
+                            if (Math.random() < 0.42) {
+                                c.waypoints = [
+                                    {
+                                        x: c.def.homeX + (Math.random() - 0.5) * 28,
+                                        y: c.def.homeY + (Math.random() - 0.5) * 18,
+                                    },
+                                ];
                             } else {
-                                c.targetX = c.def.homeX;
-                                c.targetY = c.def.homeY;
+                                c.waypoints = [{ x: c.def.homeX, y: c.def.homeY }];
                             }
-                            if (Math.random() < 0.45) {
+                            if (Math.random() < 0.48) {
                                 const sum = st.summariesMap[c.def.id];
                                 c.speech = sum?.badge || c.def.idleSpeech[Math.floor(Math.random() * c.def.idleSpeech.length)];
-                                c.speechColor = '#e2e8f0';
+                                c.speechTone = 'normal';
                             } else {
                                 c.speech = '';
                             }
                             c.carryingDoc = false;
-                            c.voteBadge = '';
                         }
                     }
 
-                    const dx = c.targetX - c.x;
-                    const dy = c.targetY - c.y;
-                    const dist = Math.hypot(dx, dy);
-                    const speed = st.effectiveStage > 0 ? 155 : 42;
-                    if (dist > 1.5) {
-                        const step = Math.min(dist, speed * dt);
-                        c.x += (dx / dist) * step;
-                        c.y += (dy / dist) * step;
-                        c.walkPhase += dt * (st.effectiveStage > 0 ? 14 : 7);
-                        if (Math.abs(dx) > 0.5) c.facing = dx >= 0 ? 1 : -1;
-                    } else {
-                        c.x = c.targetX;
-                        c.y = c.targetY;
+                    if (c.waypoints.length > 0) {
+                        const target = c.waypoints[0];
+                        const dx = target.x - c.x;
+                        const dy = target.y - c.y;
+                        const dist = Math.hypot(dx, dy);
+                        const speed = st.effectiveStage > 0 ? 155 : 44;
+                        if (dist > 2) {
+                            const step = Math.min(dist, speed * dt);
+                            c.x += (dx / dist) * step;
+                            c.y += (dy / dist) * step;
+                            c.walkPhase += dt * (st.effectiveStage > 0 ? 14 : 7);
+                            if (Math.abs(dx) > 0.5) c.facing = dx >= 0 ? 1 : -1;
+                        } else {
+                            c.x = target.x;
+                            c.y = target.y;
+                            c.waypoints.shift();
+                        }
                     }
                 });
 
-                // 날아가는 결재 패킷 업데이트
-                packetsRef.current = packetsRef.current
-                    .map((p) => ({ ...p, progress: p.progress + dt * 0.95 }))
-                    .filter((p) => p.progress <= 1.0);
+                docsRef.current = docsRef.current
+                    .map((d) => ({ ...d, progress: d.progress + dt * 0.95 }))
+                    .filter((d) => d.progress <= 1.0);
 
-                if (stampAnimRef.current > 0) {
-                    stampAnimRef.current = Math.max(0, stampAnimRef.current - dt * 1.4);
+                if (stampPopRef.current > 0) {
+                    stampPopRef.current = Math.max(0, stampPopRef.current - dt * 1.4);
                 }
             }
 
-            // ── 그리기 시작 (HiDPI) ──
+            // ── HiDPI 픽셀 아트 렌더링 시작 ──
             const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
             if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
                 canvas.width = W * dpr;
@@ -463,315 +446,299 @@ export default function TradingOfficeAnimation({
             }
             ctx.save();
             ctx.scale(dpr, dpr);
+            ctx.imageSmoothingEnabled = false;
 
-            // 1. 배경 오피스 타일 바닥
-            ctx.fillStyle = '#070c1a';
+            // 1. 따뜻한 오크 우드 마루(나무 판자 바닥!) 그리기 (사진 속 픽셀 오피스 감성!)
+            ctx.fillStyle = '#9c8056';
             ctx.fillRect(0, 0, W, H);
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
-            ctx.lineWidth = 1;
-            for (let gx = 0; gx <= W; gx += 24) {
-                ctx.beginPath();
-                ctx.moveTo(gx, 0);
-                ctx.lineTo(gx, H);
-                ctx.stroke();
-            }
-            for (let gy = 0; gy <= H; gy += 24) {
-                ctx.beginPath();
-                ctx.moveTo(0, gy);
-                ctx.lineTo(W, gy);
-                ctx.stroke();
-            }
-
-            // 중앙 복도(직원 이동 동선 바닥 러너)
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
-            ctx.fillRect(20, 240, W - 40, 34);
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
-            ctx.setLineDash([6, 6]);
-            ctx.beginPath();
-            ctx.moveTo(40, 257);
-            ctx.lineTo(W - 40, 257);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            // 2. 5개 사무실 구역 그리기
-            const rooms = [
-                { x: 18, y: 18, w: 256, h: 214, title: '📊 1. 애널리스트 리서치팀 (4인)', border: '#38bdf8', active: st.effectiveStage === 1 },
-                { x: 294, y: 18, w: 332, h: 214, title: '⚔️ 2. 매수파 vs 매도파 끝장토론 회의실 (3인)', border: '#a855f7', active: st.effectiveStage === 2 },
-                { x: 646, y: 18, w: 256, h: 214, title: '🛡️ 3. 트레이더 · 리스크 위원회 (4인)', border: '#f59e0b', active: st.effectiveStage === 3 },
-                { x: 18, y: 284, w: 218, h: 138, title: '☕ 라운지 · 실시간 시황판', border: '#64748b', active: false },
-                { x: 256, y: 284, w: 344, h: 138, title: '👔 4. PM 최종 결재실 (VIP)', border: '#fbbf24', active: st.effectiveStage === 4 },
-                { x: 620, y: 284, w: 282, h: 138, title: '⚡ 5. 자동매매 집행 서버 (가상·실전)', border: '#10b981', active: st.effectiveStage === 4 && st.pmDecision === 'BUY' },
-            ];
-
-            rooms.forEach((rm) => {
-                drawRoundedRect(ctx, rm.x, rm.y, rm.w, rm.h, 14);
-                ctx.fillStyle = rm.active ? 'rgba(30, 41, 59, 0.88)' : 'rgba(15, 23, 42, 0.72)';
-                ctx.fill();
-                ctx.lineWidth = rm.active ? 2.5 : 1.2;
-                ctx.strokeStyle = rm.active ? rm.border : 'rgba(148, 163, 184, 0.22)';
-                ctx.stroke();
-
-                // 방 타이틀 바
-                drawRoundedRect(ctx, rm.x + 8, rm.y + 7, rm.w - 16, 22, 6);
-                ctx.fillStyle = rm.active ? `${rm.border}33` : 'rgba(255,255,255,0.04)';
-                ctx.fill();
-                ctx.fillStyle = rm.active ? '#ffffff' : '#cbd5e1';
-                ctx.font = 'bold 11px sans-serif';
-                ctx.fillText(rm.title, rm.x + 16, rm.y + 22);
-            });
-
-            // 3. 사무실 가구(책상, 반짝이는 모니터, 회의 원탁, 커피머신, 서버랙) 그리기
-            const blink = Math.floor(now / 450) % 2 === 0;
-
-            // 애널리스트 책상 4개 + 듀얼 모니터
-            [
-                [56, 86],
-                [160, 86],
-                [56, 164],
-                [160, 164],
-            ].forEach(([dx, dy], i) => {
-                drawRoundedRect(ctx, dx, dy, 66, 22, 4);
-                ctx.fillStyle = '#334155';
-                ctx.fill();
-                // 미니 모니터 2대
-                ctx.fillStyle = '#0f172a';
-                ctx.fillRect(dx + 8, dy + 3, 22, 13);
-                ctx.fillRect(dx + 35, dy + 3, 22, 13);
-                // 모니터 안 미니 차트선
-                ctx.strokeStyle = (i + (blink ? 1 : 0)) % 2 === 0 ? '#34d399' : '#f43f5e';
-                ctx.lineWidth = 1.4;
-                ctx.beginPath();
-                ctx.moveTo(dx + 10, dy + 12);
-                ctx.lineTo(dx + 16, dy + 7);
-                ctx.lineTo(dx + 22, dy + 10);
-                ctx.lineTo(dx + 28, dy + 5);
-                ctx.stroke();
-            });
-
-            // 중앙 회의실 대형 원탁
-            ctx.beginPath();
-            ctx.ellipse(460, 152, 64, 34, 0, 0, Math.PI * 2);
-            ctx.fillStyle = '#1e293b';
-            ctx.fill();
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = st.effectiveStage === 2 ? '#a855f7' : '#475569';
-            ctx.stroke();
-            ctx.fillStyle = '#94a3b8';
-            ctx.font = 'bold 10px monospace';
-            ctx.textAlign = 'center';
-            ctx.fillText(st.stockLabel ? st.stockLabel.slice(0, 12) : 'BULL vs BEAR', 460, 156);
-            ctx.textAlign = 'left';
-
-            // 리스크실 책상 4개
-            [
-                [662, 86],
-                [784, 86],
-                [662, 166],
-                [784, 166],
-            ].forEach(([dx, dy]) => {
-                drawRoundedRect(ctx, dx, dy, 66, 20, 4);
-                ctx.fillStyle = '#3f2e21';
-                ctx.fill();
-                ctx.fillStyle = '#0f172a';
-                ctx.fillRect(dx + 18, dy + 3, 30, 12);
-                ctx.fillStyle = blink ? '#fbbf24' : '#f59e0b';
-                ctx.fillRect(dx + 21, dy + 7, 10, 4);
-            });
-
-            // 좌하단 라운지 커피머신 + 화분 + 시황 전광판
-            drawRoundedRect(ctx, 34, 326, 46, 36, 6);
-            ctx.fillStyle = '#1e293b';
-            ctx.fill();
-            ctx.fillStyle = '#f59e0b';
-            ctx.fillRect(42, 334, 14, 18);
-            ctx.fillStyle = '#cbd5e1';
-            ctx.font = 'bold 10px sans-serif';
-            ctx.fillText('☕ 커피', 36, 378);
-
-            drawRoundedRect(ctx, 96, 322, 126, 74, 8);
-            ctx.fillStyle = '#020617';
-            ctx.fill();
-            ctx.strokeStyle = 'rgba(56,189,248,0.35)';
-            ctx.lineWidth = 1;
-            ctx.stroke();
-            ctx.fillStyle = '#38bdf8';
-            ctx.font = 'bold 10px monospace';
-            ctx.fillText('LIVE BOARD', 106, 338);
-            ctx.fillStyle = '#e2e8f0';
-            ctx.font = '10px monospace';
-            ctx.fillText(st.stockLabel ? `종목: ${st.stockLabel.slice(0, 10)}` : '종목: 대기 중', 106, 355);
-            ctx.fillStyle = '#34d399';
-            ctx.fillText(st.entryLabel ? `진입: ${st.entryLabel}` : '진입: -', 106, 371);
-            ctx.fillStyle = '#fb7185';
-            ctx.fillText(st.stopLabel ? `손절: ${st.stopLabel}` : '손절: -', 106, 386);
-
-            // 하단 VIP PM실 카펫 & 결재 책상
-            drawRoundedRect(ctx, 286, 316, 284, 92, 10);
-            ctx.fillStyle = 'rgba(180, 83, 9, 0.14)';
-            ctx.fill();
-            drawRoundedRect(ctx, 376, 352, 98, 28, 6);
-            ctx.fillStyle = '#451a03';
-            ctx.fill();
-            ctx.strokeStyle = '#fbbf24';
-            ctx.lineWidth = 1.4;
-            ctx.stroke();
-            ctx.fillStyle = '#fde68a';
-            ctx.font = 'bold 10px sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText('PM 최종 결재 데스크', 425, 370);
-            ctx.textAlign = 'left';
-
-            // 우하단 자동매매 집행 서버랙 3대
-            for (let s = 0; s < 3; s++) {
-                const sx = 640 + s * 34;
-                const sy = 324;
-                drawRoundedRect(ctx, sx, sy, 26, 76, 4);
-                ctx.fillStyle = '#0f172a';
-                ctx.fill();
-                ctx.strokeStyle = '#334155';
-                ctx.lineWidth = 1;
-                ctx.stroke();
-                for (let led = 0; led < 5; led++) {
-                    const isOn = (led + s + (blink ? 1 : 0)) % 2 === 0;
-                    ctx.fillStyle = st.pmDecision === 'BUY' ? (isOn ? '#10b981' : '#34d399') : isOn ? '#38bdf8' : '#1e293b';
-                    ctx.fillRect(sx + 5, sy + 10 + led * 12, 16, 4);
+            for (let py = 0; py < H; py += 16) {
+                ctx.fillStyle = (py / 16) % 2 === 0 ? '#a3875c' : '#967a50';
+                ctx.fillRect(0, py, W, 16);
+                ctx.fillStyle = 'rgba(62, 43, 22, 0.18)';
+                ctx.fillRect(0, py + 15, W, 1);
+                const offset = ((py / 16) % 2) * 32;
+                for (let px = offset; px < W; px += 64) {
+                    ctx.fillRect(px, py, 1, 16);
                 }
             }
 
-            // 4. AI 직원 13명 픽셀 캐릭터 그리기 (Y좌표 정렬로 자연스러운 겹침)
-            const sortedChars = [...charsRef.current].sort((a, b) => a.y - b.y);
-            sortedChars.forEach((c) => {
-                const isMoving = Math.hypot(c.targetX - c.x, c.targetY - c.y) > 2;
-                const bob = isMoving ? Math.abs(Math.sin(c.walkPhase)) * 3.5 : Math.sin(now * 0.004 + c.def.homeX) * 0.8;
-                const legSwing = isMoving ? Math.sin(c.walkPhase) * 3.5 : 0;
-                const cx = c.x;
-                const cy = c.y - bob;
+            // 2. 방별 구역 카펫/강조 바닥 + 원목 벽 파티션
+            const rooms = [
+                { x: 10, y: 10, w: 244, h: 294, label: '📊 애널리스트 팀 (4인)', active: st.effectiveStage === 1, accent: '#38bdf8' },
+                { x: 258, y: 10, w: 268, h: 262, label: '✦ STOCKTREND CAPITAL · 토론실', active: st.effectiveStage === 2, accent: '#a855f7' },
+                { x: 10, y: 308, w: 244, h: 152, label: '👔 PM 최종 결재실 (VIP)', active: st.effectiveStage === 4, accent: '#fbbf24' },
+                { x: 258, y: 276, w: 268, h: 184, label: '🛡️ 리스크 위원회 (3인)', active: st.effectiveStage === 3, accent: '#f97316' },
+                { x: 530, y: 10, w: 220, h: 450, label: '💼 트레이딩 본부 · 자동매매', active: st.effectiveStage === 3 || (st.effectiveStage === 4 && st.pmDecision === 'BUY'), accent: '#10b981' },
+            ];
+
+            // PM실 VIP 붉은/갈색 카펫 & 토론실 러그
+            drawPixelRect(ctx, 26, 344, 212, 102, 'rgba(120, 53, 15, 0.32)', 'rgba(251, 191, 36, 0.35)', 1.5);
+            drawPixelRect(ctx, 294, 114, 196, 108, 'rgba(88, 28, 135, 0.14)', 'rgba(168, 85, 247, 0.25)', 1);
+
+            // 원목 벽 테두리 & 방 간판
+            rooms.forEach((rm) => {
+                ctx.lineWidth = rm.active ? 3 : 2;
+                ctx.strokeStyle = rm.active ? rm.accent : '#3e2d1b';
+                ctx.strokeRect(rm.x, rm.y, rm.w, rm.h);
+
+                if (rm.active) {
+                    ctx.fillStyle = `${rm.accent}18`;
+                    ctx.fillRect(rm.x + 2, rm.y + 2, rm.w - 4, rm.h - 4);
+                }
+
+                // 상단 다크 픽셀 방 간판 (사진 속 검은 띠 간판!)
+                drawPixelRect(ctx, rm.x + 6, rm.y + 6, rm.w - 12, 20, '#181410', rm.active ? rm.accent : '#5c462e', 1.2);
+                ctx.fillStyle = rm.active ? '#fef08a' : '#e7dcc8';
+                ctx.font = 'bold 10.5px monospace, sans-serif';
+                ctx.fillText(rm.label, rm.x + 12, rm.y + 20);
+            });
+
+            // 방 사이 열린 문(Doorway) 바닥 강조 (벽 뚫기 없이 여기로 드나듦!)
+            [
+                { x: 251, y: 124, w: 10, h: 36 },
+                { x: 114, y: 301, w: 36, h: 10 },
+                { x: 374, y: 269, w: 36, h: 10 },
+                { x: 523, y: 124, w: 10, h: 36 },
+                { x: 251, y: 374, w: 10, h: 36 },
+                { x: 523, y: 354, w: 10, h: 36 },
+            ].forEach((dr) => {
+                drawPixelRect(ctx, dr.x, dr.y, dr.w, dr.h, '#b4986d');
+            });
+
+            const blink = Math.floor(now / 450) % 2 === 0;
+
+            // 3. 사무실 픽셀 가구 (원목 책상, 모니터, 화분, 회의 탁자, PM 화이트보드, 트레이딩 결재판)
+            // 화분 그리기 헬퍼
+            const drawPlant = (px: number, py: number) => {
+                drawPixelRect(ctx, px, py + 8, 12, 10, '#9a3412', '#431407');
+                drawPixelRect(ctx, px - 2, py, 16, 9, '#15803d', '#052e16');
+                drawPixelRect(ctx, px + 2, py - 4, 8, 6, '#22c55e');
+            };
+            drawPlant(22, 42);
+            drawPlant(226, 42);
+            drawPlant(226, 430);
+            drawPlant(544, 42);
+            drawPlant(720, 42);
+
+            // [방 1] 애널리스트 책상 4개 + 픽셀 모니터
+            [
+                [54, 124],
+                [156, 124],
+                [54, 236],
+                [156, 236],
+            ].forEach(([dx, dy], i) => {
+                drawPixelRect(ctx, dx, dy, 62, 22, '#6b4c2e', '#3b2816', 1.5);
+                drawPixelRect(ctx, dx + 14, dy + 3, 34, 13, '#0f172a', '#475569');
+                ctx.strokeStyle = (i + (blink ? 1 : 0)) % 2 === 0 ? '#34d399' : '#f43f5e';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.moveTo(dx + 17, dy + 12);
+                ctx.lineTo(dx + 24, dy + 8);
+                ctx.lineTo(dx + 32, dy + 11);
+                ctx.lineTo(dx + 44, dy + 6);
+                ctx.stroke();
+            });
+
+            // [방 2] 중앙 토론 회의실 큰 원목 탁자
+            drawPixelRect(ctx, 356, 136, 72, 54, '#6b4c2e', '#3b2816', 2);
+            drawPixelRect(ctx, 364, 144, 56, 38, '#7c5a37');
+            ctx.fillStyle = '#fef3c7';
+            ctx.font = 'bold 9.5px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('BULL vs BEAR', 392, 166);
+            ctx.textAlign = 'left';
+
+            // [방 3] 리스크 위원회 책상 3개
+            [
+                [278, 396],
+                [364, 396],
+                [450, 396],
+            ].forEach(([dx, dy]) => {
+                drawPixelRect(ctx, dx, dy, 56, 20, '#6b4c2e', '#3b2816', 1.5);
+                drawPixelRect(ctx, dx + 14, dy + 3, 28, 11, '#0f172a', '#475569');
+                ctx.fillStyle = blink ? '#fb923c' : '#fbbf24';
+                ctx.fillRect(dx + 18, dy + 7, 12, 3);
+            });
+
+            // [방 4] PM 대표실 대형 임원 책상 + 벽면 차트보드
+            drawPixelRect(ctx, 22, 340, 48, 32, '#f8fafc', '#475569', 1.5);
+            ctx.fillStyle = '#2563eb';
+            ctx.fillRect(28, 354, 7, 12);
+            ctx.fillStyle = '#10b981';
+            ctx.fillRect(38, 348, 7, 18);
+            ctx.fillStyle = '#f43f5e';
+            ctx.fillRect(48, 358, 7, 8);
+            drawPixelRect(ctx, 74, 404, 108, 26, '#573619', '#2b1808', 2);
+            drawPixelRect(ctx, 114, 408, 28, 12, '#fef3c7', '#92400e');
+
+            // [방 5 · 우측] 트레이딩 본부: 사진 속 반투명 다크 실시간 결재 전광판(BUY / R:R / 진입·목표·손절)!
+            drawPixelRect(ctx, 544, 182, 192, 152, 'rgba(10, 15, 28, 0.90)', st.pmDecision === 'BUY' ? '#10b981' : st.pmDecision === 'SELL' ? '#f43f5e' : '#f59e0b', 1.5);
+            const decTxt = st.pmDecision === 'BUY' ? 'BUY' : st.pmDecision === 'SELL' ? 'SELL' : st.pmDecision === 'HOLD' ? 'HOLD' : 'WAIT';
+            const decCol = st.pmDecision === 'BUY' ? '#34d399' : st.pmDecision === 'SELL' ? '#fb7185' : '#fbbf24';
+            ctx.fillStyle = decCol;
+            ctx.font = 'bold 20px monospace';
+            ctx.fillText(decTxt, 556, 208);
+            if (st.pmConfidence > 0) {
+                ctx.fillStyle = '#e2e8f0';
+                ctx.font = 'bold 11px monospace';
+                ctx.fillText(`${st.pmConfidence}%`, 690, 206);
+            }
+            // R:R 손익비 바
+            drawPixelRect(ctx, 556, 218, 168, 20, 'rgba(16, 185, 129, 0.22)', '#10b981', 1);
+            ctx.fillStyle = '#6ee7b7';
+            ctx.font = 'bold 10.5px monospace';
+            ctx.fillText(st.rrRatio > 0 ? `손익비 R:R 1 : ${st.rrRatio}` : '13인 헤지펀드 대기 중', 564, 232);
+
+            ctx.font = 'bold 10px monospace';
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText('종목', 556, 256);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText((st.stockLabel || '-').slice(0, 14), 602, 256);
+
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillText('진입가', 556, 274);
+            ctx.fillStyle = '#e0f2fe';
+            ctx.fillText(st.entryLabel || '-', 602, 274);
+
+            ctx.fillStyle = '#fbbf24';
+            ctx.fillText('목표가', 556, 292);
+            ctx.fillStyle = '#fef3c7';
+            ctx.fillText(st.targetLabel || '-', 602, 292);
+
+            ctx.fillStyle = '#fb7185';
+            ctx.fillText('손절선', 556, 310);
+            ctx.fillStyle = '#ffe4e6';
+            ctx.fillText(st.stopLabel || '-', 602, 310);
+
+            // 트레이딩 본부 하단 집행 책상
+            drawPixelRect(ctx, 616, 400, 68, 22, '#573619', '#2b1808', 1.5);
+            drawPixelRect(ctx, 632, 403, 36, 13, '#052e16', '#10b981');
+            ctx.fillStyle = blink ? '#34d399' : '#10b981';
+            ctx.fillRect(637, 407, 26, 4);
+
+            // 4. AI 직원 13명 픽셀 캐릭터 (Y좌표 정렬)
+            const sorted = [...charsRef.current].sort((a, b) => a.y - b.y);
+            sorted.forEach((c) => {
+                const isMoving = c.waypoints.length > 0;
+                const bob = isMoving ? Math.abs(Math.sin(c.walkPhase)) * 3.5 : Math.sin(now * 0.004 + c.def.homeX) * 0.7;
+                const legSwing = isMoving ? Math.sin(c.walkPhase) * 3 : 0;
+                const cx = Math.round(c.x);
+                const cy = Math.round(c.y - bob);
                 const isHover = st.hoveredId === c.def.id;
 
                 // 바닥 그림자
                 ctx.beginPath();
-                ctx.ellipse(c.x, c.y + 15, 11, 4, 0, 0, Math.PI * 2);
-                ctx.fillStyle = 'rgba(0,0,0,0.45)';
+                ctx.ellipse(c.x, c.y + 13, 10, 4, 0, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(20, 14, 8, 0.42)';
                 ctx.fill();
 
-                // 호버링 하이라이트 링
                 if (isHover) {
                     ctx.beginPath();
-                    ctx.ellipse(c.x, c.y + 15, 15, 6, 0, 0, Math.PI * 2);
-                    ctx.strokeStyle = '#38bdf8';
+                    ctx.ellipse(c.x, c.y + 13, 15, 6, 0, 0, Math.PI * 2);
+                    ctx.strokeStyle = '#fef08a';
                     ctx.lineWidth = 2;
                     ctx.stroke();
                 }
 
-                // 다리 (걷기 애니메이션)
-                ctx.fillStyle = '#1e293b';
-                ctx.fillRect(cx - 5, cy + 7 + legSwing * 0.4, 4, 8);
-                ctx.fillRect(cx + 1, cy + 7 - legSwing * 0.4, 4, 8);
+                // 픽셀 바지/다리
+                drawPixelRect(ctx, cx - 5, cy + 5 + legSwing * 0.35, 4, 8, c.def.pants);
+                drawPixelRect(ctx, cx + 1, cy + 5 - legSwing * 0.35, 4, 8, c.def.pants);
 
-                // 몸통 (유니폼 셔츠)
-                drawRoundedRect(ctx, cx - 8, cy - 5, 16, 14, 4);
-                ctx.fillStyle = c.def.shirt;
-                ctx.fill();
-                // 넥타이/깃 포인트
-                ctx.fillStyle = c.def.accent;
-                ctx.fillRect(cx - 1.5, cy - 3, 3, 7);
+                // 픽셀 셔츠/정장
+                drawPixelRect(ctx, cx - 8, cy - 6, 16, 13, c.def.shirt, '#1e1b18');
+                // 넥타이
+                drawPixelRect(ctx, cx - 1, cy - 4, 2, 7, '#f8fafc');
+                // 양팔
+                drawPixelRect(ctx, cx - 11, cy - 4, 3, 9, c.def.shirt, '#1e1b18');
+                drawPixelRect(ctx, cx + 8, cy - 4, 3, 9, c.def.shirt, '#1e1b18');
 
-                // 팔 + 서류 봉투 들기!
-                ctx.fillStyle = c.def.shirt;
-                ctx.fillRect(cx - 11, cy - 3, 3.5, 9);
-                ctx.fillRect(cx + 7.5, cy - 3, 3.5, 9);
+                // 들고 이동하는 결재 서류!
                 if (c.carryingDoc) {
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillRect(cx + 8, cy - 6, 9, 11);
+                    drawPixelRect(ctx, cx + 8, cy - 8, 10, 12, '#ffffff', '#1e293b');
                     ctx.fillStyle = c.docColor;
-                    ctx.fillRect(cx + 9.5, cy - 3.5, 6, 2);
-                    ctx.fillRect(cx + 9.5, cy, 6, 2);
+                    ctx.fillRect(cx + 10, cy - 5, 6, 2);
+                    ctx.fillRect(cx + 10, cy - 1, 6, 2);
                 }
 
-                // 머리 (귀여운 2D 픽셀 얼굴)
-                drawRoundedRect(ctx, cx - 8, cy - 20, 16, 15, 5);
-                ctx.fillStyle = '#fde6d2';
-                ctx.fill();
+                // 픽셀 머리
+                drawPixelRect(ctx, cx - 8, cy - 21, 16, 15, '#fde2c4', '#2e2014');
                 // 머리카락
-                drawRoundedRect(ctx, cx - 8.5, cy - 22, 17, 7, 4);
-                ctx.fillStyle = c.def.hair;
-                ctx.fill();
-                // 눈
+                drawPixelRect(ctx, cx - 9, cy - 23, 18, 7, c.def.hair);
+                // 눈 & 안경
+                const es = c.facing;
                 ctx.fillStyle = '#0f172a';
-                const eyeShift = c.facing * 1.2;
-                ctx.fillRect(cx - 4 + eyeShift, cy - 13, 2, 2.5);
-                ctx.fillRect(cx + 2 + eyeShift, cy - 13, 2, 2.5);
+                ctx.fillRect(cx - 4 + es, cy - 14, 2, 3);
+                ctx.fillRect(cx + 2 + es, cy - 14, 2, 3);
+                if (c.def.glasses) {
+                    ctx.strokeStyle = '#334155';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(cx - 6 + es, cy - 15.5, 5, 5);
+                    ctx.strokeRect(cx + 1 + es, cy - 15.5, 5, 5);
+                }
 
-                // 이름표 (발 아래)
+                // 이름표 (발 아래 픽셀 네임택)
                 ctx.font = 'bold 9.5px sans-serif';
-                const tagText = `${c.def.name}·${c.def.shortRole}`;
-                const tw = ctx.measureText(tagText).width + 8;
-                drawRoundedRect(ctx, cx - tw / 2, c.y + 18, tw, 14, 4);
-                ctx.fillStyle = isHover ? 'rgba(56, 189, 248, 0.9)' : 'rgba(2, 6, 23, 0.85)';
-                ctx.fill();
-                ctx.fillStyle = isHover ? '#020617' : '#e2e8f0';
+                const label = `${c.def.name}(${c.def.shortRole})`;
+                const tw = ctx.measureText(label).width + 8;
+                drawPixelRect(ctx, cx - tw / 2, c.y + 15, tw, 13, isHover ? '#fef08a' : 'rgba(20, 16, 12, 0.88)', '#5c462e');
+                ctx.fillStyle = isHover ? '#0f172a' : '#f5ebd6';
                 ctx.textAlign = 'center';
-                ctx.fillText(tagText, cx, c.y + 28.5);
+                ctx.fillText(label, cx, c.y + 24.5);
                 ctx.textAlign = 'left';
 
-                // 머리 위 말풍선!
+                // 사진 속 감성 그대로! 깔끔한 흰색 픽셀 말풍선(검은 1.5px 테두리 + 꼬리)
                 if (c.speech) {
                     ctx.font = 'bold 10px sans-serif';
-                    const spTxt = c.speech.length > 18 ? `${c.speech.slice(0, 17)}…` : c.speech;
-                    const bw = ctx.measureText(spTxt).width + 14;
+                    const sp = c.speech.length > 17 ? `${c.speech.slice(0, 16)}…` : c.speech;
+                    const bw = ctx.measureText(sp).width + 14;
                     const bx = Math.max(8, Math.min(W - bw - 8, cx - bw / 2));
-                    const by = cy - 44;
-                    drawRoundedRect(ctx, bx, by, bw, 20, 7);
-                    ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
-                    ctx.fill();
-                    ctx.lineWidth = 1.2;
-                    ctx.strokeStyle = c.speechColor || '#38bdf8';
-                    ctx.stroke();
-                    ctx.fillStyle = c.speechColor || '#ffffff';
+                    const by = cy - 46;
+                    const borderCol =
+                        c.speechTone === 'bull' ? '#059669' : c.speechTone === 'bear' ? '#e11d48' : c.speechTone === 'gold' ? '#d97706' : '#18181b';
+                    drawPixelRect(ctx, bx, by, bw, 20, '#ffffff', borderCol, 1.8);
+                    // 말풍선 꼬리
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(cx - 3, by + 19, 6, 4);
+                    ctx.fillStyle = borderCol;
+                    ctx.fillRect(cx - 3, by + 23, 6, 1.5);
+                    ctx.fillStyle = c.speechTone === 'bull' ? '#065f46' : c.speechTone === 'bear' ? '#9f1239' : '#18181b';
                     ctx.textAlign = 'center';
-                    ctx.fillText(spTxt, bx + bw / 2, by + 13.5);
+                    ctx.fillText(sp, bx + bw / 2, by + 13.5);
                     ctx.textAlign = 'left';
                 }
             });
 
-            // 5. 날아가는 서류 패킷 애니메이션
-            packetsRef.current.forEach((p) => {
-                const px = p.fromX + (p.toX - p.fromX) * p.progress;
-                const py = p.fromY + (p.toY - p.fromY) * p.progress - Math.sin(p.progress * Math.PI) * 28;
-                drawRoundedRect(ctx, px - 28, py - 11, 56, 22, 8);
-                ctx.fillStyle = p.color;
-                ctx.fill();
+            // 5. 날아가는 서류 패킷
+            docsRef.current.forEach((d) => {
+                const px = d.fromX + (d.toX - d.fromX) * d.progress;
+                const py = d.fromY + (d.toY - d.fromY) * d.progress - Math.sin(d.progress * Math.PI) * 26;
+                drawPixelRect(ctx, px - 30, py - 10, 60, 20, d.color, '#0f172a', 1.5);
                 ctx.fillStyle = '#020617';
                 ctx.font = 'bold 9.5px sans-serif';
                 ctx.textAlign = 'center';
-                ctx.fillText(p.label, px, py + 3.5);
+                ctx.fillText(d.label, px, py + 3.5);
                 ctx.textAlign = 'left';
             });
 
-            // 6. PM 최종 결재 도장 '쾅!' 스탬프 이펙트 (4단계 또는 완료 직후)
-            if ((st.effectiveStage === 4 || stampAnimRef.current > 0) && st.pmDecision) {
-                const scale = 1 + stampAnimRef.current * 0.55;
+            // 6. PM 최종 결재 도장 '쾅!' 이펙트
+            if ((st.effectiveStage === 4 || stampPopRef.current > 0) && st.pmDecision) {
+                const scale = 1 + stampPopRef.current * 0.5;
                 ctx.save();
-                ctx.translate(425, 392);
+                ctx.translate(132, 444);
                 ctx.scale(scale, scale);
-                ctx.rotate(-0.06);
-                const stampTxt =
+                ctx.rotate(-0.05);
+                const sTxt =
                     st.pmDecision === 'BUY'
                         ? `🟢 매수 승인 (${st.pmConfidence}점)`
                         : st.pmDecision === 'SELL'
                         ? `🔴 매수 거절 (${st.pmConfidence}점)`
                         : `🟡 관망 보류 (${st.pmConfidence}점)`;
-                const stampCol = st.pmDecision === 'BUY' ? '#10b981' : st.pmDecision === 'SELL' ? '#f43f5e' : '#f59e0b';
-                drawRoundedRect(ctx, -74, -14, 148, 28, 7);
-                ctx.fillStyle = 'rgba(2, 6, 23, 0.92)';
-                ctx.fill();
-                ctx.lineWidth = 2.4;
-                ctx.strokeStyle = stampCol;
-                ctx.stroke();
-                ctx.fillStyle = stampCol;
-                ctx.font = 'bold 12px sans-serif';
+                const sCol = st.pmDecision === 'BUY' ? '#10b981' : st.pmDecision === 'SELL' ? '#f43f5e' : '#f59e0b';
+                drawPixelRect(ctx, -70, -13, 140, 26, '#0f172a', sCol, 2.2);
+                ctx.fillStyle = sCol;
+                ctx.font = 'bold 11.5px sans-serif';
                 ctx.textAlign = 'center';
-                ctx.fillText(stampTxt, 0, 4.5);
+                ctx.fillText(sTxt, 0, 4);
                 ctx.restore();
             }
 
@@ -783,7 +750,6 @@ export default function TradingOfficeAnimation({
         return () => cancelAnimationFrame(rafId);
     }, []);
 
-    // 마우스 좌표 -> 가상 좌표 변환 & 직원 클릭/호버 감지
     const getHitAgent = (e: React.MouseEvent<HTMLCanvasElement>) => {
         const canvas = canvasRef.current;
         if (!canvas) return null;
@@ -792,71 +758,137 @@ export default function TradingOfficeAnimation({
         const my = ((e.clientY - rect.top) / rect.height) * H;
         for (let i = charsRef.current.length - 1; i >= 0; i--) {
             const c = charsRef.current[i];
-            if (Math.hypot(mx - c.x, my - (c.y - 4)) <= 22) {
-                return c.def;
-            }
+            if (Math.hypot(mx - c.x, my - (c.y - 4)) <= 22) return c.def;
         }
         return null;
     };
 
+    const filteredLogs = consoleLogs.filter((l) => consoleTab === 'all' || l.category === consoleTab);
+
     return (
-        <div className="rounded-2xl bg-[#050914] border border-cyan-400/35 p-2.5 sm:p-3 space-y-2 shadow-inner">
-            {/* 상단 오피스 컨트롤 바 */}
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[11px] font-black">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                        <span>🏢 LIVE 트레이딩 오피스 (직원 13명 실시간 이동)</span>
-                    </span>
-                    <span className="text-[10.5px] text-zinc-400 font-semibold hidden sm:inline">
-                        직원 캐릭터를 클릭하면 해당 부서 회의록으로 이동합니다
+        <div className="rounded-2xl bg-[#0b0e14] border-2 border-amber-500/35 overflow-hidden shadow-2xl">
+            {/* 상단 PIXEL TRADING FLOOR 레트로 바 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-[#11151f] border-b border-amber-500/25">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="font-mono font-black text-xs text-amber-300 tracking-wider flex items-center gap-1.5">
+                        <span>✦ PIXEL TRADING FLOOR</span>
+                        <span className="text-zinc-500">|</span>
+                        <span className="text-emerald-300">{stockLabel || '실시간 대기 중'}</span>
+                        {priceLabel && <span className="text-white">{priceLabel}</span>}
                     </span>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] font-bold text-emerald-400 bg-black/50 px-2 py-0.5 rounded border border-emerald-500/30 hidden sm:inline">
+                        {clockStr || 'KST LIVE'}
+                    </span>
                     <button
                         type="button"
                         onClick={startReplay}
                         disabled={isAnalyzing}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/45 text-indigo-200 text-[11px] font-black cursor-pointer disabled:opacity-50 transition-colors"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/50 text-amber-200 text-[11px] font-black cursor-pointer disabled:opacity-50"
                     >
                         <Play className="w-3 h-3" />
-                        <span>{replayStage > 0 ? `재생 중 (${replayStage}/4단계)` : '회의 장면 다시 재생'}</span>
+                        <span>{replayStage > 0 ? `재생 중 (${replayStage}/4)` : '회의 장면 다시 재생'}</span>
                     </button>
                     <button
                         type="button"
                         onClick={() => setIsPaused((p) => !p)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-zinc-300 text-[11px] font-bold cursor-pointer"
-                        title={isPaused ? '애니메이션 재개' : '일시정지'}
+                        className="p-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-zinc-300 cursor-pointer"
+                        title={isPaused ? '재개' : '일시정지'}
                     >
                         {isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
                     </button>
                 </div>
             </div>
 
-            {/* 60fps 2D 픽셀 회사 오피스 캔버스 */}
-            <div className="w-full overflow-x-auto rounded-xl border border-white/10 bg-[#070c1a]">
-                <canvas
-                    ref={canvasRef}
-                    onMouseMove={(e) => {
-                        const hit = getHitAgent(e);
-                        setHoveredAgent(hit ? hit.id : null);
-                    }}
-                    onMouseLeave={() => setHoveredAgent(null)}
-                    onClick={(e) => {
-                        const hit = getHitAgent(e);
-                        if (hit && onSelectAgent) {
-                            onSelectAgent(hit.id, hit.stage);
-                        }
-                    }}
-                    className={`w-full h-auto min-w-[640px] block ${hoveredAgent ? 'cursor-pointer' : 'cursor-default'}`}
-                />
-            </div>
+            {/* 메인 2분할: [좌] 우드 마루 픽셀 오피스 캔버스  |  [우] AGENT CONSOLE 실시간 터미널 */}
+            <div className="grid grid-cols-1 lg:grid-cols-12">
+                <div className="lg:col-span-8 p-2 bg-[#16120c] overflow-x-auto">
+                    <canvas
+                        ref={canvasRef}
+                        onMouseMove={(e) => {
+                            const hit = getHitAgent(e);
+                            setHoveredAgent(hit ? hit.id : null);
+                        }}
+                        onMouseLeave={() => setHoveredAgent(null)}
+                        onClick={(e) => {
+                            const hit = getHitAgent(e);
+                            if (hit && onSelectAgent) onSelectAgent(hit.id, hit.stage);
+                        }}
+                        className={`w-full h-auto min-w-[540px] block rounded-lg border border-amber-900/60 ${
+                            hoveredAgent ? 'cursor-pointer' : 'cursor-default'
+                        }`}
+                    />
+                </div>
 
-            {/* 하단 실시간 중계 자막 바 */}
-            <div className="flex items-center gap-2 bg-gradient-to-r from-indigo-950/60 via-slate-900/90 to-cyan-950/50 border border-indigo-400/30 rounded-xl px-3 py-1.5 text-xs">
-                <Volume2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                <span className="font-bold text-zinc-100 break-keep">{liveCaption}</span>
+                {/* 우측 AGENT CONSOLE (사진 속 우측 터미널 패널 그대로 구현!) */}
+                <div className="lg:col-span-4 bg-[#090d14] border-t lg:border-t-0 lg:border-l border-white/10 flex flex-col justify-between">
+                    <div className="p-3 space-y-2.5 flex-1 flex flex-col min-h-[260px] max-h-[460px]">
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                            <span className="font-mono text-xs font-black text-amber-300 inline-flex items-center gap-1.5">
+                                <Terminal className="w-3.5 h-3.5" />
+                                <span>AGENT CONSOLE</span>
+                            </span>
+                            <div className="flex items-center gap-1">
+                                {[
+                                    { id: 'all', label: '전체' },
+                                    { id: 'debate', label: '토론' },
+                                    { id: 'risk', label: '리스크' },
+                                ].map((tb) => (
+                                    <button
+                                        key={tb.id}
+                                        type="button"
+                                        onClick={() => setConsoleTab(tb.id as any)}
+                                        className={`px-2 py-0.5 rounded text-[10.5px] font-black cursor-pointer transition-colors ${
+                                            consoleTab === tb.id
+                                                ? 'bg-amber-400 text-slate-950'
+                                                : 'bg-white/5 text-zinc-400 hover:text-white'
+                                        }`}
+                                    >
+                                        {tb.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto space-y-2 pr-1 font-mono text-[11px]">
+                            {isAnalyzing && (
+                                <div className="rounded-lg bg-cyan-950/40 border border-cyan-400/40 p-2 text-cyan-200 animate-pulse">
+                                    ▶ [{activeStage}/4단계] AI 직원 13명이 실시간으로 이동하며 토론·심사 중입니다...
+                                </div>
+                            )}
+
+                            {filteredLogs.length === 0 ? (
+                                <div className="text-zinc-400 leading-relaxed py-3 font-sans text-xs">
+                                    위에서 종목을 검색하거나 관심종목 칩을 눌러 <strong className="text-amber-300">[🚀 13인 헤지펀드 회의 소집]</strong>을 누르시면, 직원들이 방을 이동하며 보고한 실시간 회의 로그가 이곳에 기록됩니다!
+                                </div>
+                            ) : (
+                                filteredLogs.map((log, i) => {
+                                    const titleCol =
+                                        log.tone === 'bull'
+                                            ? 'text-emerald-300'
+                                            : log.tone === 'bear'
+                                            ? 'text-rose-300'
+                                            : log.tone === 'gold'
+                                            ? 'text-amber-300'
+                                            : 'text-sky-300';
+                                    return (
+                                        <div key={i} className="rounded-lg bg-white/[0.03] border border-white/10 p-2 space-y-0.5">
+                                            <div className={`font-black text-[11px] ${titleCol}`}>■ {log.title}</div>
+                                            <p className="text-zinc-200 font-sans text-[11px] leading-relaxed break-keep">{log.body}</p>
+                                        </div>
+                                    );
+                                })
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="px-3 py-2 bg-black/50 border-t border-white/10 text-[10.5px] text-zinc-400 font-semibold flex items-center justify-between">
+                        <span>👆 오피스 직원 클릭 ➔ 부서 보고서</span>
+                        <span className="text-emerald-400 font-mono">● 13 AGENTS ONLINE</span>
+                    </div>
+                </div>
             </div>
         </div>
     );

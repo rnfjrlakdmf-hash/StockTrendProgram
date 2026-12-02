@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { API_BASE_URL } from '@/lib/config';
-import TradingOfficeAnimation, { OfficeAgentSummary } from '@/components/TradingOfficeAnimation';
+import TradingOfficeAnimation, { OfficeAgentSummary, OfficeConsoleLog } from '@/components/TradingOfficeAnimation';
 import {
     Search,
     RefreshCw,
@@ -866,16 +866,22 @@ export default function TradingAgentsFloorWidget({
                 </div>
             )}
 
-            {/* 🏢 2D 픽셀 라이브 트레이딩 오피스 (AI 직원 13명이 실제 방을 걸어 다니며 회의·결재!) */}
+            {/* 🏢 2D 픽셀 라이브 트레이딩 오피스 (우드 마루 평면도 + 13명 이동 + AGENT CONSOLE!) */}
             <TradingOfficeAnimation
                 isAnalyzing={loading || postFinishStage > 0}
                 activeStage={loading ? loadingStage : postFinishStage}
                 stockLabel={result ? `${result.name} (${result.symbol})` : query}
+                priceLabel={
+                    result
+                        ? `${result.is_us ? `$${result.tech.price.toFixed(2)}` : `${Math.round(result.tech.price).toLocaleString()}원`} (${result.tech.change_pct >= 0 ? '+' : ''}${result.tech.change_pct}%)`
+                        : ''
+                }
                 pmDecision={result?.pm?.decision || null}
                 pmConfidence={result?.pm?.confidence || 0}
                 entryLabel={result?.trade_plan?.entry_str || ''}
                 targetLabel={result?.trade_plan?.target_str || ''}
                 stopLabel={result?.trade_plan?.stop_loss_str || ''}
+                rrRatio={result?.trade_plan?.risk_reward_ratio || 0}
                 agentSummaries={(() => {
                     if (!result) return [] as OfficeAgentSummary[];
                     const list: OfficeAgentSummary[] = [];
@@ -912,6 +918,64 @@ export default function TradingAgentsFloorWidget({
                         });
                     });
                     return list;
+                })()}
+                consoleLogs={(() => {
+                    if (!result) return [] as OfficeConsoleLog[];
+                    const logs: OfficeConsoleLog[] = [];
+                    logs.push({
+                        category: 'all',
+                        title: `최종 판정: ${result.pm.decision_badge} (${result.pm.confidence}점)`,
+                        body: result.pm.final_reason,
+                        tone: result.pm.decision === 'BUY' ? 'bull' : result.pm.decision === 'SELL' ? 'bear' : 'gold',
+                    });
+                    logs.push({
+                        category: 'all',
+                        title: `트레이더 가격안 (손익비 1:${result.trade_plan.risk_reward_ratio})`,
+                        body: result.trader.proposal,
+                        tone: 'neutral',
+                    });
+                    if (result.debate?.bull?.points?.length) {
+                        logs.push({
+                            category: 'debate',
+                            title: `🐂 매수파(${result.debate.bull.name}) 핵심 주장`,
+                            body: result.debate.bull.points[0],
+                            tone: 'bull',
+                        });
+                    }
+                    if (result.debate?.bear?.points?.length) {
+                        logs.push({
+                            category: 'debate',
+                            title: `🐻 매도파(${result.debate.bear.name}) 핵심 반박`,
+                            body: result.debate.bear.points[0],
+                            tone: 'bear',
+                        });
+                    }
+                    if (result.debate?.manager?.verdict) {
+                        logs.push({
+                            category: 'debate',
+                            title: `⚖️ 리서치 팀장(${result.debate.manager.name}) 판결`,
+                            body: result.debate.manager.verdict,
+                            tone: 'gold',
+                        });
+                    }
+                    (result.risk_committee || []).forEach((rc) => {
+                        const vKo = rc.vote === 'APPROVE' ? '승인' : rc.vote === 'REJECT' ? '반대' : '신중';
+                        logs.push({
+                            category: 'risk',
+                            title: `${rc.icon} ${rc.name}(${rc.role}) · ${vKo}`,
+                            body: rc.comment,
+                            tone: rc.vote === 'APPROVE' ? 'bull' : rc.vote === 'REJECT' ? 'bear' : 'gold',
+                        });
+                    });
+                    (result.analysts || []).forEach((an) => {
+                        logs.push({
+                            category: 'all',
+                            title: `${an.icon} ${an.name}(${an.role}) · ${an.score}점`,
+                            body: an.summary,
+                            tone: an.stance === 'BULL' ? 'bull' : an.stance === 'BEAR' ? 'bear' : 'neutral',
+                        });
+                    });
+                    return logs;
                 })()}
                 onSelectAgent={(_agentId, stage) => {
                     if (stage === 1) setDetailTab('analysts');
