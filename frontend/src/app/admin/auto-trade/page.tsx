@@ -9,7 +9,6 @@ import { useAuth } from "@/context/AuthContext";
 import { API_BASE_URL } from "@/lib/config";
 import Header from "@/components/Header";
 import AccountSidecarControlPanel from "@/components/AccountSidecarControlPanel";
-import TradingAgentsFloorWidget from "@/components/TradingAgentsFloorWidget";
 import { getMarketInfo } from "@/lib/marketTag";
 import {
   Bot,
@@ -396,14 +395,6 @@ function formatTradeReason(rawReason: any = "") {
 export default function AdminAutoTradePage() {
   const { user: currentUser, isLoading: authLoading } = useAuth();
   const router = useRouter();
-
-  const hfAdminHeaders = useMemo<Record<string, string>>(
-    () => ({
-      "X-Admin-Key": ADMIN_KEY,
-      ...(currentUser?.email ? { "X-CEO-Email": currentUser.email } : {}),
-    }),
-    [currentUser?.email]
-  );
 
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -1024,6 +1015,14 @@ export default function AdminAutoTradePage() {
 
               <button
                 type="button"
+                onClick={() => router.push("/admin/hedge-fund")}
+                className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 text-cyan-200 text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+              >
+                <span>🏛️ 13인 AI 헤지펀드 관제실</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => router.push("/ceo-office?tab=lab")}
                 className="px-3 py-1.5 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-violet-300 text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
               >
@@ -1525,31 +1524,33 @@ export default function AdminAutoTradePage() {
         {/* 🛡️ [통합 패키지] 시장 매도 사이드카 연동 & 계좌 보호 비상 브레이크 사령부 */}
         <AccountSidecarControlPanel adminKey={ADMIN_KEY} />
 
-        {/* 🏛️ [TradingAgents] AI 직원 13인 헤지펀드 관제실 · 차트 오버레이 · 자동매매 매수 게이트 */}
-        <TradingAgentsFloorWidget
-          adminHeaders={hfAdminHeaders}
-          userId={currentUser?.id || (currentUser as any)?.uid || ""}
-          quickCandidates={(() => {
-            const seen = new Set<string>();
-            const list: { symbol: string; name: string; badge?: string }[] = [];
-            (data?.positions || []).forEach((p: any) => {
-              const s = String(p?.symbol || "").trim();
-              if (s && !seen.has(s.toUpperCase())) {
-                seen.add(s.toUpperCase());
-                list.push({ symbol: s, name: p?.name || s, badge: "보유" });
-              }
-            });
-            (data?.candidates || []).forEach((c: any) => {
-              const s = String(c?.symbol || "").trim();
-              if (s && !seen.has(s.toUpperCase())) {
-                seen.add(s.toUpperCase());
-                list.push({ symbol: s, name: c?.name || s, badge: `${c?.ai_score || ""}점` });
-              }
-            });
-            return list.slice(0, 10);
-          })()}
-          onDeployed={() => fetchStatus(true)}
-        />
+        {/* 🏛️ [TradingAgents] 13인 AI 헤지펀드 관제실 독립 탭 바로가기 바 */}
+        <div className="rounded-2xl bg-gradient-to-r from-indigo-950/60 via-slate-950/95 to-cyan-950/50 border border-cyan-500/35 px-4 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-500 to-cyan-500 text-slate-950 text-xs font-black shrink-0">
+              🏛️ TradingAgents · 13인 AI 헤지펀드 관제실
+            </span>
+            <span className="text-xs font-bold text-zinc-200 break-keep">
+              국내·미국 전 종목 13인 토론·뉴스 본문 스캔·차트 판정 및 1클릭 자동매매 투입은 전용 관리자 탭에서 쾌적하게 관리합니다.
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md border text-[11px] font-black shrink-0 ${
+                cfg.hedge_fund_gate_enabled
+                  ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
+                  : "bg-zinc-900 border-white/10 text-zinc-400"
+              }`}
+            >
+              자동 심사 게이트: {cfg.hedge_fund_gate_enabled ? `ON (${cfg.hedge_fund_gate_min_confidence ?? 60}점↑)` : "OFF"}
+            </span>
+          </div>
+          <Link
+            href="/admin/hedge-fund"
+            className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-indigo-400 hover:brightness-110 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 shadow-md shrink-0 transition-all"
+          >
+            <span>전용 관제실 열기</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
 
         {/* 🏢 0. AI 증권사 9대 부서 24시간 무인 협업 파이프라인 (기본 1줄 슬림 접힘 · 클릭 시 9대 부서 전체 펼침) */}
         <div

@@ -520,13 +520,22 @@ export default function AdminPage() {
                             </p>
                         </div>
                     </div>
-                    <button
-                        onClick={() => router.push('/admin/auto-trade')}
-                        className="w-full md:w-auto shrink-0 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-zinc-950 font-black text-sm shadow-xl shadow-emerald-500/25 transition-all flex items-center justify-center gap-2"
-                    >
-                        <Bot className="w-4 h-4" />
-                        자동매매 사령부 입장하기 →
-                    </button>
+                    <div className="w-full md:w-auto flex flex-col sm:flex-row gap-2.5 shrink-0">
+                        <button
+                            onClick={() => router.push('/admin/hedge-fund')}
+                            className="w-full sm:w-auto shrink-0 px-5 py-3.5 rounded-2xl bg-gradient-to-r from-indigo-500 via-cyan-500 to-sky-500 hover:brightness-110 text-zinc-950 font-black text-sm shadow-xl shadow-cyan-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                            <Users className="w-4 h-4" />
+                            13인 AI 헤지펀드 관제실 →
+                        </button>
+                        <button
+                            onClick={() => router.push('/admin/auto-trade')}
+                            className="w-full sm:w-auto shrink-0 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-zinc-950 font-black text-sm shadow-xl shadow-emerald-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                            <Bot className="w-4 h-4" />
+                            자동매매 사령부 입장하기 →
+                        </button>
+                    </div>
                 </div>
 
                 {/* ============================================================ */}
@@ -1385,6 +1394,31 @@ export default function AdminPage() {
 
                 {/* 3x2 Grid for Standard Tools */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+
+                    {/* 13-Agent TradingAgents AI Hedge Fund Control Room */}
+                    <div className="p-8 rounded-[2rem] bg-gradient-to-br from-indigo-600/20 via-cyan-600/10 to-transparent border border-cyan-500/35 flex flex-col h-full group hover:border-cyan-400/60 transition-all shadow-lg shadow-cyan-950/30">
+                        <div className="flex-grow">
+                            <div className="flex items-center justify-between mb-6">
+                                <Users className="w-10 h-10 text-cyan-400 group-hover:scale-110 transition-transform" />
+                                <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-cyan-500/20 text-cyan-200 border border-cyan-400/35">
+                                    TradingAgents · 13인 AI
+                                </span>
+                            </div>
+                            <h3 className="text-xl font-bold text-white mb-2">13인 AI 헤지펀드 관제실</h3>
+                            <p className="text-sm text-gray-300 leading-relaxed mb-6">
+                                국내·미국 전 종목을 대상으로 애널리스트 4인(차트·수급·뉴스 본문 스캔·재무) → 매수·매도 토론 → 리스크 3인 → PM 최종 결재 후 1클릭으로 자동매매에 투입합니다.
+                            </p>
+                        </div>
+                        <div className="pt-4 border-t border-cyan-500/20 mt-auto">
+                            <button
+                                onClick={() => router.push('/admin/hedge-fund')}
+                                className="flex items-center justify-center gap-2 w-full bg-gradient-to-r from-indigo-500 via-cyan-500 to-sky-500 hover:brightness-110 text-zinc-950 font-black py-3.5 px-6 rounded-2xl transition-all shadow-lg text-sm cursor-pointer"
+                            >
+                                <Users className="w-4 h-4" />
+                                13인 헤지펀드 관제실 열기
+                            </button>
+                        </div>
+                    </div>
 
                     {/* 24/7 AI Auto-Trading Command Center */}
                     <div className="p-8 rounded-[2rem] bg-gradient-to-br from-emerald-600/20 via-teal-600/10 to-transparent border border-emerald-500/30 flex flex-col h-full group hover:border-emerald-400/50 transition-all shadow-lg shadow-emerald-950/30">

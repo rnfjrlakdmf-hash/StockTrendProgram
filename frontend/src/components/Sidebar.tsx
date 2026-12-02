@@ -22,6 +22,7 @@ const navigationGroups: {
         items: [
             { name: "대표이사 집무실 · 임원회의", href: "/ceo-office", icon: Crown, desc: "5인의 AI 임원진이 대면 보고하고 종목별 끝장 토론 및 리포트 결재를 올리는 대표이사 전용 시스템입니다.", badge: "대표전용", adminOnly: true, nofollow: true },
             { name: "AI 매매 전략 자율 연습장", href: "/ceo-office?tab=lab", icon: FlaskConical, desc: "매매 규칙을 5년 주가로 시험하고 스스로 규칙을 교정하는 AI 매매 전략 랩입니다.", badge: "전략랩", adminOnly: true, nofollow: true },
+            { name: "13인 AI 헤지펀드 관제실", href: "/admin/hedge-fund", icon: Users, desc: "AI 직원 13명이 차트·수급·뉴스·기사 본문을 토론하고 진입·목표·손절가를 판정해 자동매매에 투입합니다.", badge: "13인AI", adminOnly: true, nofollow: true },
             { name: "AI 자동매매 사령부", href: "/admin/auto-trade", icon: Zap, desc: "실시간 계좌 보호 사이드카·가상/실전 자동매매 및 전략랩 45초 감시 제어판입니다.", badge: "AUTO", adminOnly: true, nofollow: true },
             { name: "관리자 센터", href: "/admin", icon: Shield, desc: "시스템 운영 현황, 사용자·푸시·방문자 리포트를 관리하는 관리자 센터입니다.", badge: "ADMIN", adminOnly: true, nofollow: true },
         ]

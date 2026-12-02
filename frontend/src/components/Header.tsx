@@ -705,6 +705,30 @@ export default function Header({ title = "대시보드", subtitle = "환영합�
                                 {user && ADMIN_EMAILS.includes(user.email?.toLowerCase() ?? '') && (
                                     <div className="space-y-2 pt-1">
                                         <Link 
+                                            href="/admin/hedge-fund" 
+                                            onClick={() => setIsProfileMenuOpen(false)} 
+                                            className="flex items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-indigo-500/20 via-cyan-500/15 to-amber-500/15 hover:from-indigo-500/30 hover:to-amber-500/25 text-cyan-200 border border-cyan-400/50 shadow-[0_0_15px_rgba(6,182,212,0.18)] transition-all font-black text-xs group"
+                                        >
+                                            <div className="flex items-center gap-2.5">
+                                                <div className="p-1.5 rounded-lg bg-cyan-500/25 text-cyan-300">
+                                                    <Users className="w-4 h-4" />
+                                                </div>
+                                                <div>
+                                                    <div className="font-black text-xs text-cyan-200 flex items-center gap-1.5">
+                                                        🏛️ 13인 AI 헤지펀드 관제실
+                                                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-amber-400 text-black">
+                                                            13인AI
+                                                        </span>
+                                                    </div>
+                                                    <div className="text-[10px] text-cyan-300/80 font-semibold">
+                                                        전 종목 13인 토론·본문스캔 &amp; 자동매매 투입
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <ChevronRight className="w-3.5 h-3.5 text-cyan-300 group-hover:translate-x-0.5 transition-transform" />
+                                        </Link>
+
+                                        <Link 
                                             href="/admin/auto-trade" 
                                             onClick={() => setIsProfileMenuOpen(false)} 
                                             className="flex items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-emerald-500/20 via-teal-500/20 to-cyan-500/20 hover:from-emerald-500/30 hover:to-cyan-500/30 text-emerald-200 border border-emerald-400/50 shadow-[0_0_15px_rgba(16,185,129,0.2)] transition-all font-black text-xs group"
