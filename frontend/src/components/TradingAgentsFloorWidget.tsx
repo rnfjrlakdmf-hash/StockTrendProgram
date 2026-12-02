@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { API_BASE_URL } from '@/lib/config';
+import TradingOfficeAnimation, { OfficeAgentSummary } from '@/components/TradingOfficeAnimation';
 import {
     Search,
     RefreshCw,
@@ -414,6 +415,7 @@ export default function TradingAgentsFloorWidget({
 
     const [loading, setLoading] = useState<boolean>(false);
     const [loadingStage, setLoadingStage] = useState<number>(0); // 1~4 단계 불빛 애니메이션
+    const [postFinishStage, setPostFinishStage] = useState<number>(0); // 완료 직후 4단계 PM 도장 3.5초 유지
     const [errorMsg, setErrorMsg] = useState<string>('');
     const [result, setResult] = useState<HedgeFundResult | null>(null);
 
@@ -538,11 +540,12 @@ export default function TradingAgentsFloorWidget({
         setErrorMsg('');
         setDeployMsg('');
         setLoading(true);
+        setPostFinishStage(0);
         setLoadingStage(1);
 
-        const t1 = setTimeout(() => setLoadingStage(2), 1800);
-        const t2 = setTimeout(() => setLoadingStage(3), 4200);
-        const t3 = setTimeout(() => setLoadingStage(4), 6800);
+        const t1 = setTimeout(() => setLoadingStage(2), 1100);
+        const t2 = setTimeout(() => setLoadingStage(3), 2300);
+        const t3 = setTimeout(() => setLoadingStage(4), 3400);
 
         try {
             const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/analyze`, {
@@ -563,6 +566,8 @@ export default function TradingAgentsFloorWidget({
                 setResult(json);
                 setQuery(`${json.name} (${json.symbol})`);
                 loadHistoryAndGate();
+                setPostFinishStage(4);
+                setTimeout(() => setPostFinishStage(0), 3800);
             } else {
                 setErrorMsg(json?.message || '13인 헤지펀드 분석을 완료하지 못했습니다.');
             }
@@ -860,6 +865,61 @@ export default function TradingAgentsFloorWidget({
                     ⚠️ {errorMsg}
                 </div>
             )}
+
+            {/* 🏢 2D 픽셀 라이브 트레이딩 오피스 (AI 직원 13명이 실제 방을 걸어 다니며 회의·결재!) */}
+            <TradingOfficeAnimation
+                isAnalyzing={loading || postFinishStage > 0}
+                activeStage={loading ? loadingStage : postFinishStage}
+                stockLabel={result ? `${result.name} (${result.symbol})` : query}
+                pmDecision={result?.pm?.decision || null}
+                pmConfidence={result?.pm?.confidence || 0}
+                entryLabel={result?.trade_plan?.entry_str || ''}
+                targetLabel={result?.trade_plan?.target_str || ''}
+                stopLabel={result?.trade_plan?.stop_loss_str || ''}
+                agentSummaries={(() => {
+                    if (!result) return [] as OfficeAgentSummary[];
+                    const list: OfficeAgentSummary[] = [];
+                    (result.analysts || []).forEach((an) => {
+                        const stTxt = an.stance === 'BULL' ? '🟢 긍정' : an.stance === 'BEAR' ? '🔴 주의' : '🟡 중립';
+                        list.push({
+                            id: an.id,
+                            name: an.name,
+                            role: an.role,
+                            icon: an.icon,
+                            stage: 1,
+                            badge: `${stTxt} ${an.score}점`,
+                        });
+                    });
+                    if (result.debate?.manager) {
+                        const w = result.debate.manager.winner;
+                        list.push({
+                            id: 'research_manager',
+                            name: result.debate.manager.name,
+                            role: result.debate.manager.role,
+                            icon: result.debate.manager.icon,
+                            stage: 2,
+                            badge: w === 'BULL' ? '🐂 매수파 승리!' : w === 'BEAR' ? '🐻 매도파 승리!' : '⚖️ 팽팽(관망)',
+                        });
+                    }
+                    (result.risk_committee || []).forEach((rc) => {
+                        list.push({
+                            id: rc.id,
+                            name: rc.name,
+                            role: rc.role,
+                            icon: rc.icon,
+                            stage: 3,
+                            badge: rc.vote === 'APPROVE' ? '✅ 승인' : rc.vote === 'REJECT' ? '⛔ 반대' : '⚠️ 신중',
+                        });
+                    });
+                    return list;
+                })()}
+                onSelectAgent={(_agentId, stage) => {
+                    if (stage === 1) setDetailTab('analysts');
+                    else if (stage === 2) setDetailTab('debate');
+                    else if (stage === 3) setDetailTab('risk');
+                    else setDetailTab('history');
+                }}
+            />
 
             {/* 4단계 13인 헤지펀드 조직도 라이브 파이프라인 */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
