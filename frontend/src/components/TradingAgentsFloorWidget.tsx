@@ -173,8 +173,14 @@ function PriceOverlayCandleChart({
     plan: HedgeFundResult['trade_plan'];
     isUs: boolean;
 }) {
+    type GuideTarget = 'target' | 'target1' | 'entry' | 'stop' | 'ma20' | null;
     const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+    const [hoveredTarget, setHoveredTarget] = useState<GuideTarget>(null);
+    const [pinnedTarget, setPinnedTarget] = useState<GuideTarget>(null);
     const [showGuide, setShowGuide] = useState<boolean>(false);
+    const activeTarget: GuideTarget = hoveredTarget ?? pinnedTarget;
+    const togglePin = (key: Exclude<GuideTarget, null>) =>
+        setPinnedTarget((prev) => (prev === key ? null : key));
 
     const fmt = (p: number) => (isUs ? `$${p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `${Math.round(p).toLocaleString()}원`);
 
@@ -214,13 +220,14 @@ function PriceOverlayCandleChart({
         const stepX = plotW / Math.max(1, bars.length);
         const candleW = Math.max(3, Math.min(10, stepX * 0.62));
         const maxVol = Math.max(1, ...bars.map((b) => b.volume || 0));
+        const avgVol = Math.max(1, bars.reduce((acc, b) => acc + (b.volume || 0), 0) / Math.max(1, bars.length));
 
         const ma20Pts = bars
             .map((b, i) => (b.ma20 ? `${(padL + i * stepX + stepX / 2).toFixed(1)},${yOf(b.ma20).toFixed(1)}` : null))
             .filter(Boolean)
             .join(' ');
 
-        return { W, H, padL, padR, padT, padB, plotW, plotH, minP, maxP, yOf, stepX, candleW, maxVol, ma20Pts };
+        return { W, H, padL, padR, padT, padB, plotW, plotH, minP, maxP, yOf, stepX, candleW, maxVol, avgVol, ma20Pts };
     }, [bars, plan]);
 
     if (!chartData || bars.length === 0) {
@@ -231,18 +238,98 @@ function PriceOverlayCandleChart({
         );
     }
 
-    const { W, H, padL, padT, plotW, plotH, yOf, stepX, candleW, maxVol, ma20Pts } = chartData;
+    const { W, H, padL, padT, plotW, plotH, yOf, stepX, candleW, maxVol, avgVol, ma20Pts } = chartData;
     const hovered = hoverIdx !== null ? bars[hoverIdx] : bars[bars.length - 1];
     const latestBar = bars[bars.length - 1];
     const latestMa20 = latestBar?.ma20;
     const isAboveMa20 = latestMa20 ? plan.current_price >= latestMa20 : null;
 
-    const levelLines = [
-        { label: `🏆 최종목표`, price: plan.target_price, color: '#fbbf24', dash: '5 3', bg: '#78350f' },
-        { label: `🎯 1차익절`, price: plan.target_1_price, color: '#34d399', dash: '4 3', bg: '#064e3b' },
-        { label: `🟢 진입가`, price: plan.entry_price, color: '#38bdf8', dash: '', bg: '#0c4a6e' },
-        { label: `🛡️ 손절선`, price: plan.stop_loss_price, color: '#fb7185', dash: '4 3', bg: '#881337' },
+    const levelLines: {
+        key: 'target' | 'target1' | 'entry' | 'stop';
+        label: string;
+        price: number;
+        color: string;
+        dash: string;
+        bg: string;
+    }[] = [
+        { key: 'target', label: `🏆 최종목표`, price: plan.target_price, color: '#fbbf24', dash: '5 3', bg: '#78350f' },
+        { key: 'target1', label: `🎯 1차익절`, price: plan.target_1_price, color: '#34d399', dash: '4 3', bg: '#064e3b' },
+        { key: 'entry', label: `🟢 진입가`, price: plan.entry_price, color: '#38bdf8', dash: '', bg: '#0c4a6e' },
+        { key: 'stop', label: `🛡️ 손절선`, price: plan.stop_loss_price, color: '#fb7185', dash: '4 3', bg: '#881337' },
     ];
+
+    const liveCallout = (() => {
+        if (activeTarget === 'target') {
+            return {
+                boxClass: 'bg-amber-950/50 border-amber-400/55 text-amber-100',
+                titleClass: 'text-amber-300',
+                title: `🏆 주황 점선 · 최종 목표선 (${plan.target_str} / +${plan.tp_final_pct}%)`,
+                body: `증권사 목표가 등을 반영한 꼭대기 깃발입니다. 여기까지 오르면 큰 수익 목표 달성! (틀릴 때 손실 대비 약 ${plan.risk_reward_ratio}배 수익 구간)`,
+            };
+        }
+        if (activeTarget === 'target1') {
+            return {
+                boxClass: 'bg-emerald-950/50 border-emerald-400/55 text-emerald-100',
+                titleClass: 'text-emerald-300',
+                title: `🎯 초록 점선 · 1차 반팔기선 (${plan.target_1_str} / +${plan.tp1_pct}%)`,
+                body: `끝까지 기다리다 수익을 다 반납하지 않도록, 이 선에 닿으면 보유량의 절반을 먼저 팔아 수익을 주머니에 안전하게 챙기는 익절선입니다.`,
+            };
+        }
+        if (activeTarget === 'entry') {
+            return {
+                boxClass: 'bg-sky-950/50 border-sky-400/55 text-sky-100',
+                titleClass: 'text-sky-300',
+                title: `🔵 하늘 실선 · 추천 진입선 (${plan.entry_str})`,
+                body: `현재가(${fmt(plan.current_price)})에 급하게 따라 사지 말고, 주가가 잠깐 숨 고르며 이 선 근처로 눌렸을 때 나눠 사기 좋은 매수 대기선입니다.`,
+            };
+        }
+        if (activeTarget === 'stop') {
+            return {
+                boxClass: 'bg-rose-950/50 border-rose-400/55 text-rose-100',
+                titleClass: 'text-rose-300',
+                title: `🔴 빨간 점선 · 손절 안전벨트 (${plan.stop_loss_str} / ${plan.sl_pct}%)`,
+                body: `예상이 빗나가 주가가 이 선 아래로 무너지면, 더 큰 손실로 번지기 전에 미련 없이 빠져나오는 원금 보호 방어선입니다.`,
+            };
+        }
+        if (activeTarget === 'ma20') {
+            return {
+                boxClass: 'bg-yellow-950/45 border-yellow-400/55 text-yellow-100',
+                titleClass: 'text-yellow-300',
+                title: `🟨 노란 곡선 · 20일 평균선 (${latestMa20 ? fmt(latestMa20) : '최근 한 달 평균'})`,
+                body:
+                    `최근 20거래일(약 한 달) 주가의 평균선(단기 생명선)입니다. ` +
+                    (isAboveMa20 === true
+                        ? `지금 주가는 노란 선 위에 있어 상승 분위기가 살아 있습니다!`
+                        : isAboveMa20 === false
+                        ? `지금 주가는 노란 선 아래에서 바닥을 다지는 중이므로 몰빵 금지·분할 매수가 안전합니다!`
+                        : `주가가 이 선 위면 상승 분위기, 아래면 조정·바닥 다지기 구간입니다.`),
+            };
+        }
+        if (hoverIdx !== null && bars[hoverIdx]) {
+            const b = bars[hoverIdx];
+            const isUp = b.close >= b.open;
+            const dayPct = b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0;
+            const volRatio = (b.volume || 0) / avgVol;
+            const volMsg =
+                volRatio >= 1.5
+                    ? ` 이날은 거래량이 평소 대비 ${volRatio.toFixed(1)}배로 돈이 크게 몰렸습니다.`
+                    : '';
+            const maMsg = b.ma20
+                ? b.close >= b.ma20
+                    ? ` 노란 20일 평균선(${fmt(b.ma20)}) 위 강세 구간!`
+                    : ` 노란 20일 평균선(${fmt(b.ma20)}) 아래 조정 구간!`
+                : '';
+            return {
+                boxClass: isUp
+                    ? 'bg-rose-950/35 border-rose-400/40 text-zinc-100'
+                    : 'bg-sky-950/35 border-sky-400/40 text-zinc-100',
+                titleClass: isUp ? 'text-rose-300' : 'text-sky-300',
+                title: `${isUp ? '🟥' : '🟦'} ${b.date} 막대 (${isUp ? '시작가보다 오른 날' : '시작가보다 내린 날'} · ${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(1)}%)`,
+                body: `아침 ${fmt(b.open)}에 시작해 최고 ${fmt(b.high)} · 최저 ${fmt(b.low)}를 오간 뒤 ${fmt(b.close)}로 마감했습니다.${volMsg}${maMsg}`,
+            };
+        }
+        return null;
+    })();
 
     // 우측 라벨 겹침 방지 간격 보정
     const positionedLevels = levelLines
@@ -356,7 +443,10 @@ function PriceOverlayCandleChart({
                 <svg
                     viewBox={`0 0 ${W} ${H}`}
                     className="w-full h-auto min-w-[500px] select-none"
-                    onMouseLeave={() => setHoverIdx(null)}
+                    onMouseLeave={() => {
+                        setHoverIdx(null);
+                        setHoveredTarget(null);
+                    }}
                 >
                     {/* 가로 보조 그리드 */}
                     {[0.2, 0.4, 0.6, 0.8].map((r) => {
@@ -391,18 +481,7 @@ function PriceOverlayCandleChart({
                         );
                     })}
 
-                    {/* 20일 이동평균선 */}
-                    {ma20Pts && (
-                        <polyline
-                            fill="none"
-                            stroke="#facc15"
-                            strokeWidth={1.5}
-                            strokeOpacity={0.75}
-                            points={ma20Pts}
-                        />
-                    )}
-
-                    {/* 캔들스틱 */}
+                    {/* 캔들스틱 (마우스 호버·모바일 터치 시 해당 날짜 쉬운 설명) */}
                     {bars.map((b, i) => {
                         const cx = padL + i * stepX + stepX / 2;
                         const x = cx - candleW / 2;
@@ -419,7 +498,14 @@ function PriceOverlayCandleChart({
                         return (
                             <g
                                 key={`c-${i}`}
-                                onMouseEnter={() => setHoverIdx(i)}
+                                onMouseEnter={() => {
+                                    setHoverIdx(i);
+                                    setHoveredTarget(null);
+                                }}
+                                onClick={() => {
+                                    setHoverIdx(i);
+                                    setPinnedTarget(null);
+                                }}
                                 className="cursor-crosshair"
                             >
                                 {isHov && (
@@ -428,52 +514,103 @@ function PriceOverlayCandleChart({
                                         x2={cx}
                                         y1={padT}
                                         y2={padT + plotH}
-                                        stroke="rgba(255,255,255,0.25)"
+                                        stroke="rgba(255,255,255,0.28)"
                                         strokeDasharray="3 3"
                                     />
                                 )}
-                                <line x1={cx} x2={cx} y1={yHigh} y2={yLow} stroke={color} strokeWidth={1.2} />
+                                <line x1={cx} x2={cx} y1={yHigh} y2={yLow} stroke={color} strokeWidth={isHov ? 2 : 1.2} />
                                 <rect x={x} y={bodyTop} width={candleW} height={bodyH} fill={color} rx={1} />
                                 <rect x={padL + i * stepX} y={padT} width={stepX} height={plotH} fill="transparent" />
                             </g>
                         );
                     })}
 
-                    {/* 진입가 · 1차익절 · 최종목표 · 손절선 오버레이 */}
-                    {positionedLevels.map((lv, idx) => (
-                        <g key={`lv-${idx}`}>
-                            <line
-                                x1={padL}
-                                x2={padL + plotW}
-                                y1={lv.y}
-                                y2={lv.y}
-                                stroke={lv.color}
-                                strokeWidth={lv.dash ? 1.4 : 1.9}
-                                strokeDasharray={lv.dash || undefined}
-                                strokeOpacity={0.92}
+                    {/* 20일 이동평균선 (두꺼운 투명 터치·호버 영역 포함) */}
+                    {ma20Pts && (
+                        <g
+                            className="cursor-pointer"
+                            onMouseEnter={() => setHoveredTarget('ma20')}
+                            onMouseLeave={() => setHoveredTarget((prev) => (prev === 'ma20' ? null : prev))}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                togglePin('ma20');
+                            }}
+                        >
+                            <polyline
+                                fill="none"
+                                stroke="#facc15"
+                                strokeWidth={activeTarget === 'ma20' ? 3.2 : 1.7}
+                                strokeOpacity={activeTarget && activeTarget !== 'ma20' ? 0.3 : activeTarget === 'ma20' ? 1 : 0.8}
+                                points={ma20Pts}
                             />
-                            <rect
-                                x={padL + plotW + 4}
-                                y={lv.labelY - 9}
-                                width={114}
-                                height={18}
-                                rx={4}
-                                fill={lv.bg}
-                                stroke={lv.color}
-                                strokeWidth={0.9}
+                            <polyline
+                                fill="none"
+                                stroke="transparent"
+                                strokeWidth={14}
+                                points={ma20Pts}
                             />
-                            <text
-                                x={padL + plotW + 9}
-                                y={lv.labelY + 3.5}
-                                fill="#ffffff"
-                                fontSize={9.5}
-                                fontWeight={700}
-                                fontFamily="monospace"
-                            >
-                                {lv.label.split(' ')[0]} {fmt(lv.price)}
-                            </text>
                         </g>
-                    ))}
+                    )}
+
+                    {/* 진입가 · 1차익절 · 최종목표 · 손절선 오버레이 (선/배지 호버·터치 시 강조 + 설명) */}
+                    {positionedLevels.map((lv) => {
+                        const isFocused = activeTarget === lv.key;
+                        const isDimmed = activeTarget !== null && !isFocused;
+                        return (
+                            <g
+                                key={`lv-${lv.key}`}
+                                className="cursor-pointer"
+                                onMouseEnter={() => setHoveredTarget(lv.key)}
+                                onMouseLeave={() => setHoveredTarget((prev) => (prev === lv.key ? null : prev))}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    togglePin(lv.key);
+                                }}
+                            >
+                                {/* 쉬운 마우스/터치 감지를 위한 투명 12px 히트 라인 */}
+                                <line
+                                    x1={padL}
+                                    x2={padL + plotW}
+                                    y1={lv.y}
+                                    y2={lv.y}
+                                    stroke="transparent"
+                                    strokeWidth={12}
+                                />
+                                <line
+                                    x1={padL}
+                                    x2={padL + plotW}
+                                    y1={lv.y}
+                                    y2={lv.y}
+                                    stroke={lv.color}
+                                    strokeWidth={isFocused ? 3.0 : lv.dash ? 1.4 : 1.9}
+                                    strokeDasharray={lv.dash || undefined}
+                                    strokeOpacity={isDimmed ? 0.28 : 0.96}
+                                />
+                                <rect
+                                    x={padL + plotW + 4}
+                                    y={lv.labelY - 9}
+                                    width={114}
+                                    height={18}
+                                    rx={4}
+                                    fill={lv.bg}
+                                    stroke={lv.color}
+                                    strokeWidth={isFocused ? 2.0 : 0.9}
+                                    opacity={isDimmed ? 0.45 : 1}
+                                />
+                                <text
+                                    x={padL + plotW + 9}
+                                    y={lv.labelY + 3.5}
+                                    fill="#ffffff"
+                                    fontSize={9.5}
+                                    fontWeight={700}
+                                    fontFamily="monospace"
+                                    opacity={isDimmed ? 0.55 : 1}
+                                >
+                                    {lv.label.split(' ')[0]} {fmt(lv.price)}
+                                </text>
+                            </g>
+                        );
+                    })}
 
                     {/* X축 시작/중간/끝 날짜 라벨 */}
                     {[0, Math.floor(bars.length / 2), bars.length - 1].map((idx) => {
@@ -497,13 +634,67 @@ function PriceOverlayCandleChart({
                 </svg>
             </div>
 
-            {/* 차트 하단 범례 (5개 항목 동일 선상 깔끔 정렬) */}
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-1 pt-1.5 border-t border-white/5 text-[10px] font-bold text-zinc-300">
-                <span className="text-amber-300 whitespace-nowrap">━ 🏆 목표 {plan.target_str} (+{plan.tp_final_pct}%)</span>
-                <span className="text-emerald-300 whitespace-nowrap">━ 🎯 1차 {plan.target_1_str} (+{plan.tp1_pct}%)</span>
-                <span className="text-sky-300 whitespace-nowrap">━ 🟢 진입 {plan.entry_str}</span>
-                <span className="text-rose-300 whitespace-nowrap">━ 🛡️ 손절 {plan.stop_loss_str} ({plan.sl_pct}%)</span>
-                <span className="text-yellow-300 whitespace-nowrap">━ 20일 평균선</span>
+            {/* 마우스 호버 · 손가락 터치 실시간 초보자 쉬운 설명 리본 */}
+            <div
+                className={`rounded-lg border px-2.5 py-2 text-[11px] leading-snug transition-colors ${
+                    liveCallout
+                        ? liveCallout.boxClass
+                        : 'bg-white/[0.03] border-white/10 text-zinc-400'
+                }`}
+            >
+                {liveCallout ? (
+                    <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-0.5 break-keep">
+                            <div className={`font-black text-[11.5px] ${liveCallout.titleClass}`}>
+                                {liveCallout.title}
+                            </div>
+                            <div className="text-[11px] text-zinc-200">{liveCallout.body}</div>
+                        </div>
+                        {pinnedTarget && (
+                            <button
+                                type="button"
+                                onClick={() => setPinnedTarget(null)}
+                                className="text-[10px] px-1.5 py-0.5 rounded bg-black/40 text-zinc-300 hover:text-white shrink-0 cursor-pointer"
+                            >
+                                ✕
+                            </button>
+                        )}
+                    </div>
+                ) : (
+                    <div className="flex items-center gap-1.5 break-keep">
+                        <span>👆</span>
+                        <span>
+                            차트 위의 <strong className="text-zinc-200">가로선(목표·1차·진입·손절)·노란 20일선·막대</strong>나 아래 항목에 마우스·손가락을 대면 초보자 쉬운 설명이 바로 뜹니다!
+                        </span>
+                    </div>
+                )}
+            </div>
+
+            {/* 차트 하단 범례 (5개 항목 동일 선상 정렬 · 호버/터치 시 해당 선 강조 + 설명) */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-1 pt-1.5 border-t border-white/5 text-[10px] font-bold text-zinc-300">
+                {[
+                    { key: 'target' as const, cls: 'text-amber-300', activeBg: 'bg-amber-500/20 border-amber-400/50', text: `━ 🏆 목표 ${plan.target_str} (+${plan.tp_final_pct}%)` },
+                    { key: 'target1' as const, cls: 'text-emerald-300', activeBg: 'bg-emerald-500/20 border-emerald-400/50', text: `━ 🎯 1차 ${plan.target_1_str} (+${plan.tp1_pct}%)` },
+                    { key: 'entry' as const, cls: 'text-sky-300', activeBg: 'bg-sky-500/20 border-sky-400/50', text: `━ 🟢 진입 ${plan.entry_str}` },
+                    { key: 'stop' as const, cls: 'text-rose-300', activeBg: 'bg-rose-500/20 border-rose-400/50', text: `━ 🛡️ 손절 ${plan.stop_loss_str} (${plan.sl_pct}%)` },
+                    { key: 'ma20' as const, cls: 'text-yellow-300', activeBg: 'bg-yellow-500/20 border-yellow-400/50', text: '━ 20일 평균선' },
+                ].map((item) => {
+                    const isAct = activeTarget === item.key;
+                    return (
+                        <button
+                            key={item.key}
+                            type="button"
+                            onMouseEnter={() => setHoveredTarget(item.key)}
+                            onMouseLeave={() => setHoveredTarget((prev) => (prev === item.key ? null : prev))}
+                            onClick={() => togglePin(item.key)}
+                            className={`whitespace-nowrap px-1.5 py-0.5 rounded border transition-all cursor-pointer ${item.cls} ${
+                                isAct ? item.activeBg : 'border-transparent hover:bg-white/5'
+                            }`}
+                        >
+                            {item.text}
+                        </button>
+                    );
+                })}
             </div>
         </div>
     );
