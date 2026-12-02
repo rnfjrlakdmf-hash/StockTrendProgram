@@ -18,6 +18,8 @@ import {
     Loader2,
     ExternalLink,
     Newspaper,
+    HelpCircle,
+    X,
 } from 'lucide-react';
 
 interface ChartBar {
@@ -172,6 +174,7 @@ function PriceOverlayCandleChart({
     isUs: boolean;
 }) {
     const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+    const [showGuide, setShowGuide] = useState<boolean>(false);
 
     const fmt = (p: number) => (isUs ? `$${p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `${Math.round(p).toLocaleString()}원`);
 
@@ -230,6 +233,9 @@ function PriceOverlayCandleChart({
 
     const { W, H, padL, padT, plotW, plotH, yOf, stepX, candleW, maxVol, ma20Pts } = chartData;
     const hovered = hoverIdx !== null ? bars[hoverIdx] : bars[bars.length - 1];
+    const latestBar = bars[bars.length - 1];
+    const latestMa20 = latestBar?.ma20;
+    const isAboveMa20 = latestMa20 ? plan.current_price >= latestMa20 : null;
 
     const levelLines = [
         { label: `🏆 최종목표`, price: plan.target_price, color: '#fbbf24', dash: '5 3', bg: '#78350f' },
@@ -250,11 +256,23 @@ function PriceOverlayCandleChart({
 
     return (
         <div className="bg-black/60 border border-white/10 rounded-xl p-2.5 space-y-2">
-            {/* 상단 실시간 캔들 정보 바 */}
+            {/* 상단 실시간 캔들 정보 바 + 초보자 10초 차트 보는 법 버튼 */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px]">
                 <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-black text-cyan-300">📈 진입·목표·손절 가격 차트 (최근 {bars.length}거래일)</span>
                     <span className="text-zinc-400 font-mono">{hovered?.date}</span>
+                    <button
+                        type="button"
+                        onClick={() => setShowGuide((prev) => !prev)}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10.5px] font-black transition-all cursor-pointer ${
+                            showGuide
+                                ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
+                                : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-400/40'
+                        }`}
+                    >
+                        {showGuide ? <X className="w-3 h-3" /> : <HelpCircle className="w-3 h-3" />}
+                        <span>{showGuide ? '안내 닫기' : '차트 보는 법 (초보 10초 요약)'}</span>
+                    </button>
                 </div>
                 {hovered && (
                     <div className="flex items-center gap-2 font-mono text-[10.5px] text-zinc-300 flex-wrap">
@@ -265,6 +283,74 @@ function PriceOverlayCandleChart({
                     </div>
                 )}
             </div>
+
+            {/* 초보자용 10초 차트 보는 법 안내 카드 (현재 종목 실제 가격·20일선 위치 자동 반영) */}
+            {showGuide && (
+                <div className="rounded-xl bg-slate-950/95 border border-amber-400/40 p-3 space-y-2.5 text-[11.5px] leading-relaxed shadow-lg">
+                    <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                        <span className="font-black text-amber-300">
+                            🗺️ 초보자 10초 차트 보는 법 — “어디서 사고, 어디서 팔고, 틀리면 어디서 나올까?”
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setShowGuide(false)}
+                            className="text-zinc-400 hover:text-white text-[11px] font-bold px-1.5 py-0.5 rounded bg-white/5 cursor-pointer"
+                        >
+                            닫기 ✕
+                        </button>
+                    </div>
+
+                    {/* 가로 4줄 가격선 설명 */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="rounded-lg bg-amber-950/35 border border-amber-400/30 p-2 break-keep">
+                            <div className="font-black text-amber-300">🏆 주황 점선 · 최종 목표 ({plan.target_str} / +{plan.tp_final_pct}%)</div>
+                            <p className="text-zinc-200 text-[11px] mt-0.5">증권사 목표가 등을 반영한 꼭대기 깃발입니다. 여기까지 오르면 대박 목표 달성!</p>
+                        </div>
+                        <div className="rounded-lg bg-emerald-950/35 border border-emerald-400/30 p-2 break-keep">
+                            <div className="font-black text-emerald-300">🎯 초록 점선 · 1차 반팔기 ({plan.target_1_str} / +{plan.tp1_pct}%)</div>
+                            <p className="text-zinc-200 text-[11px] mt-0.5">욕심부리다 수익을 놓치지 않게, 절반을 먼저 팔아 수익을 주머니에 챙기는 자리입니다.</p>
+                        </div>
+                        <div className="rounded-lg bg-sky-950/35 border border-sky-400/35 p-2 break-keep">
+                            <div className="font-black text-sky-300">🔵 하늘 실선 · 추천 진입가 ({plan.entry_str})</div>
+                            <p className="text-zinc-200 text-[11px] mt-0.5">지금 급하게 따라 사지 말고, 주가가 살짝 눌려 이 선 근처에 올 때 나눠 사는 대기선입니다.</p>
+                        </div>
+                        <div className="rounded-lg bg-rose-950/35 border border-rose-400/35 p-2 break-keep">
+                            <div className="font-black text-rose-300">🔴 빨간 점선 · 손절 안전벨트 ({plan.stop_loss_str} / {plan.sl_pct}%)</div>
+                            <p className="text-zinc-200 text-[11px] mt-0.5">예상이 빗나가 이 선 밑으로 내려가면, 더 큰 손실을 막기 위해 빠져나오는 방어선입니다.</p>
+                        </div>
+                    </div>
+
+                    {/* 막대 · 노란 20일 평균선 · 거래량 · 손익비 쉬운 설명 */}
+                    <div className="rounded-lg bg-white/[0.04] border border-white/10 p-2.5 space-y-1.5 text-[11px] text-zinc-200 break-keep">
+                        <div>
+                            <strong className="text-white">🟥 빨간 막대 / 🟦 파란 막대:</strong>{' '}
+                            그날 시작가보다 <span className="text-rose-300 font-bold">올라서 끝나면 빨강</span>,{' '}
+                            <span className="text-sky-300 font-bold">내려서 끝나면 파랑</span>입니다. 맨 아래 짙은 막대는{' '}
+                            <span className="text-cyan-300 font-bold">거래량</span>(높을수록 돈이 많이 몰린 날!)이며, 막대에 마우스를 올리면 그날의 시·고·저·종가가 보입니다.
+                        </div>
+                        <div>
+                            <strong className="text-yellow-300">🟨 노란 곡선 (20일 평균선):</strong>{' '}
+                            최근 한 달 평균 주가(단기 생명선)입니다.{' '}
+                            {isAboveMa20 === true ? (
+                                <span className="text-emerald-300 font-bold">
+                                    지금 주가는 노란 선 위에 있어 상승 분위기가 살아 있습니다!
+                                </span>
+                            ) : isAboveMa20 === false ? (
+                                <span className="text-amber-300 font-bold">
+                                    지금 주가는 노란 선 아래에서 바닥을 다지는 중이므로 몰빵 금지·분할 매수가 안전합니다!
+                                </span>
+                            ) : (
+                                <span>주가가 노란 선 위면 상승 분위기, 아래면 조정·바닥 다지기 구간입니다.</span>
+                            )}
+                        </div>
+                        <div>
+                            <strong className="text-cyan-300">⚖️ 손익비 1 : {plan.risk_reward_ratio}:</strong>{' '}
+                            틀렸을 때 <strong>1만 원</strong> 잃는다면, 최종 목표까지 맞았을 때 약{' '}
+                            <strong className="text-amber-300">{plan.risk_reward_ratio}만 원</strong> 버는 싸움이라는 뜻입니다. (보통 1 : 2 이상이면 유리한 자리!)
+                        </div>
+                    </div>
+                </div>
+            )}
 
             <div className="w-full overflow-x-auto">
                 <svg
