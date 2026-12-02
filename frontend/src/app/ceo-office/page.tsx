@@ -5184,6 +5184,7 @@ export default function CeoOfficePage() {
     const [summaryViewMode, setSummaryViewMode] = useState<'table' | 'cards'>('table');
     const [weeklySubView, setWeeklySubView] = useState<'both' | 'review' | 'calendar'>('both');
     const [weeklyReviewExpanded, setWeeklyReviewExpanded] = useState<Record<number, boolean>>({});
+    const [top3Expanded, setTop3Expanded] = useState<Record<number, boolean>>({});
     const [weeklyForensicExpanded, setWeeklyForensicExpanded] = useState<Record<number, boolean>>({});
     const [weeklyReview, setWeeklyReview] = useState<any>(null);
     const [weeklyCalendar, setWeeklyCalendar] = useState<any>(null);
@@ -12138,105 +12139,221 @@ export default function CeoOfficePage() {
                                                 </div>
                                             </div>
 
-                                            {/* 🚀 차주 월요일 개장 최우선 타겟 Top 3 */}
-                                            <div className="space-y-3">
-                                                <div className="flex items-center justify-between">
-                                                    <h4 className="text-base sm:text-lg font-black text-amber-300 flex items-center gap-2">
-                                                        <span>🚀</span>
-                                                        <span>차주(월요일) 개장 집중 공략 Top 3 타겟 &amp; 매매 시나리오</span>
-                                                    </h4>
-                                                    <span className="text-xs text-gray-400">복기 결과 기대수익률 최상위 엄선</span>
-                                                </div>
-                                                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-                                                    {(weeklyReview?.monday_top3 || []).map((item: any) => (
-                                                        <div key={item.rank} className="bg-gradient-to-br from-[#111c33] to-[#0a101f] border-2 border-amber-500/35 rounded-2xl p-4 flex flex-col justify-between space-y-3">
-                                                            <div className="space-y-2.5">
-                                                                <div className="flex items-center justify-between gap-2">
-                                                                    <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-black text-xs">
-                                                                        🏆 월요일 {item.rank}순위 · {item.stock_name}
-                                                                    </span>
-                                                                    <span className="text-xs font-bold text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded border border-amber-500/30">
-                                                                        {item.broker}
-                                                                    </span>
-                                                                </div>
-
-                                                                {(item.company_summary || (item.theme_tags && item.theme_tags.length > 0)) && (
-                                                                    <div className="bg-indigo-950/35 border border-indigo-400/30 rounded-xl p-2.5 space-y-1.5 text-[11px] leading-relaxed">
-                                                                        <div className="flex flex-wrap items-center gap-1">
-                                                                            {item.sector_name && (
-                                                                                <span className="px-2 py-0.5 rounded-md bg-white/10 text-gray-200 font-bold text-[10px] border border-white/10">
-                                                                                    🏢 {item.sector_name}
-                                                                                </span>
-                                                                            )}
-                                                                            {(item.theme_tags || []).map((tag: string, tIdx: number) => (
-                                                                                <span
-                                                                                    key={tIdx}
-                                                                                    className="px-2 py-0.5 rounded-md bg-sky-500/20 text-sky-300 font-black text-[10px] border border-sky-400/30"
-                                                                                >
-                                                                                    {tag}
-                                                                                </span>
-                                                                            ))}
-                                                                        </div>
-                                                                        {item.company_summary && (
-                                                                            <p className="text-gray-200 font-medium break-keep">
-                                                                                <strong className="text-indigo-300 font-black">기업 소개: </strong>
-                                                                                {item.company_summary}
-                                                                            </p>
-                                                                        )}
-                                                                        {item.theme_summary && (
-                                                                            <p className="text-sky-200/90 font-medium break-keep pt-1 border-t border-white/10">
-                                                                                <strong className="text-sky-300 font-black">🏷️ 테마 설명: </strong>
-                                                                                {item.theme_summary}
-                                                                            </p>
-                                                                        )}
-                                                                    </div>
-                                                                )}
-
-                                                                <div className="bg-black/50 border border-white/10 rounded-xl p-3 flex items-center justify-between text-xs">
-                                                                    <div>
-                                                                        <div className="text-[10px] text-gray-400 font-bold">현재가 ➔ 목표주가</div>
-                                                                        <div className="font-black text-white font-mono mt-0.5">
-                                                                            {item.current_price.split(' ')[0]} ➔ <span className="text-amber-300">{item.target_price}</span>
-                                                                        </div>
-                                                                    </div>
-                                                                    <div className="text-right">
-                                                                        <div className="text-[10px] text-rose-300 font-bold">기대수익률</div>
-                                                                        <div className="text-sm font-black text-rose-400 font-mono">{item.upside_pct}</div>
-                                                                    </div>
-                                                                </div>
-
-                                                                <div className="space-y-1.5 text-xs">
-                                                                    <div className="bg-emerald-950/35 border border-emerald-500/30 rounded-lg p-2.5">
-                                                                        <span className="text-emerald-300 font-black block mb-0.5">🎯 월요일 진입 타점:</span>
-                                                                        <span className="text-gray-200 font-medium">{item.entry_strategy}</span>
-                                                                    </div>
-                                                                    <div className="bg-rose-950/30 border border-rose-500/25 rounded-lg p-2.5">
-                                                                        <span className="text-rose-300 font-black block mb-0.5">🛡️ 손절·방어 원칙:</span>
-                                                                        <span className="text-gray-200 font-medium">{item.stop_loss_rule}</span>
-                                                                    </div>
-                                                                    <div className="text-[11px] text-gray-300 px-1 pt-0.5">
-                                                                        <strong className="text-amber-300">• 핵심 모멘텀:</strong> {item.core_catalyst}
-                                                                    </div>
-                                                                </div>
+                                            {/* 🚀 차주 월요일 개장 최우선 타겟 Top 3 (10만원 한도 초압축 3초 요약 카드) */}
+                                            {(() => {
+                                                const top3List = (weeklyReview?.monday_top3 || []) as any[];
+                                                const allTop3Open = top3List.length > 0 && top3List.every((it: any) => !!top3Expanded[it.rank]);
+                                                const rankMedals = ['🥇 1순위', '🥈 2순위', '🥉 3순위'];
+                                                return (
+                                                    <div className="space-y-3">
+                                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                                            <div className="flex items-center gap-2 flex-wrap">
+                                                                <h4 className="text-base sm:text-lg font-black text-amber-300 flex items-center gap-2">
+                                                                    <span>🚀</span>
+                                                                    <span>차주(월요일) 집중 공략 Top 3 요약</span>
+                                                                </h4>
+                                                                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-200 border border-amber-400/35">
+                                                                    10만원 기준 · 핵심만 딱!
+                                                                </span>
                                                             </div>
-
                                                             <button
                                                                 type="button"
-                                                                onClick={() => handleApproveWatchlistStock({
-                                                                    stock_name: item.stock_name,
-                                                                    stock_code: item.stock_code,
-                                                                    category: 'kr_stock',
-                                                                    current_price: item.current_price,
-                                                                    target_price_final: item.target_price,
-                                                                })}
-                                                                className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-xs cursor-pointer transition-all shadow-md"
+                                                                onClick={() => {
+                                                                    const next: Record<number, boolean> = {};
+                                                                    if (!allTop3Open) {
+                                                                        top3List.forEach((it: any) => { next[it.rank] = true; });
+                                                                    }
+                                                                    setTop3Expanded(next);
+                                                                }}
+                                                                className="px-3 py-1 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-amber-200 cursor-pointer transition-colors"
                                                             >
-                                                                🖋️ 대표이사 직권 차주 포트폴리오 즉시 편입
+                                                                {allTop3Open ? '📑 간단 요약만 보기' : '📖 회사·테마 소개 모두 펼치기'}
                                                             </button>
                                                         </div>
-                                                    ))}
-                                                </div>
-                                            </div>
+
+                                                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+                                                            {top3List.map((item: any, idx: number) => {
+                                                                const isOpen = !!top3Expanded[item.rank];
+                                                                const currNum = Number(item.curr_p_num || String(item.current_price || '').replace(/[^\d]/g, '') || 0);
+                                                                const targetNum = Number(String(item.target_price || '').replace(/[^\d]/g, '') || 0);
+                                                                const shares100k = typeof item.buyable_100k === 'number' && item.buyable_100k > 0
+                                                                    ? item.buyable_100k
+                                                                    : (currNum > 0 ? Math.floor(100000 / currNum) : 0);
+                                                                const invest100k = typeof item.invest_100k === 'number' && item.invest_100k > 0
+                                                                    ? item.invest_100k
+                                                                    : shares100k * currNum;
+                                                                const profit100k = typeof item.profit_100k === 'number' && item.profit_100k > 0
+                                                                    ? item.profit_100k
+                                                                    : (shares100k > 0 && targetNum > currNum ? shares100k * (targetNum - currNum) : 0);
+                                                                const safeEntryP = Number(item.safe_entry_p || (currNum > 0 ? Math.round((currNum * 0.985) / 50) * 50 : 0));
+                                                                const stopLossP = Number(item.stop_loss_p || (currNum > 0 ? Math.round((currNum * 0.965) / 50) * 50 : 0));
+                                                                const target1P = Number(item.target_1_p || (currNum > 0 && targetNum > currNum ? Math.round(((currNum + targetNum) / 2) / 50) * 50 : 0));
+                                                                const cleanCatalyst = String(item.core_catalyst || '').replace(/\s*\(1,000만원[^)]*\)/g, '').trim();
+
+                                                                return (
+                                                                    <div
+                                                                        key={item.rank}
+                                                                        className="bg-gradient-to-br from-[#111c33] to-[#0a101f] border-2 border-amber-500/35 hover:border-amber-400/60 rounded-2xl p-3.5 flex flex-col justify-between space-y-2.5 transition-all"
+                                                                    >
+                                                                        <div className="space-y-2.5">
+                                                                            {/* 1줄: 순위 + 종목명 + 증권사 + 기대수익 */}
+                                                                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                                    <span className="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-black text-xs">
+                                                                                        {rankMedals[idx] || `${item.rank}순위`}
+                                                                                    </span>
+                                                                                    <span className="text-base font-black text-white">
+                                                                                        {item.stock_name}
+                                                                                    </span>
+                                                                                </div>
+                                                                                <div className="flex items-center gap-1.5">
+                                                                                    <span className="text-[10.5px] font-bold text-zinc-300 bg-white/10 px-2 py-0.5 rounded">
+                                                                                        {item.broker}
+                                                                                    </span>
+                                                                                    <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/40 font-mono font-black text-xs">
+                                                                                        {item.upside_pct}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </div>
+
+                                                                            {/* 2줄: 가격 + 10만원 실전 매수 2칸 전광판 */}
+                                                                            <div className="grid grid-cols-2 gap-2 text-xs">
+                                                                                <div className="bg-black/50 border border-white/10 rounded-xl p-2.5">
+                                                                                    <div className="text-[10px] text-gray-400 font-bold">현재가 ➔ 목표가</div>
+                                                                                    <div className="font-mono font-black text-white text-xs mt-0.5">
+                                                                                        {String(item.current_price || '').split(' ')[0]}
+                                                                                    </div>
+                                                                                    <div className="font-mono font-black text-amber-300 text-xs">
+                                                                                        ➔ {item.target_price}
+                                                                                    </div>
+                                                                                </div>
+                                                                                <div className="bg-emerald-950/35 border border-emerald-500/30 rounded-xl p-2.5">
+                                                                                    <div className="text-[10px] text-emerald-300 font-bold">🪙 10만원 한도</div>
+                                                                                    <div className="font-mono font-black text-white text-xs mt-0.5">
+                                                                                        {shares100k > 0 ? `딱 ${shares100k}주 (${invest100k.toLocaleString()}원)` : '1주 10만 초과'}
+                                                                                    </div>
+                                                                                    <div className="font-mono font-bold text-emerald-300 text-[11px]">
+                                                                                        {shares100k > 0 && profit100k > 0 ? `목표 시 +${profit100k.toLocaleString()}원` : `기대 ${item.upside_pct}`}
+                                                                                    </div>
+                                                                                </div>
+                                                                            </div>
+
+                                                                            {/* 3줄: 실전 3가격 스트립 (살 가격 / 1차 반팔기 / 손절선) */}
+                                                                            <div className="grid grid-cols-3 gap-1.5 text-center bg-black/45 border border-white/10 rounded-xl p-2 text-[11px]">
+                                                                                <div>
+                                                                                    <div className="text-[10px] text-emerald-300 font-bold">🎯 살 가격</div>
+                                                                                    <div className="font-mono font-black text-white mt-0.5">
+                                                                                        {safeEntryP > 0 ? `${safeEntryP.toLocaleString()}원` : '-'}
+                                                                                    </div>
+                                                                                </div>
+                                                                                <div className="border-x border-white/10">
+                                                                                    <div className="text-[10px] text-amber-300 font-bold">💰 1차 익절</div>
+                                                                                    <div className="font-mono font-black text-amber-200 mt-0.5">
+                                                                                        {target1P > 0 ? `${target1P.toLocaleString()}원` : '-'}
+                                                                                    </div>
+                                                                                </div>
+                                                                                <div>
+                                                                                    <div className="text-[10px] text-rose-300 font-bold">🛡️ 손절선</div>
+                                                                                    <div className="font-mono font-black text-rose-300 mt-0.5">
+                                                                                        {stopLossP > 0 ? `${stopLossP.toLocaleString()}원` : '-'}
+                                                                                    </div>
+                                                                                </div>
+                                                                            </div>
+
+                                                                            {/* 4줄: 핵심 이유 1줄 + 업종 태그 */}
+                                                                            <div className="bg-white/[0.03] border border-white/10 rounded-xl p-2.5 space-y-1.5">
+                                                                                <div className="flex flex-wrap items-center gap-1">
+                                                                                    {item.sector_name && (
+                                                                                        <span className="px-1.5 py-0.2 rounded bg-white/10 text-gray-200 font-bold text-[10px]">
+                                                                                            🏢 {item.sector_name}
+                                                                                        </span>
+                                                                                    )}
+                                                                                    {(item.theme_tags || []).slice(0, 2).map((tag: string, tIdx: number) => (
+                                                                                        <span
+                                                                                            key={tIdx}
+                                                                                            className="px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300 font-bold text-[10px] border border-sky-400/25"
+                                                                                        >
+                                                                                            {tag}
+                                                                                        </span>
+                                                                                    ))}
+                                                                                </div>
+                                                                                <p className="text-xs font-bold text-zinc-100 leading-snug break-keep">
+                                                                                    💡 {cleanCatalyst}
+                                                                                </p>
+                                                                                <p className="text-[11px] font-semibold text-emerald-200/95 break-keep">
+                                                                                    👉 오전 10시 이후 {safeEntryP > 0 ? `${safeEntryP.toLocaleString()}원` : '눌림목'} 부근 나눠 사기 (급등 따라 사기 금지)
+                                                                                </p>
+                                                                            </div>
+
+                                                                            {/* 회사·테마 소개 펼치기 영역 (기본 접힘!) */}
+                                                                            {(item.company_summary || item.theme_summary) && (
+                                                                                <div>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => setTop3Expanded(prev => ({ ...prev, [item.rank]: !prev[item.rank] }))}
+                                                                                        className="text-[11px] font-black text-cyan-300 hover:text-cyan-200 cursor-pointer transition-colors"
+                                                                                    >
+                                                                                        {isOpen ? '▴ 회사·테마 소개 접기' : '▾ 무슨 회사인지 자세히 보기'}
+                                                                                    </button>
+                                                                                    {isOpen && (
+                                                                                        <div className="mt-1.5 bg-indigo-950/35 border border-indigo-400/25 rounded-xl p-2.5 space-y-1 text-[11px] leading-relaxed">
+                                                                                            {item.company_summary && (
+                                                                                                <p className="text-gray-200 break-keep">
+                                                                                                    <strong className="text-indigo-300 font-black">🏢 회사 소개: </strong>
+                                                                                                    {item.company_summary}
+                                                                                                </p>
+                                                                                            )}
+                                                                                            {item.theme_summary && (
+                                                                                                <p className="text-sky-200 break-keep pt-1 border-t border-white/10">
+                                                                                                    <strong className="text-sky-300 font-black">🏷️ 테마: </strong>
+                                                                                                    {item.theme_summary}
+                                                                                                </p>
+                                                                                            )}
+                                                                                        </div>
+                                                                                    )}
+                                                                                </div>
+                                                                            )}
+                                                                        </div>
+
+                                                                        {/* 하단 액션 버튼 2개 */}
+                                                                        <div className="flex items-center gap-1.5 pt-1">
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleApproveWatchlistStock({
+                                                                                    stock_name: item.stock_name,
+                                                                                    stock_code: item.stock_code,
+                                                                                    category: 'kr_stock',
+                                                                                    current_price: item.current_price,
+                                                                                    target_price_final: item.target_price,
+                                                                                })}
+                                                                                className="flex-1 py-2 px-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-[11.5px] cursor-pointer transition-all shadow-md"
+                                                                            >
+                                                                                🖋️ 포트폴리오 편입
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    handleSelectWatchlistForMeeting({
+                                                                                        symbol: item.stock_code || item.stock_name,
+                                                                                        name: item.stock_name,
+                                                                                    });
+                                                                                    setActiveTab('boardroom');
+                                                                                    if (typeof window !== 'undefined') {
+                                                                                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                                                                                    }
+                                                                                }}
+                                                                                className="py-2 px-2.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-purple-200 font-black text-[11.5px] cursor-pointer transition-colors shrink-0"
+                                                                            >
+                                                                                🎙️ 임원회의
+                                                                            </button>
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })()}
 
                                             {/* 📊 이번 주 증권사 리포트 추천주 초압축 3초 요약표 + 상세 펼치기 */}
                                             {(() => {

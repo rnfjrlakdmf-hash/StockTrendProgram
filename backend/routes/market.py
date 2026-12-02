@@ -3907,6 +3907,9 @@ def _build_weekly_review_and_calendar(
 
     monday_top3 = []
     for idx, item in enumerate(review_items_sorted[:3]):
+        se_p = item["safe_entry_p"]
+        sl_p = item["stop_loss_p"]
+        t1_p = item["target_1_p"]
         monday_top3.append({
             "rank": idx + 1,
             "stock_name": item["stock_name"],
@@ -3917,12 +3920,19 @@ def _build_weekly_review_and_calendar(
             "theme_tags": item.get("theme_tags", []),
             "theme_summary": item.get("theme_summary", ""),
             "current_price": item["current_price"],
+            "curr_p_num": item["curr_p_num"],
+            "safe_entry_p": se_p,
+            "stop_loss_p": sl_p,
+            "target_1_p": t1_p,
             "target_price": item["target_price"],
             "upside_pct": item["upside_pct"],
             "profit_10m": item["profit_10m"],
-            "entry_strategy": item["monday_action"],
-            "stop_loss_rule": f"손절 방어선 {item['stop_loss_p']:,}원(-3.5%) 이탈 시 기계적 손절 · 1차 익절가 {item['target_1_p']:,}원(50% 분할익절)",
-            "core_catalyst": f"{item['title']} (1,000만원 투자 시 기대수익 {item['profit_10m']})",
+            "buyable_100k": item.get("buyable_100k", 0),
+            "invest_100k": item.get("invest_100k", 0),
+            "profit_100k": item.get("profit_100k", 0),
+            "entry_strategy": f"급등 시 따라 사기 금지 · 오전 10시 이후 {se_p:,}원 부근 나눠 사기",
+            "stop_loss_rule": f"손절선 {sl_p:,}원(-3.5%) · 1차 반팔기(익절) {t1_p:,}원",
+            "core_catalyst": item["title"],
         })
 
     if len(open_positions) > 0:
