@@ -3434,106 +3434,153 @@ def _generate_weekly_forensic_analysis(
     fx_price_str: str = "1,385.00원",
     cl_price_str: str = "$71.50",
 ) -> dict:
-    is_up = ratio_val >= 0.0
+    is_flat = abs(ratio_val) < 0.05
+    is_up = ratio_val >= 0.05
     name_and_title = f"{stock_name} {clean_title} {clean_exp}"
+
+    # 실제 국제유가 수치 파싱 (시세와 모순되는 "70달러 안정세" 문구 방지)
+    _oil_m = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(cl_price_str or ""))
+    oil_num = float(_oil_m.group(1)) if _oil_m else 75.0
+    is_high_oil = oil_num >= 80.0
 
     # Sector detection
     is_nuclear = any(k in name_and_title for k in ["원전", "두산에너", "SMR", "가스터빈", "체코", "한전", "웨스팅"])
-    is_semi = any(k in name_and_title for k in ["반도체", "하이닉스", "삼성전자", "HBM", "한미반도체", "엔비디아", "파운드리", "ASIC"])
+    is_semi = any(k in name_and_title for k in ["반도체", "하이닉스", "삼성전자", "HBM", "한미반도체", "HPSP", "엔비디아", "파운드리", "ASIC"])
+    is_hbm_mem = any(k in stock_name for k in ["하이닉스", "삼성전자", "한미반도체"])
     is_airline = any(k in name_and_title for k in ["항공", "대한항공", "아시아나", "운송", "여객", "유류"])
     is_ship = any(k in name_and_title for k in ["조선", "삼성중공업", "HD현대", "한화오션", "LNG", "FLNG", "선가"])
     is_defense = any(k in name_and_title for k in ["방산", "한화에어로", "현대로템", "K2", "LIG넥스원", "자주포", "폴란드"])
     is_auto = any(k in name_and_title for k in ["현대차", "기아", "모비스", "자동차", "하이브리드", "HEV", "전기차"])
-    is_cosmetic = any(k in name_and_title for k in ["화장품", "생활건강", "아모레", "에스엠씨지", "뷰티", "인디"])
+    is_cosmetic = any(k in name_and_title for k in ["화장품", "생활건강", "아모레", "에스엠씨지", "실리콘투", "뷰티", "인디"])
     is_battery = any(k in name_and_title for k in ["2차전지", "에너지솔루션", "에코프로", "포스코홀딩스", "배터리", "양극재"])
-    is_bio = any(k in name_and_title for k in ["바이오", "로직스", "셀트리온", "알테오젠", "제약", "임상", "FDA"])
+    is_bio = any(k in name_and_title for k in ["바이오", "로직스", "셀트리온", "알테오젠", "클래시스", "제약", "임상", "의료기기", "FDA"])
     is_finance = any(k in name_and_title for k in ["은행", "금융", "지주", "밸류업", "배당", "기업은행", "KB금융", "신한지주", "하나금융"])
 
-    # 1. Headline summary
-    if is_up:
-        badge = f"🟢 주간 상승 ({ratio_val:+.2f}%)"
+    # 1. Headline summary (보합 0.00%와 상승/하락 명확 구분 + 간결한 쉬운 문구)
+    if is_flat:
+        badge = "⚪ 보합 · 대기 (0.00%)"
+        tone = "neutral"
+        if is_nuclear:
+            headline = "체코 원전 및 글로벌 AI 데이터센터 SMR 전력 수주 기대를 바탕으로 차분한 보합 흐름을 유지 중입니다."
+        elif is_semi:
+            headline = f"{'AI 메모리(HBM) 공급 호조' if is_hbm_mem else '첨단 반도체 공정 장비 독점력'}와 실적 기대감 속에 숨고르기 보합 흐름입니다."
+        elif is_airline:
+            headline = (
+                f"국제선 여객 호조는 탄탄하지만 유가 강세({cl_price_str})를 지켜보며 보합권에서 눈치 보는 흐름입니다."
+                if is_high_oil
+                else f"국제선 여객 호조와 유가 안정({cl_price_str}) 기대 속에 안정적인 보합 흐름입니다."
+            )
+        elif is_ship:
+            headline = "친환경 LNG·FLNG 선박 3년 치 일감과 흑자 확대 기대 속에 보합권에서 힘을 모으고 있습니다."
+        elif is_bio:
+            headline = f"{broker} 목표가({target_price_str})와 해외 수출·실적 성장 기대 속에 차분히 바닥을 다지는 보합 흐름입니다."
+        elif is_cosmetic:
+            headline = f"미국·유럽 K-뷰티 수출 호조와 {broker} 목표가({target_price_str}) 기대 속에 보합권 대기 흐름입니다."
+        else:
+            headline = f"{broker} 목표가({target_price_str})와 실적 기대감 속에 큰 흔들림 없이 보합권에서 숨고르기 중입니다."
+    elif is_up:
+        badge = f"🟢 상승 ({ratio_val:+.2f}%)"
         tone = "bull"
         if is_nuclear:
-            headline = f"체코 신규 원전 우선협상 및 글로벌 빅테크(아마존·구글)의 SMR 전력 확보 호재로 기관·외인 매수세가 강하게 유입되며 주간 {ratio_val:+.2f}% 상승 마감했습니다."
+            headline = f"체코 원전 및 빅테크 SMR 전력 확보 호재에 외국인·기관 매수가 붙어 {ratio_val:+.2f}% 올랐습니다."
         elif is_semi:
-            headline = f"엔비디아 차세대 AI 칩용 HBM3E 공급 독점 지위와 분기 최대 실적 기대감이 반영되며 기관 순매수세를 타고 {ratio_val:+.2f}% 반등했습니다."
+            headline = f"{'AI용 HBM 공급 호조' if is_hbm_mem else '첨단 반도체 장비 수주 기대'}와 실적 강세에 힘입어 {ratio_val:+.2f}% 반등했습니다."
         elif is_airline:
-            headline = f"국제유가 안정세({cl_price_str})에 따른 유류비 절감과 일본·동남아 등 노선별 여객 호황으로 견고한 마진을 입증하며 {ratio_val:+.2f}% 올랐습니다."
+            headline = (
+                f"유가 강세({cl_price_str}) 부담에도 국제선 여객·화물 호황으로 실적을 방어하며 {ratio_val:+.2f}% 올랐습니다."
+                if is_high_oil
+                else f"유가 안정({cl_price_str})에 따른 기름값 절감과 국제선 여객 호황으로 {ratio_val:+.2f}% 올랐습니다."
+            )
         elif is_ship:
-            headline = f"LNG 운반선 및 친환경 FLNG 고선가 수주 잔고가 3년 치 이상 누적되며 실적 턴어라운드 확신에 힘입어 주간 {ratio_val:+.2f}% 상승했습니다."
+            headline = f"고수익 LNG·FLNG 선박 3년 치 수주 잔고와 흑자 확대 기대로 {ratio_val:+.2f}% 상승했습니다."
         elif is_defense:
-            headline = f"폴란드 및 중동향 K-방산 대형 수주 파이프라인의 조기 계약 기대감이 주가를 견인하며 주간 {ratio_val:+.2f}% 강세를 보였습니다."
+            headline = f"폴란드·중동향 K-방산 대형 수출 계약 기대감으로 {ratio_val:+.2f}% 강세를 보였습니다."
         elif is_auto:
-            headline = f"북미 하이브리드(HEV) 고수익 차종 판매 호조와 안정적인 배당 성향 부각으로 저평가 매수세가 유입되어 {ratio_val:+.2f}% 올랐습니다."
+            headline = f"북미 하이브리드(HEV) 판매 호조와 배당 매력에 매수세가 붙어 {ratio_val:+.2f}% 올랐습니다."
         elif is_finance:
-            headline = f"정부 밸류업 지수 편입 및 자사주 소각·고배당 매력에 외국인 패시브 자금이 집중 유입되며 주간 {ratio_val:+.2f}% 상승했습니다."
+            headline = f"자사주 소각·고배당 매력에 외국인 자금이 들어오며 {ratio_val:+.2f}% 상승했습니다."
         else:
-            headline = f"{broker}의 목표주가({target_price_str}) 상향과 분기 호실적 모멘텀이 맞물리며 저가 매수세가 유입되어 주간 {ratio_val:+.2f}% 상승했습니다."
+            headline = f"{broker} 목표가({target_price_str})와 실적 호조 기대감에 매수세가 붙어 {ratio_val:+.2f}% 상승했습니다."
     else:
-        badge = f"🔴 주간 조정 ({ratio_val:+.2f}%)"
+        badge = f"🔴 조정 ({ratio_val:+.2f}%)"
         tone = "bear"
         if is_semi:
-            headline = f"미국 대선 이후 AI 반도체 수출 통제 우려 및 레거시(범용) D램 가격 일시 조정 경계감으로 외국인 프로그램 매물이 출회되며 {ratio_val:.2f}% 숨고르기를 보였습니다."
+            headline = f"글로벌 AI 반도체 단기 숨고르기와 외국인 차익 매물이 겹치며 {ratio_val:.2f}% 조정받았습니다."
         elif is_nuclear:
-            headline = f"단기 급등에 따른 차익 실현 매물 출회 및 미국 웨스팅하우스 분쟁 뉴스 소화 과정에서 {ratio_val:.2f}% 건전한 기술적 조정을 거쳤습니다."
+            headline = f"단기 상승 후 차익 실현 매물이 나오며 {ratio_val:.2f}% 숨고르기를 거쳤습니다."
         elif is_airline:
-            headline = f"원/달러 환율({fx_price_str}) 급등에 따른 외화 환산손실 우려와 4분기 비수기 진입 심리로 인해 {ratio_val:.2f}% 일시 하락했습니다."
+            headline = (
+                f"국제유가 상승({cl_price_str}) 및 환율({fx_price_str}) 부담 우려로 {ratio_val:.2f}% 약세를 보였습니다."
+                if is_high_oil
+                else f"환율({fx_price_str}) 변동성과 단기 차익 매물로 {ratio_val:.2f}% 일시 하락했습니다."
+            )
         elif is_cosmetic:
-            headline = f"중국 현지 소비 회복 지연에 따른 화장품 대형주 실적 눈높이 하향으로 외국인 매도세가 이어지며 {ratio_val:.2f}% 조정을 받았습니다."
+            headline = f"단기 급등 피로감과 환율 변동 속에 외국인 매물이 나오며 {ratio_val:.2f}% 조정을 받았습니다."
         elif is_battery:
-            headline = f"전기차 캐즘(수요 둔화) 장기화 및 트럼프 관세·IRA 보조금 축소 우려가 선반영되며 {ratio_val:.2f}% 하락세를 기록했습니다."
+            headline = f"전기차 수요 둔화 걱정과 정책 불확실성이 겹치며 {ratio_val:.2f}% 하락했습니다."
         elif is_auto:
-            headline = f"미국 신정부의 수입차 관세 부과 리스크 및 단기 실적 피크아웃 우려로 인해 {ratio_val:.2f}% 조정 국면을 나타냈습니다."
+            headline = f"미국 수입차 관세 걱정과 단기 차익 매물로 {ratio_val:.2f}% 쉬어가는 흐름입니다."
         else:
-            headline = f"대외 매크로 환율·금리 변동성과 단기 실적 발표 이후 기대감 선반영에 따른 차익 실현 물량이 출회되며 주간 {ratio_val:.2f}% 조정을 거쳤습니다."
+            headline = f"환율·금리 변동과 단기 차익 매물이 나오며 {ratio_val:.2f}% 조정을 거쳤습니다."
 
-    # 2. Pillar 1: 기업 실적·수주 팩트
+    # 2. Pillar 1: 기업 실적·수주 팩트 (간결 1문장)
     if is_nuclear:
-        p_earn = "체코 24조 원전 수주 본계약 체결 가시화 및 SMR(소형모듈원전) 글로벌 파운드리 수주 잔고가 사상 최대 수준을 유지 중입니다."
+        p_earn = "체코 원전 본계약 가시화와 소형모듈원전(SMR) 일감이 넉넉하게 쌓여 실적 개선 기대가 큽니다."
     elif is_semi:
-        p_earn = "3분기 어닝 서프라이즈와 5세대 HBM3E 전량 완판으로 4분기 영업이익 또한 사상 최고치 경신 행진이 유력한 상태입니다."
+        p_earn = (
+            "AI용 고대역폭메모리(HBM) 완판과 분기 호실적이 이어지며 이익 성장세가 탄탄합니다."
+            if is_hbm_mem
+            else "첨단 미세공정 필수 장비 독점력과 글로벌 반도체 설비투자 확대로 안정적인 고마진 실적이 이어집니다."
+        )
     elif is_airline:
-        p_earn = "3분기 매출액 사상 최대치 달성 및 아시아나 합병 승인 최종 단계 진입으로 장거리 노선 독점 프리미엄이 부각되고 있습니다."
+        p_earn = "국제선 여객·화물 매출이 탄탄하고 아시아나 통합 시너지로 장거리 노선 경쟁력이 커졌습니다."
     elif is_ship:
-        p_earn = "고수익 LNG선 건조 비중 확대로 3분기 흑자 폭 확대 및 조선 3사 3년 치 도크가 꽉 차 선가 협상력 우위를 점하고 있습니다."
+        p_earn = "비싼 값에 수주한 LNG·FLNG 선박이 3년 치 이상 꽉 차 있어 영업이익이 꾸준히 커지는 중입니다."
     elif is_defense:
-        p_earn = "수출 비중이 50%를 넘어서며 영업이익률 15% 이상의 고마진 해외 수주 프로젝트가 실적에 본격 반영되기 시작했습니다."
+        p_earn = "수익성 높은 해외 수출 비중이 절반을 넘어서며 분기 이익이 탄탄하게 늘고 있습니다."
     elif is_cosmetic:
-        p_earn = "중국 채널은 역성장했으나 미국 아마존·일본 오프라인향 인디브랜드 ODM/수출은 30% 이상 성장하는 실적 양극화가 전개 중입니다."
+        p_earn = "미국·유럽·일본 등 서구권 K-뷰티 수출이 크게 늘며 사상 최대 실적 흐름을 이어가고 있습니다."
+    elif is_bio:
+        p_earn = f"해외 수출과 고마진 소모품 매출이 함께 늘어나며 증권사 목표가({target_price_str})를 뒷받침하고 있습니다."
     elif is_battery:
-        p_earn = "단기 가동률 저하로 3분기 실적은 눈높이를 낮췄으나, 전력망용 대용량 ESS 배터리 수주가 새 성장축으로 급부상하고 있습니다."
+        p_earn = "전기차 수요는 잠시 쉬어가지만, 전력망용 대형 ESS 배터리 수주가 새 성장 동력으로 떠오르고 있습니다."
     elif is_auto:
-        p_earn = "하이브리드(HEV) 판매 비중이 15%를 넘어서며 고환율 수혜와 함께 분기 3조 원대 안정적 영업이익 체력을 유지 중입니다."
+        p_earn = "잘 팔리는 하이브리드(HEV) 비중이 커지며 안정적인 이익 체력과 배당 매력을 유지 중입니다."
     elif is_finance:
-        p_earn = "순이자마진(NIM) 방어와 비이자이익 증가로 3분기 누적 순이익이 사상 최대치를 기록하며 배당 재원이 풍부합니다."
+        p_earn = "이자·비이자 수익이 고르게 탄탄해 배당과 자사주 소각 여력이 풍부합니다."
     else:
-        p_earn = f"증권사 리서치 집계 결과 3분기 실적이 시장 예상치에 부합하며 연간 영업이익 추정치가 {target_price_str} 목표가 수준을 뒷받침하고 있습니다."
+        p_earn = f"증권사 분석 기준 실적이 안정적으로 뒷받침되며 목표가({target_price_str}) 도달 여력이 충분합니다."
 
-    # 3. Pillar 2: 외인·기관 큰손 수급
+    # 3. Pillar 2: 외인·기관 큰손 수급 (간결 1문장)
     if is_up:
-        p_liq = "기관 투자가와 외국계 펀드가 50일 이동평균선 지지선에서 프로그램 동반 순매수를 기록하며 주가 하방 경직성을 강력하게 방어했습니다."
+        p_liq = "외국인·기관이 주요 지지선(50일선) 부근에서 매수에 나서며 주가 바닥을 든든하게 받쳐주고 있습니다."
+    elif is_flat:
+        p_liq = "큰 매도세 없이 50일선 부근에서 방향을 탐색 중입니다. 오전 10시 이후 외국인·기관 매수 유입 여부를 확인하세요."
     else:
-        p_liq = "외국인 선물 매도와 연계된 차익 프로그램 매물이 일시 출회되었으나, 주요 연기금과 장기 기관 매수세가 20일선 부근에서 저가 매수를 대기 중입니다."
+        p_liq = "단기 차익 매물이 잠시 나왔지만, 20일·50일선 아래에서는 기관 저가 매수세가 기다리는 구간입니다."
 
-    # 4. Pillar 3: 대외 매크로·해외 직격탄
+    # 4. Pillar 3: 대외 매크로·해외 직격탄 (실제 유가/환율과 100% 일치!)
     if is_nuclear:
-        p_macro = "미국 대선 이후 원자력 및 데이터센터 전력망 확충이 초당적 정책 수혜로 확인되며 글로벌 원전 르네상스 매크로가 가속화되고 있습니다."
+        p_macro = "글로벌 AI 데이터센터 전력 부족으로 미국·유럽 원전·SMR 투자가 확대되는 우호적 환경입니다."
     elif is_semi:
-        p_macro = "미국 나스닥 빅테크(구글·메타·MS)의 2026년 AI 캡펙스(설비투자) 상향 발표가 지속되며 글로벌 AI 반도체 밸류체인에 순풍이 불고 있습니다."
+        p_macro = "미국 빅테크(구글·메타·MS)의 AI 설비투자 확대가 이어지며 국내 반도체·장비주에 순풍이 붑니다."
     elif is_airline:
-        p_macro = f"국제유가(WTI {cl_price_str})가 배럴당 70달러 초반에서 하향 안정세를 보여 항공유 원가 부담이 완화된 점이 최대 매크로 호재입니다."
+        if is_high_oil:
+            p_macro = f"⚠️ 현재 국제유가(WTI {cl_price_str})가 배럴당 80달러를 넘어 항공유 원가 부담이 커질 수 있으니 유가 진정 여부를 꼭 체크하세요."
+        else:
+            p_macro = f"국제유가(WTI {cl_price_str})가 안정권에 머물러 항공유 원가 부담이 줄어든 점이 유리합니다."
     elif is_cosmetic:
-        p_macro = "중국 부양책의 소비재 낙수효과 지연과 환율 변동성으로 인해 서구권 중심 수출 기업으로의 수급 쏠림이 뚜렷합니다."
+        p_macro = f"환율({fx_price_str}) 흐름과 미국·유럽 K-뷰티 소비 호조가 수출 실적과 주가에 직접 영향을 줍니다."
     else:
-        p_macro = f"원/달러 환율({fx_price_str}) 및 미국 국채 금리 움직임에 따른 글로벌 위험자산 선호도 변화가 업종별 등락을 결정하고 있습니다."
+        p_macro = f"원/달러 환율({fx_price_str})과 미국 금리 흐름이 외국인 자금 유입 속도를 좌우합니다."
 
-    # 5. Monday Gameplan
+    # 5. Monday Gameplan (간결 1줄)
     se_p = int(round(curr_p_num * 0.985 / 100.0) * 100)
     sl_p = int(round(curr_p_num * 0.965 / 100.0) * 100)
-    if is_up:
-        gameplan = f"시초가 갭상승 추격 매수는 엄금하며, 오전 10시 이후 숨고르기 눌림목({se_p:,}원 부근)에서 3단계 분할 매수 (손절 방어선 {sl_p:,}원 준수)"
+    if is_up or is_flat:
+        gameplan = f"급등 시 따라 사기 금지 · 오전 10시 이후 {se_p:,}원 부근 나눠 사기 (손절선 {sl_p:,}원)"
     else:
-        gameplan = f"단기 매도 클라이맥스 진정 여부 확인 후, 50일 이동평균선 지지 안착 시점({se_p:,}원선)부터 분할 진입 (손절 방어선 {sl_p:,}원 엄수)"
+        gameplan = f"하락 멈춤 확인 후 {se_p:,}원 지지선 안착 시 나눠 사기 (손절선 {sl_p:,}원)"
 
     return {
         "stock_name": stock_name,
@@ -3689,6 +3736,9 @@ def _build_weekly_review_and_calendar(
         safe_entry_p = _krx_tick_round(curr_p_num * 0.985)
         stop_loss_p = _krx_tick_round(curr_p_num * 0.965)
         target_1_p = _krx_tick_round(curr_p_num + (s_gp_num - curr_p_num) * 0.5) if s_gp_num > curr_p_num else _krx_tick_round(curr_p_num * 1.15)
+        buyable_100k = max(0, int(100000 // max(1, int(curr_p_num))))
+        invest_100k = int(buyable_100k * int(curr_p_num))
+        profit_100k = int(buyable_100k * max(0, (s_gp_num - int(curr_p_num)))) if s_gp_num > curr_p_num else int(invest_100k * (up_num / 100.0))
 
         clean_exp = rep.get("plain_explanation") or s_title
         clean_exp = re.sub(r'^[^.]+기업 분석 리포트\s*\([^)]*\)입니다\.\s*', '', clean_exp).strip()
@@ -3732,6 +3782,9 @@ def _build_weekly_review_and_calendar(
             "upside_num": up_num,
             "profit_per_share": profit_per_share,
             "profit_10m": profit_10m,
+            "buyable_100k": buyable_100k,
+            "invest_100k": invest_100k,
+            "profit_100k": profit_100k,
             "verdict_badge": "",
             "verdict_tone": "bull",
             "review_note": clean_exp,
