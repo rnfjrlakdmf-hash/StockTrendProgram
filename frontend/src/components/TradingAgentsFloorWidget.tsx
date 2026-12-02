@@ -264,36 +264,49 @@ function PriceOverlayCandleChart({
         if (isGoldenCross === null || isAboveMa50 === null) return null;
         if (isGoldenCross && isAboveMa20) {
             return {
-                badge: '🟢 정배열 상승장 · 50일 큰손선 지지',
+                badge: '🟢 골든크로스 상승장 · 50일 큰손선 지지',
+                shortTag: '🟢 골든크로스 (20일 > 50일)',
                 badgeClass: 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200',
                 detail: '노란 20일선이 보라 50일선 위(골든크로스 상승장)에 있고, 주가도 두 선 위에서 탄탄하게 지지받고 있습니다!',
             };
         }
         if (isGoldenCross && !isAboveMa20 && isAboveMa50) {
             return {
-                badge: '🟣 건강한 눌림목 · 50일 큰손선 위 방어',
+                badge: '🟣 골든크로스 눌림목 · 50일 큰손선 방어',
+                shortTag: '🟣 골든크로스 · 50일선 방어',
                 badgeClass: 'bg-purple-500/20 border-purple-400/50 text-purple-200',
                 detail: '20일선은 잠깐 깨졌지만 기관·외인 큰손이 지키는 보라 50일선 위에서 버티고 있는 ‘건강한 눌림목’ 자리입니다! (노란 20일선 > 보라 50일선 상승장 유지)',
             };
         }
         if (!isGoldenCross && isAboveMa50) {
             return {
-                badge: '🟡 추세 전환 시도 · 50일 큰손선 돌파!',
+                badge: '🟡 50일 큰손선 돌파 · 골든크로스 임박!',
+                shortTag: '🟡 50일선 돌파 · 전환 시도',
                 badgeClass: 'bg-amber-500/15 border-amber-400/45 text-amber-200',
-                detail: '아직 노란 20일선이 보라 50일선 아래지만, 주가가 먼저 보라 50일 큰손선 위로 올라서며 상승 전환을 시도 중입니다!',
+                detail: '아직 노란 20일선이 보라 50일선 아래지만, 주가가 먼저 보라 50일 큰손선 위로 올라서며 골든크로스 전환을 시도 중입니다!',
             };
         }
         if (isGoldenCross && !isAboveMa50) {
             return {
                 badge: '🟠 50일 큰손선 이탈 경계 · 바닥 확인',
+                shortTag: '🟠 50일선 이탈 경계',
                 badgeClass: 'bg-orange-500/15 border-orange-400/45 text-orange-200',
                 detail: '노란 20일선은 아직 위에 있지만 주가가 보라 50일 큰손선 아래로 내려와 주의가 필요합니다. 50일선 회복 여부를 확인하세요.',
             };
         }
+        if (!isGoldenCross && isAboveMa20) {
+            return {
+                badge: '🟠 단기 반등(20일선↑) · 50일선 아래(역배열)',
+                shortTag: '🟠 역배열 속 20일선 돌파 반등',
+                badgeClass: 'bg-orange-500/15 border-orange-400/45 text-orange-200',
+                detail: '아직 노란 20일선이 보라 50일선 아래(데드크로스·역배열)이지만, 주가가 먼저 노란 20일선을 뚫고 단기 반등을 시작했습니다. 보라 50일선 돌파 전까지는 분할 매수가 안전합니다!',
+            };
+        }
         return {
-            badge: '🔴 역배열 하락 주의 · 50일 큰손선 아래',
+            badge: '🔴 데드크로스(역배열) · 50일 큰손선 아래',
+            shortTag: '🔴 데드크로스 (20일 < 50일)',
             badgeClass: 'bg-rose-500/15 border-rose-400/45 text-rose-200',
-            detail: '노란 20일선과 주가 모두 보라 50일 큰손선 아래(하락장·역배열)에 있습니다. 몰빵은 절대 금물이며 소액 분할·손절선 엄수가 안전합니다!',
+            detail: '노란 20일선과 주가 모두 보라 50일 큰손선 아래(데드크로스·하락장)에 있습니다. 몰빵은 절대 금물이며 소액 분할·손절선 엄수가 안전합니다!',
         };
     })();
 
@@ -788,32 +801,76 @@ function PriceOverlayCandleChart({
                 )}
             </div>
 
-            {/* 차트 하단 범례 (6개 항목 동일 선상 깔끔 정렬 · 호버/터치 시 해당 선 강조 + 설명) */}
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-1 pt-1.5 border-t border-white/5 text-[10px] font-bold text-zinc-300">
-                {[
-                    { key: 'target' as const, cls: 'text-amber-300', activeBg: 'bg-amber-500/20 border-amber-400/50', text: `━ 🏆 목표 ${plan.target_str} (+${plan.tp_final_pct}%)` },
-                    { key: 'target1' as const, cls: 'text-emerald-300', activeBg: 'bg-emerald-500/20 border-emerald-400/50', text: `━ 🎯 1차 ${plan.target_1_str} (+${plan.tp1_pct}%)` },
-                    { key: 'entry' as const, cls: 'text-sky-300', activeBg: 'bg-sky-500/20 border-sky-400/50', text: `━ 🟢 진입 ${plan.entry_str}` },
-                    { key: 'stop' as const, cls: 'text-rose-300', activeBg: 'bg-rose-500/20 border-rose-400/50', text: `━ 🛡️ 손절 ${plan.stop_loss_str} (${plan.sl_pct}%)` },
-                    { key: 'ma20' as const, cls: 'text-yellow-300', activeBg: 'bg-yellow-500/20 border-yellow-400/50', text: '━ 20일선' },
-                    { key: 'ma50' as const, cls: 'text-purple-300', activeBg: 'bg-purple-500/25 border-purple-400/55', text: '━ 50일 큰손선' },
-                ].map((item) => {
-                    const isAct = activeTarget === item.key;
-                    return (
+            {/* 차트 하단 범례 (1줄: 매매 가격선 4개 / 2줄: 추세 곡선 2개 + 골든크로스 요약 — 혼자 떨어짐 방지!) */}
+            <div className="space-y-1.5 px-1 pt-1.5 border-t border-white/5 text-[10px] font-bold text-zinc-300">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {[
+                        { key: 'target' as const, cls: 'text-amber-300', activeBg: 'bg-amber-500/20 border-amber-400/50', text: `━ 🏆 목표 ${plan.target_str} (+${plan.tp_final_pct}%)` },
+                        { key: 'target1' as const, cls: 'text-emerald-300', activeBg: 'bg-emerald-500/20 border-emerald-400/50', text: `━ 🎯 1차 ${plan.target_1_str} (+${plan.tp1_pct}%)` },
+                        { key: 'entry' as const, cls: 'text-sky-300', activeBg: 'bg-sky-500/20 border-sky-400/50', text: `━ 🟢 진입 ${plan.entry_str}` },
+                        { key: 'stop' as const, cls: 'text-rose-300', activeBg: 'bg-rose-500/20 border-rose-400/50', text: `━ 🛡️ 손절 ${plan.stop_loss_str} (${plan.sl_pct}%)` },
+                    ].map((item) => {
+                        const isAct = activeTarget === item.key;
+                        return (
+                            <button
+                                key={item.key}
+                                type="button"
+                                onMouseEnter={() => setHoveredTarget(item.key)}
+                                onMouseLeave={() => setHoveredTarget((prev) => (prev === item.key ? null : prev))}
+                                onClick={() => togglePin(item.key)}
+                                className={`whitespace-nowrap px-1.5 py-0.5 rounded border transition-all cursor-pointer ${item.cls} ${
+                                    isAct ? item.activeBg : 'border-transparent hover:bg-white/5'
+                                }`}
+                            >
+                                {item.text}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 border-t border-white/[0.04]">
+                    {[
+                        {
+                            key: 'ma20' as const,
+                            cls: 'text-yellow-300',
+                            activeBg: 'bg-yellow-500/20 border-yellow-400/50',
+                            text: `━ 20일 단기선${latestMa20 ? ` (${fmt(latestMa20)})` : ''}`,
+                        },
+                        {
+                            key: 'ma50' as const,
+                            cls: 'text-purple-300',
+                            activeBg: 'bg-purple-500/25 border-purple-400/55',
+                            text: `━ 50일 큰손선${latestMa50 ? ` (${fmt(latestMa50)})` : ''}`,
+                        },
+                    ].map((item) => {
+                        const isAct = activeTarget === item.key;
+                        return (
+                            <button
+                                key={item.key}
+                                type="button"
+                                onMouseEnter={() => setHoveredTarget(item.key)}
+                                onMouseLeave={() => setHoveredTarget((prev) => (prev === item.key ? null : prev))}
+                                onClick={() => togglePin(item.key)}
+                                className={`whitespace-nowrap px-1.5 py-0.5 rounded border transition-all cursor-pointer ${item.cls} ${
+                                    isAct ? item.activeBg : 'border-transparent hover:bg-white/5'
+                                }`}
+                            >
+                                {item.text}
+                            </button>
+                        );
+                    })}
+                    {ma50Diagnosis && (
                         <button
-                            key={item.key}
                             type="button"
-                            onMouseEnter={() => setHoveredTarget(item.key)}
-                            onMouseLeave={() => setHoveredTarget((prev) => (prev === item.key ? null : prev))}
-                            onClick={() => togglePin(item.key)}
-                            className={`whitespace-nowrap px-1.5 py-0.5 rounded border transition-all cursor-pointer ${item.cls} ${
-                                isAct ? item.activeBg : 'border-transparent hover:bg-white/5'
-                            }`}
+                            onMouseEnter={() => setHoveredTarget('ma50')}
+                            onMouseLeave={() => setHoveredTarget((prev) => (prev === 'ma50' ? null : prev))}
+                            onClick={() => togglePin('ma50')}
+                            className={`whitespace-nowrap px-2 py-0.5 rounded-md border text-[10px] font-black transition-all cursor-pointer ${ma50Diagnosis.badgeClass}`}
                         >
-                            {item.text}
+                            {ma50Diagnosis.shortTag}
                         </button>
-                    );
-                })}
+                    )}
+                </div>
             </div>
         </div>
     );
