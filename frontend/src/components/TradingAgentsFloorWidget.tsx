@@ -31,6 +31,7 @@ interface ChartBar {
     volume: number;
     ma5?: number;
     ma20?: number;
+    ma50?: number;
     ma60?: number;
 }
 
@@ -86,6 +87,7 @@ interface HedgeFundResult {
         change_pct: number;
         ma5: number;
         ma20: number;
+        ma50?: number;
         ma60: number;
         rsi14: number;
         vol_ratio: number;
@@ -173,7 +175,7 @@ function PriceOverlayCandleChart({
     plan: HedgeFundResult['trade_plan'];
     isUs: boolean;
 }) {
-    type GuideTarget = 'target' | 'target1' | 'entry' | 'stop' | 'ma20' | null;
+    type GuideTarget = 'target' | 'target1' | 'entry' | 'stop' | 'ma20' | 'ma50' | null;
     const [hoverIdx, setHoverIdx] = useState<number | null>(null);
     const [hoveredTarget, setHoveredTarget] = useState<GuideTarget>(null);
     const [pinnedTarget, setPinnedTarget] = useState<GuideTarget>(null);
@@ -199,6 +201,8 @@ function PriceOverlayCandleChart({
         bars.forEach((b) => {
             allPrices.push(b.high, b.low);
             if (b.ma20) allPrices.push(b.ma20);
+            const m50 = b.ma50 ?? b.ma60;
+            if (m50) allPrices.push(m50);
         });
         allPrices.push(plan.entry_price, plan.target_1_price, plan.stop_loss_price);
         // 최종 목표가가 지나치게 멀리(현재가의 1.6배 초과) 있으면 차트 찌그러짐 방지를 위해 1차 익절까지만 우선 스케일 포함
@@ -227,7 +231,15 @@ function PriceOverlayCandleChart({
             .filter(Boolean)
             .join(' ');
 
-        return { W, H, padL, padR, padT, padB, plotW, plotH, minP, maxP, yOf, stepX, candleW, maxVol, avgVol, ma20Pts };
+        const ma50Pts = bars
+            .map((b, i) => {
+                const v = b.ma50 ?? b.ma60;
+                return v ? `${(padL + i * stepX + stepX / 2).toFixed(1)},${yOf(v).toFixed(1)}` : null;
+            })
+            .filter(Boolean)
+            .join(' ');
+
+        return { W, H, padL, padR, padT, padB, plotW, plotH, minP, maxP, yOf, stepX, candleW, maxVol, avgVol, ma20Pts, ma50Pts };
     }, [bars, plan]);
 
     if (!chartData || bars.length === 0) {
@@ -238,11 +250,52 @@ function PriceOverlayCandleChart({
         );
     }
 
-    const { W, H, padL, padT, plotW, plotH, yOf, stepX, candleW, maxVol, avgVol, ma20Pts } = chartData;
+    const { W, H, padL, padT, plotW, plotH, yOf, stepX, candleW, maxVol, avgVol, ma20Pts, ma50Pts } = chartData;
     const hovered = hoverIdx !== null ? bars[hoverIdx] : bars[bars.length - 1];
     const latestBar = bars[bars.length - 1];
     const latestMa20 = latestBar?.ma20;
+    const latestMa50 = latestBar?.ma50 ?? latestBar?.ma60;
     const isAboveMa20 = latestMa20 ? plan.current_price >= latestMa20 : null;
+    const isAboveMa50 = latestMa50 ? plan.current_price >= latestMa50 : null;
+    const isGoldenCross = latestMa20 && latestMa50 ? latestMa20 >= latestMa50 : null;
+
+    // 20일선 vs 50일선(큰손 방어선) 1초 자동 판독 배지
+    const ma50Diagnosis = (() => {
+        if (isGoldenCross === null || isAboveMa50 === null) return null;
+        if (isGoldenCross && isAboveMa20) {
+            return {
+                badge: '🟢 정배열 상승장 · 50일 큰손선 지지',
+                badgeClass: 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200',
+                detail: '노란 20일선이 보라 50일선 위(골든크로스 상승장)에 있고, 주가도 두 선 위에서 탄탄하게 지지받고 있습니다!',
+            };
+        }
+        if (isGoldenCross && !isAboveMa20 && isAboveMa50) {
+            return {
+                badge: '🟣 건강한 눌림목 · 50일 큰손선 위 방어',
+                badgeClass: 'bg-purple-500/20 border-purple-400/50 text-purple-200',
+                detail: '20일선은 잠깐 깨졌지만 기관·외인 큰손이 지키는 보라 50일선 위에서 버티고 있는 ‘건강한 눌림목’ 자리입니다! (노란 20일선 > 보라 50일선 상승장 유지)',
+            };
+        }
+        if (!isGoldenCross && isAboveMa50) {
+            return {
+                badge: '🟡 추세 전환 시도 · 50일 큰손선 돌파!',
+                badgeClass: 'bg-amber-500/15 border-amber-400/45 text-amber-200',
+                detail: '아직 노란 20일선이 보라 50일선 아래지만, 주가가 먼저 보라 50일 큰손선 위로 올라서며 상승 전환을 시도 중입니다!',
+            };
+        }
+        if (isGoldenCross && !isAboveMa50) {
+            return {
+                badge: '🟠 50일 큰손선 이탈 경계 · 바닥 확인',
+                badgeClass: 'bg-orange-500/15 border-orange-400/45 text-orange-200',
+                detail: '노란 20일선은 아직 위에 있지만 주가가 보라 50일 큰손선 아래로 내려와 주의가 필요합니다. 50일선 회복 여부를 확인하세요.',
+            };
+        }
+        return {
+            badge: '🔴 역배열 하락 주의 · 50일 큰손선 아래',
+            badgeClass: 'bg-rose-500/15 border-rose-400/45 text-rose-200',
+            detail: '노란 20일선과 주가 모두 보라 50일 큰손선 아래(하락장·역배열)에 있습니다. 몰빵은 절대 금물이며 소액 분할·손절선 엄수가 안전합니다!',
+        };
+    })();
 
     const levelLines: {
         key: 'target' | 'target1' | 'entry' | 'stop';
@@ -295,14 +348,31 @@ function PriceOverlayCandleChart({
             return {
                 boxClass: 'bg-yellow-950/45 border-yellow-400/55 text-yellow-100',
                 titleClass: 'text-yellow-300',
-                title: `🟨 노란 곡선 · 20일 평균선 (${latestMa20 ? fmt(latestMa20) : '최근 한 달 평균'})`,
+                title: `🟨 노란 곡선 · 20일 단기 생명선 (${latestMa20 ? fmt(latestMa20) : '최근 한 달 평균'})`,
                 body:
-                    `최근 20거래일(약 한 달) 주가의 평균선(단기 생명선)입니다. ` +
+                    `최근 20거래일(약 한 달) 주가의 평균선입니다. ` +
+                    (isGoldenCross === true
+                        ? `보라색 50일선 위(골든크로스 상승장)에 자리 잡고 있습니다! `
+                        : isGoldenCross === false
+                        ? `아직 보라색 50일선 아래(역배열)에 있습니다. `
+                        : '') +
                     (isAboveMa20 === true
-                        ? `지금 주가는 노란 선 위에 있어 상승 분위기가 살아 있습니다!`
+                        ? `지금 주가도 노란 선 위에 있어 단기 상승 분위기가 살아 있습니다!`
                         : isAboveMa20 === false
-                        ? `지금 주가는 노란 선 아래에서 바닥을 다지는 중이므로 몰빵 금지·분할 매수가 안전합니다!`
-                        : `주가가 이 선 위면 상승 분위기, 아래면 조정·바닥 다지기 구간입니다.`),
+                        ? `지금 주가는 노란 선 아래이므로 보라 50일선 방어 여부를 함께 보세요!`
+                        : `주가가 이 선 위면 상승 분위기, 아래면 조정 구간입니다.`),
+            };
+        }
+        if (activeTarget === 'ma50') {
+            return {
+                boxClass: 'bg-purple-950/50 border-purple-400/55 text-purple-100',
+                titleClass: 'text-purple-300',
+                title: `🟣 보라 곡선 · 50일 큰손 방어선 (${latestMa50 ? fmt(latestMa50) : '최근 2달 반 평균'})${ma50Diagnosis ? ` — ${ma50Diagnosis.badge}` : ''}`,
+                body:
+                    `미국 월스트리트·기관 큰손들이 가장 중요하게 보는 약 2달 반 평균선입니다. ` +
+                    (ma50Diagnosis
+                        ? ma50Diagnosis.detail
+                        : `노란 20일선이 이 선 위에 있으면 상승장(골든크로스), 아래에 있으면 하락장으로 1초 만에 구분합니다.`),
             };
         }
         if (hoverIdx !== null && bars[hoverIdx]) {
@@ -343,11 +413,23 @@ function PriceOverlayCandleChart({
 
     return (
         <div className="bg-black/60 border border-white/10 rounded-xl p-2.5 space-y-2">
-            {/* 상단 실시간 캔들 정보 바 + 초보자 10초 차트 보는 법 버튼 */}
+            {/* 상단 실시간 캔들 정보 바 + 50일 큰손선·골든크로스 1초 자동 판독 배지 + 초보자 안내 버튼 */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px]">
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-black text-cyan-300">📈 진입·목표·손절 가격 차트 (최근 {bars.length}거래일)</span>
                     <span className="text-zinc-400 font-mono">{hovered?.date}</span>
+                    {ma50Diagnosis && (
+                        <button
+                            type="button"
+                            onMouseEnter={() => setHoveredTarget('ma50')}
+                            onMouseLeave={() => setHoveredTarget((prev) => (prev === 'ma50' ? null : prev))}
+                            onClick={() => togglePin('ma50')}
+                            className={`inline-flex items-center px-2 py-0.5 rounded-lg border text-[10.5px] font-black transition-all cursor-pointer ${ma50Diagnosis.badgeClass}`}
+                            title="마우스를 올리거나 클릭하면 50일 큰손선·골든크로스 쉬운 설명이 뜹니다"
+                        >
+                            {ma50Diagnosis.badge}
+                        </button>
+                    )}
                     <button
                         type="button"
                         onClick={() => setShowGuide((prev) => !prev)}
@@ -358,7 +440,7 @@ function PriceOverlayCandleChart({
                         }`}
                     >
                         {showGuide ? <X className="w-3 h-3" /> : <HelpCircle className="w-3 h-3" />}
-                        <span>{showGuide ? '안내 닫기' : '차트 보는 법 (초보 10초 요약)'}</span>
+                        <span>{showGuide ? '안내 닫기' : '차트 보는 법'}</span>
                     </button>
                 </div>
                 {hovered && (
@@ -416,18 +498,15 @@ function PriceOverlayCandleChart({
                             <span className="text-cyan-300 font-bold">거래량</span>(높을수록 돈이 많이 몰린 날!)이며, 막대에 마우스를 올리면 그날의 시·고·저·종가가 보입니다.
                         </div>
                         <div>
-                            <strong className="text-yellow-300">🟨 노란 곡선 (20일 평균선):</strong>{' '}
-                            최근 한 달 평균 주가(단기 생명선)입니다.{' '}
-                            {isAboveMa20 === true ? (
-                                <span className="text-emerald-300 font-bold">
-                                    지금 주가는 노란 선 위에 있어 상승 분위기가 살아 있습니다!
-                                </span>
-                            ) : isAboveMa20 === false ? (
+                            <strong className="text-yellow-300">🟨 노란 곡선 (20일선) vs 🟣 보라 곡선 (50일 큰손 방어선):</strong>{' '}
+                            노란 20일선은 <strong>한 달 단기 생명선</strong>, 보라 50일선은 월스트리트·기관 큰손들이 지키는 <strong>중기 방어선</strong>입니다.{' '}
+                            <span className="text-purple-200 font-bold">노란 선이 보라 선 위면 상승장(골든크로스), 아래면 하락장</span>으로 1초 만에 구분할 수 있으며,{' '}
+                            {ma50Diagnosis ? (
                                 <span className="text-amber-300 font-bold">
-                                    지금 주가는 노란 선 아래에서 바닥을 다지는 중이므로 몰빵 금지·분할 매수가 안전합니다!
+                                    현재 상태: [{ma50Diagnosis.badge}] — {ma50Diagnosis.detail}
                                 </span>
                             ) : (
-                                <span>주가가 노란 선 위면 상승 분위기, 아래면 조정·바닥 다지기 구간입니다.</span>
+                                <span>20일선이 잠깐 깨져도 보라 50일선 위에서 버티면 건강한 눌림목입니다!</span>
                             )}
                         </div>
                         <div>
@@ -525,6 +604,39 @@ function PriceOverlayCandleChart({
                         );
                     })}
 
+                    {/* 50일 이동평균선 (큰손 방어선 · 보라색 곡선 + 두꺼운 투명 터치·호버 영역) */}
+                    {ma50Pts && (
+                        <g
+                            className="cursor-pointer"
+                            onMouseEnter={() => setHoveredTarget('ma50')}
+                            onMouseLeave={() => setHoveredTarget((prev) => (prev === 'ma50' ? null : prev))}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                togglePin('ma50');
+                            }}
+                        >
+                            <polyline
+                                fill="none"
+                                stroke="#c084fc"
+                                strokeWidth={activeTarget === 'ma50' ? 3.2 : 1.7}
+                                strokeOpacity={
+                                    activeTarget && activeTarget !== 'ma50' && activeTarget !== 'ma20'
+                                        ? 0.25
+                                        : activeTarget === 'ma50'
+                                        ? 1
+                                        : 0.85
+                                }
+                                points={ma50Pts}
+                            />
+                            <polyline
+                                fill="none"
+                                stroke="transparent"
+                                strokeWidth={14}
+                                points={ma50Pts}
+                            />
+                        </g>
+                    )}
+
                     {/* 20일 이동평균선 (두꺼운 투명 터치·호버 영역 포함) */}
                     {ma20Pts && (
                         <g
@@ -540,7 +652,13 @@ function PriceOverlayCandleChart({
                                 fill="none"
                                 stroke="#facc15"
                                 strokeWidth={activeTarget === 'ma20' ? 3.2 : 1.7}
-                                strokeOpacity={activeTarget && activeTarget !== 'ma20' ? 0.3 : activeTarget === 'ma20' ? 1 : 0.8}
+                                strokeOpacity={
+                                    activeTarget && activeTarget !== 'ma20' && activeTarget !== 'ma50'
+                                        ? 0.25
+                                        : activeTarget === 'ma20'
+                                        ? 1
+                                        : 0.85
+                                }
                                 points={ma20Pts}
                             />
                             <polyline
@@ -664,20 +782,21 @@ function PriceOverlayCandleChart({
                     <div className="flex items-center gap-1.5 break-keep">
                         <span>👆</span>
                         <span>
-                            차트 위의 <strong className="text-zinc-200">가로선(목표·1차·진입·손절)·노란 20일선·막대</strong>나 아래 항목에 마우스·손가락을 대면 초보자 쉬운 설명이 바로 뜹니다!
+                            차트 위의 <strong className="text-zinc-200">가로선(목표·1차·진입·손절)·노란 20일선·보라 50일선·막대</strong>나 아래 항목에 마우스·손가락을 대면 초보자 쉬운 설명이 바로 뜹니다!
                         </span>
                     </div>
                 )}
             </div>
 
-            {/* 차트 하단 범례 (5개 항목 동일 선상 정렬 · 호버/터치 시 해당 선 강조 + 설명) */}
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-1 pt-1.5 border-t border-white/5 text-[10px] font-bold text-zinc-300">
+            {/* 차트 하단 범례 (6개 항목 동일 선상 깔끔 정렬 · 호버/터치 시 해당 선 강조 + 설명) */}
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-1 pt-1.5 border-t border-white/5 text-[10px] font-bold text-zinc-300">
                 {[
                     { key: 'target' as const, cls: 'text-amber-300', activeBg: 'bg-amber-500/20 border-amber-400/50', text: `━ 🏆 목표 ${plan.target_str} (+${plan.tp_final_pct}%)` },
                     { key: 'target1' as const, cls: 'text-emerald-300', activeBg: 'bg-emerald-500/20 border-emerald-400/50', text: `━ 🎯 1차 ${plan.target_1_str} (+${plan.tp1_pct}%)` },
                     { key: 'entry' as const, cls: 'text-sky-300', activeBg: 'bg-sky-500/20 border-sky-400/50', text: `━ 🟢 진입 ${plan.entry_str}` },
                     { key: 'stop' as const, cls: 'text-rose-300', activeBg: 'bg-rose-500/20 border-rose-400/50', text: `━ 🛡️ 손절 ${plan.stop_loss_str} (${plan.sl_pct}%)` },
-                    { key: 'ma20' as const, cls: 'text-yellow-300', activeBg: 'bg-yellow-500/20 border-yellow-400/50', text: '━ 20일 평균선' },
+                    { key: 'ma20' as const, cls: 'text-yellow-300', activeBg: 'bg-yellow-500/20 border-yellow-400/50', text: '━ 20일선' },
+                    { key: 'ma50' as const, cls: 'text-purple-300', activeBg: 'bg-purple-500/25 border-purple-400/55', text: '━ 50일 큰손선' },
                 ].map((item) => {
                     const isAct = activeTarget === item.key;
                     return (

@@ -171,7 +171,7 @@ def _fetch_ohlcv_series(symbol: str, is_us: bool, limit_bars: int = 60) -> List[
     if not is_us and re.match(r"^\d{6}$", symbol):
         try:
             end_dt = datetime.now(KST)
-            start_dt = end_dt - timedelta(days=130)
+            start_dt = end_dt - timedelta(days=185)
             url = (
                 f"https://api.finance.naver.com/siseJson.naver?"
                 f"symbol={symbol}&requestType=1&startTime={start_dt.strftime('%Y%m%d')}"
@@ -206,7 +206,7 @@ def _fetch_ohlcv_series(symbol: str, is_us: bool, limit_bars: int = 60) -> List[
             import yfinance as yf
             candidates = [symbol] if is_us else [f"{symbol}.KS", f"{symbol}.KQ"]
             for tk in candidates:
-                hist = yf.Ticker(tk).history(period="4mo", interval="1d")
+                hist = yf.Ticker(tk).history(period="6mo", interval="1d")
                 if hist is not None and not hist.empty and len(hist) >= 5:
                     for idx_dt, row in hist.iterrows():
                         c = float(row.get("Close", 0) or 0)
@@ -231,13 +231,15 @@ def _fetch_ohlcv_series(symbol: str, is_us: bool, limit_bars: int = 60) -> List[
     if not bars:
         return []
 
-    # 이동평균(MA5, MA20, MA60) 추가 계산
+    # 이동평균(MA5, MA20, MA50, MA60) 추가 계산
     closes = [b["close"] for b in bars]
     for i, b in enumerate(bars):
         if i >= 4:
             b["ma5"] = round(sum(closes[i - 4 : i + 1]) / 5.0, 2 if is_us else 0)
         if i >= 19:
             b["ma20"] = round(sum(closes[i - 19 : i + 1]) / 20.0, 2 if is_us else 0)
+        if i >= 49:
+            b["ma50"] = round(sum(closes[i - 49 : i + 1]) / 50.0, 2 if is_us else 0)
         if i >= 59:
             b["ma60"] = round(sum(closes[i - 59 : i + 1]) / 60.0, 2 if is_us else 0)
 
@@ -252,6 +254,7 @@ def _compute_technicals(bars: List[Dict[str, Any]], live_price: float = 0.0, is_
             "change_pct": 0.0,
             "ma5": p,
             "ma20": p,
+            "ma50": p,
             "ma60": p,
             "rsi14": 50.0,
             "vol_ratio": 1.0,
@@ -274,6 +277,7 @@ def _compute_technicals(bars: List[Dict[str, Any]], live_price: float = 0.0, is_
 
     ma5 = sum(closes[-5:]) / min(5, len(closes))
     ma20 = sum(closes[-20:]) / min(20, len(closes))
+    ma50 = sum(closes[-50:]) / min(50, len(closes))
     ma60 = sum(closes[-60:]) / min(60, len(closes))
 
     # RSI(14)
@@ -332,6 +336,7 @@ def _compute_technicals(bars: List[Dict[str, Any]], live_price: float = 0.0, is_
         "change_pct": chg_pct,
         "ma5": round(ma5, rnd),
         "ma20": round(ma20, rnd),
+        "ma50": round(ma50, rnd),
         "ma60": round(ma60, rnd),
         "rsi14": rsi14,
         "vol_ratio": vol_ratio,
@@ -580,7 +585,7 @@ def _collect_fact_packet(symbol: str, name: str, is_us: bool, fast_gate: bool = 
     (네이버/야후 뉴스 + 구글 뉴스 RSS 병렬 수집 + 핵심 기사 2건 본문 스캔 포함!)
     """
     ex = concurrent.futures.ThreadPoolExecutor(max_workers=4)
-    fut_bars = ex.submit(_fetch_ohlcv_series, symbol, is_us, 55)
+    fut_bars = ex.submit(_fetch_ohlcv_series, symbol, is_us, 65)
     fut_gnews = ex.submit(_fetch_google_news_rss, symbol, name, is_us, 4)
 
     def _fetch_research():
@@ -1062,7 +1067,7 @@ def _generate_13_agents_with_gemini(fact: Dict[str, Any], plan: Dict[str, Any], 
         "현재가": _fmt_price(tech["price"], is_us),
         "등락률": f"{tech['change_pct']:+.2f}%",
         "추세": tech["trend_state"],
-        "이평선": f"5일 {_fmt_price(tech['ma5'], is_us)} / 20일 {_fmt_price(tech['ma20'], is_us)} / 60일 {_fmt_price(tech['ma60'], is_us)}",
+        "이평선": f"5일 {_fmt_price(tech['ma5'], is_us)} / 20일 {_fmt_price(tech['ma20'], is_us)} / 50일(큰손선) {_fmt_price(tech.get('ma50', tech['ma60']), is_us)} / 60일 {_fmt_price(tech['ma60'], is_us)}",
         "RSI14": tech["rsi14"],
         "거래량배수": f"{tech['vol_ratio']}배",
         "일일변동폭ATR": f"{tech['atr_pct']}%",
