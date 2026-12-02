@@ -497,13 +497,13 @@ function PriceOverlayCandleChart({
                 </svg>
             </div>
 
-            {/* 차트 하단 범례 */}
-            <div className="flex flex-wrap items-center gap-3 px-1 text-[10.5px] font-bold text-zinc-300">
-                <span className="text-amber-300">━ 🏆 최종목표 {plan.target_str} (+{plan.tp_final_pct}%)</span>
-                <span className="text-emerald-300">━ 🎯 1차익절 {plan.target_1_str} (+{plan.tp1_pct}%)</span>
-                <span className="text-sky-300">━ 🟢 진입가 {plan.entry_str}</span>
-                <span className="text-rose-300">━ 🛡️ 손절선 {plan.stop_loss_str} ({plan.sl_pct}%)</span>
-                <span className="text-yellow-300 ml-auto">━ 20일 평균선</span>
+            {/* 차트 하단 범례 (5개 항목 동일 선상 깔끔 정렬) */}
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-1 pt-1.5 border-t border-white/5 text-[10px] font-bold text-zinc-300">
+                <span className="text-amber-300 whitespace-nowrap">━ 🏆 목표 {plan.target_str} (+{plan.tp_final_pct}%)</span>
+                <span className="text-emerald-300 whitespace-nowrap">━ 🎯 1차 {plan.target_1_str} (+{plan.tp1_pct}%)</span>
+                <span className="text-sky-300 whitespace-nowrap">━ 🟢 진입 {plan.entry_str}</span>
+                <span className="text-rose-300 whitespace-nowrap">━ 🛡️ 손절 {plan.stop_loss_str} ({plan.sl_pct}%)</span>
+                <span className="text-yellow-300 whitespace-nowrap">━ 20일 평균선</span>
             </div>
         </div>
     );
