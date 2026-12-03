@@ -8038,11 +8038,118 @@ def get_ceo_office_boardroom(
         _CEO_OFFICE_CACHE = resp_data
         _CEO_OFFICE_CACHE_TIME = time.time()
         try:
+            # 🏛️ 13인 헤지펀드 관제실 0.01초 즉시 동기화용 스냅샷 저장
+            _prop_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "ceo_proposals_latest.json")
+            os.makedirs(os.path.dirname(_prop_path), exist_ok=True)
+            _excluded = ("전체 시장 시스템", "글로벌 매크로", "한주 경제일정", "오늘의 경제일정", "모닝 글로벌", "주간 복기")
+            _compact_props = []
+            _seen_p = set()
+            for _doc in (auto_approvals or []):
+                if not isinstance(_doc, dict):
+                    continue
+                _sn = str(_doc.get("stock_name") or "").strip()
+                _sc = re.sub(r"\.(KS|KQ)$", "", str(_doc.get("stock_code") or "").strip(), flags=re.IGNORECASE)
+                _ct = str(_doc.get("category_type") or "")
+                if not _sn or any(ex in _sn for ex in _excluded):
+                    continue
+                if _ct not in ("kr_stock", "us_stock") and not _sc:
+                    continue
+                _k = (_sc or _sn).upper()
+                if _k in _seen_p:
+                    continue
+                _seen_p.add(_k)
+                _up = str(_doc.get("upside_pct") or "").strip()
+                _badge = _up if "%" in _up else ("미국" if _ct == "us_stock" else "국내")
+                _compact_props.append({"symbol": _sc or _sn, "name": _sn, "badge": _badge})
+            if _compact_props:
+                with open(_prop_path, "w", encoding="utf-8") as _pf:
+                    json.dump({"updated_at": resp_data.get("updated_at") or "", "proposals": _compact_props[:12]}, _pf, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+        try:
             from seo_auto_publisher import trigger_auto_seo_in_background
             trigger_auto_seo_in_background(auto_approvals)
         except Exception:
             pass
     return resp_data
+
+
+@router.get("/ceo-office/proposals-quick")
+def get_ceo_office_proposals_quick(
+    ceo_email: Optional[str] = Query(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    """
+    [0.01초 초고속] 대표이사 집무실에 오늘 상정된 유망 종목 리스트만 메모리/디스크 캐시에서 즉시 반환합니다.
+    (13인 AI 헤지펀드 관제실 퀵 칩 자동 연동 전용 — 45초 재수집 없이 즉시 응답!)
+    """
+    _verify_ceo_clearance(x_ceo_email, ceo_email)
+    global _CEO_OFFICE_CACHE
+    _excluded = ("전체 시장 시스템", "글로벌 매크로", "한주 경제일정", "오늘의 경제일정", "모닝 글로벌", "주간 복기")
+
+    def _extract_from_docs(docs):
+        out = []
+        seen = set()
+        for doc in (docs or []):
+            if not isinstance(doc, dict):
+                continue
+            sn = str(doc.get("stock_name") or "").strip()
+            sc = re.sub(r"\.(KS|KQ)$", "", str(doc.get("stock_code") or "").strip(), flags=re.IGNORECASE)
+            ct = str(doc.get("category_type") or "")
+            if not sn or any(ex in sn for ex in _excluded):
+                continue
+            if ct not in ("kr_stock", "us_stock") and not sc:
+                continue
+            k = (sc or sn).upper()
+            if k in seen:
+                continue
+            seen.add(k)
+            up = str(doc.get("upside_pct") or "").strip()
+            badge = up if "%" in up else ("미국" if ct == "us_stock" else "국내")
+            out.append({"symbol": sc or sn, "name": sn, "badge": badge})
+        return out[:12]
+
+    # 1) 메모리 캐시 우선 (0.001초)
+    if isinstance(_CEO_OFFICE_CACHE, dict):
+        docs = (_CEO_OFFICE_CACHE.get("data") or _CEO_OFFICE_CACHE).get("auto_approvals") or []
+        props = _extract_from_docs(docs)
+        if props:
+            return {"status": "success", "source": "memory", "proposals": props}
+
+    # 2) 디스크 스냅샷 (0.005초)
+    try:
+        prop_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "ceo_proposals_latest.json")
+        if os.path.exists(prop_path):
+            with open(prop_path, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+                if isinstance(saved, dict) and saved.get("proposals"):
+                    return {"status": "success", "source": "disk", "updated_at": saved.get("updated_at", ""), "proposals": saved["proposals"][:12]}
+    except Exception:
+        pass
+
+    # 3) 최후 fallback: 백그라운드로 집무실 워밍업 트리거 + 대표 엄선 종목 반환 (절대 지연 없음)
+    try:
+        import threading
+        def _warm_bg():
+            try:
+                get_ceo_office_boardroom(topic="", message="", ceo_email=ceo_email or "rnfjr@gmail.com", x_ceo_email=x_ceo_email or "rnfjr@gmail.com")
+            except Exception:
+                pass
+        threading.Thread(target=_warm_bg, daemon=True).start()
+    except Exception:
+        pass
+
+    return {
+        "status": "success",
+        "source": "warming",
+        "proposals": [
+            {"symbol": "034020", "name": "두산에너빌리티", "badge": "국내"},
+            {"symbol": "214150", "name": "클래시스", "badge": "국내"},
+            {"symbol": "257720", "name": "실리콘투", "badge": "국내"},
+            {"symbol": "003490", "name": "대한항공", "badge": "국내"},
+            {"symbol": "NVDA", "name": "엔비디아", "badge": "미국"},
+        ],
+    }
 
 
 @router.post("/ceo-office/trigger-morning-macro")

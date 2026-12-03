@@ -73,11 +73,45 @@ function AdminHedgeFundInner() {
     }
   }, [currentUser, authLoading, router]);
 
-  // 🔗 [1↔2↔3단계 직통 파이프라인] 자동매매 사령부 보유/후보 + 대표이사 집무실 오늘 상정 안건을 병렬로 동기화
+  // 🔗 [1↔2↔3단계 직통 파이프라인] 자동매매 사령부 보유/후보 + 대표이사 집무실 오늘 상정 안건을 초고속(0.05초) 동기화
   const fetchAutoTraderContext = useCallback(
     async (silent = false) => {
       if (!currentUser) return;
       if (!silent) setRefreshing(true);
+
+      // 0ms 즉시 반응: 대표님이 방금 집무실에서 본 오늘 상정 안건 캐시가 브라우저에 있으면 0초 만에 먼저 표시!
+      try {
+        const rawCeo = localStorage.getItem("ceo_office_cache_v12");
+        if (rawCeo) {
+          const parsedCeo = JSON.parse(rawCeo);
+          const docs = Array.isArray(parsedCeo?.auto_approvals) ? parsedCeo.auto_approvals : [];
+          const excluded = ["전체 시장 시스템", "글로벌 매크로", "한주 경제일정", "오늘의 경제일정", "모닝 글로벌", "주간 복기"];
+          const seenLocal = new Set<string>();
+          const localProps: { symbol: string; name: string; badge?: string }[] = [];
+          docs.forEach((doc: any) => {
+            const name = String(doc?.stock_name || "").trim();
+            const code = String(doc?.stock_code || "").replace(/\.(KS|KQ)$/i, "").trim();
+            const cat = String(doc?.category_type || "");
+            if (!name || excluded.some((ex) => name.includes(ex))) return;
+            if (cat !== "kr_stock" && cat !== "us_stock" && !code) return;
+            const k = (code || name).toUpperCase();
+            if (seenLocal.has(k)) return;
+            seenLocal.add(k);
+            const upside = String(doc?.upside_pct || "").trim();
+            localProps.push({
+              symbol: code || name,
+              name,
+              badge: upside && upside.includes("%") ? upside : cat === "us_stock" ? "미국" : "국내",
+            });
+          });
+          if (localProps.length > 0) {
+            setCeoProposals(localProps.slice(0, 10));
+          }
+        }
+      } catch {
+        // ignore local cache read error
+      }
+
       try {
         const ceoEmail = currentUser.email || "rnfjr@gmail.com";
         const [botRes, ceoRes] = await Promise.allSettled([
@@ -86,7 +120,7 @@ function AdminHedgeFundInner() {
             cache: "no-store",
           }),
           fetch(
-            `${API_BASE_URL}/api/market/ceo-office?ceo_email=${encodeURIComponent(ceoEmail)}`,
+            `${API_BASE_URL}/api/market/ceo-office/proposals-quick?ceo_email=${encodeURIComponent(ceoEmail)}`,
             {
               headers: { "X-CEO-Email": ceoEmail },
               cache: "no-store",
@@ -130,39 +164,17 @@ function AdminHedgeFundInner() {
           });
         }
 
-        // 2) 대표이사 집무실 오늘 상정 종목 자동 연동
+        // 2) 대표이사 집무실 오늘 상정 종목 초고속 동기화 (0.01초)
         if (ceoRes.status === "fulfilled" && ceoRes.value.ok) {
           const cjson = await ceoRes.value.json();
-          const payload = cjson?.data || cjson || {};
-          const docs = Array.isArray(payload?.auto_approvals) ? payload.auto_approvals : [];
-          const excluded = ["전체 시장 시스템", "글로벌 매크로", "한주 경제일정", "오늘의 경제일정", "모닝 글로벌", "주간 복기"];
-          const seenCeo = new Set<string>();
-          const propList: { symbol: string; name: string; badge?: string }[] = [];
-
-          docs.forEach((doc: any) => {
-            const name = String(doc?.stock_name || "").trim();
-            const code = String(doc?.stock_code || "").replace(/\.(KS|KQ)$/i, "").trim();
-            const cat = String(doc?.category_type || "");
-            if (!name || excluded.some((ex) => name.includes(ex))) return;
-            if (cat !== "kr_stock" && cat !== "us_stock" && !code) return;
-
-            const key = (code || name).toUpperCase();
-            if (seenCeo.has(key)) return;
-            seenCeo.add(key);
-
-            const upside = String(doc?.upside_pct || "").trim();
-            const badge = upside && upside.includes("%")
-              ? upside
-              : cat === "us_stock"
-              ? "미국"
-              : "국내";
-            propList.push({
-              symbol: code || name,
-              name,
-              badge,
-            });
-          });
-          setCeoProposals(propList.slice(0, 10));
+          const props = Array.isArray(cjson?.proposals) ? cjson.proposals : [];
+          if (props.length > 0) {
+            setCeoProposals((prev) =>
+              cjson?.source === "memory" || cjson?.source === "disk" || prev.length === 0
+                ? props.slice(0, 10)
+                : prev
+            );
+          }
         }
       } catch {
         // 무시하고 기본 추천 종목 사용
