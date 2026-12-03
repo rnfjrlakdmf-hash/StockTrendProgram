@@ -354,65 +354,49 @@ function PriceOverlayCandleChart({
     const liveCallout = (() => {
         if (activeTarget === 'target') {
             return {
-                boxClass: 'bg-amber-950/50 border-amber-400/55 text-amber-100',
                 titleClass: 'text-amber-300',
                 title: `🏆 주황 점선 · 최종 목표선 (${plan.target_str} / +${plan.tp_final_pct}%)`,
-                body: `증권사 목표가 등을 반영한 꼭대기 깃발입니다. 여기까지 오르면 큰 수익 목표 달성! (틀릴 때 손실 대비 약 ${plan.risk_reward_ratio}배 수익 구간)`,
+                body: `증권사 목표가 등을 반영한 꼭대기 깃발! 여기까지 오르면 큰 수익 달성 (손절 대비 약 ${plan.risk_reward_ratio}배 구간)`,
             };
         }
         if (activeTarget === 'target1') {
             return {
-                boxClass: 'bg-emerald-950/50 border-emerald-400/55 text-emerald-100',
                 titleClass: 'text-emerald-300',
                 title: `🎯 초록 점선 · 1차 반팔기선 (${plan.target_1_str} / +${plan.tp1_pct}%)`,
-                body: `끝까지 기다리다 수익을 다 반납하지 않도록, 이 선에 닿으면 보유량의 절반을 먼저 팔아 수익을 주머니에 안전하게 챙기는 익절선입니다.`,
+                body: `수익을 놓치지 않도록 이 선에 닿으면 절반을 먼저 팔아 수익을 안전하게 주머니에 챙기는 익절선입니다.`,
             };
         }
         if (activeTarget === 'entry') {
             return {
-                boxClass: 'bg-sky-950/50 border-sky-400/55 text-sky-100',
                 titleClass: 'text-sky-300',
                 title: `🔵 하늘 실선 · 추천 진입선 (${plan.entry_str})`,
-                body: `현재가(${fmt(plan.current_price)})에 급하게 따라 사지 말고, 주가가 잠깐 숨 고르며 이 선 근처로 눌렸을 때 나눠 사기 좋은 매수 대기선입니다.`,
+                body: `현재가(${fmt(plan.current_price)})에 급하게 따라 사지 말고, 살짝 눌려 이 선 근처에 올 때 나눠 사는 매수 대기선입니다.`,
             };
         }
         if (activeTarget === 'stop') {
             return {
-                boxClass: 'bg-rose-950/50 border-rose-400/55 text-rose-100',
                 titleClass: 'text-rose-300',
                 title: `🔴 빨간 점선 · 손절 안전벨트 (${plan.stop_loss_str} / ${plan.sl_pct}%)`,
-                body: `예상이 빗나가 주가가 이 선 아래로 무너지면, 더 큰 손실로 번지기 전에 미련 없이 빠져나오는 원금 보호 방어선입니다.`,
+                body: `예상이 빗나가 이 선 아래로 무너지면, 더 큰 손실로 번지기 전에 빠져나오는 원금 보호 방어선입니다.`,
             };
         }
         if (activeTarget === 'ma20') {
             return {
-                boxClass: 'bg-yellow-950/45 border-yellow-400/55 text-yellow-100',
                 titleClass: 'text-yellow-300',
-                title: `🟨 노란 곡선 · 20일 단기 생명선 (${latestMa20 ? fmt(latestMa20) : '최근 한 달 평균'})`,
+                title: `🟨 노란 곡선 · 20일 단기 생명선 (${latestMa20 ? fmt(latestMa20) : '최근 1달 평균'})`,
                 body:
-                    `최근 20거래일(약 한 달) 주가의 평균선입니다. ` +
-                    (isGoldenCross === true
-                        ? `보라색 50일선 위(골든크로스 상승장)에 자리 잡고 있습니다! `
-                        : isGoldenCross === false
-                        ? `아직 보라색 50일선 아래(역배열)에 있습니다. `
-                        : '') +
-                    (isAboveMa20 === true
-                        ? `지금 주가도 노란 선 위에 있어 단기 상승 분위기가 살아 있습니다!`
-                        : isAboveMa20 === false
-                        ? `지금 주가는 노란 선 아래이므로 보라 50일선 방어 여부를 함께 보세요!`
-                        : `주가가 이 선 위면 상승 분위기, 아래면 조정 구간입니다.`),
+                    isAboveMa20 === true
+                        ? `최근 한 달 평균선이며, 지금 주가가 노란 선 위에 있어 단기 상승 분위기가 살아 있습니다.`
+                        : `최근 한 달 평균선이며, 지금 주가가 노란 선 아래이므로 보라 50일선 방어 여부를 함께 보세요.`,
             };
         }
         if (activeTarget === 'ma50') {
             return {
-                boxClass: 'bg-purple-950/50 border-purple-400/55 text-purple-100',
                 titleClass: 'text-purple-300',
-                title: `🟣 보라 곡선 · 50일 큰손 방어선 (${latestMa50 ? fmt(latestMa50) : '최근 2달 반 평균'})${ma50Diagnosis ? ` — ${ma50Diagnosis.badge}` : ''}`,
-                body:
-                    `미국 월스트리트·기관 큰손들이 가장 중요하게 보는 약 2달 반 평균선입니다. ` +
-                    (ma50Diagnosis
-                        ? ma50Diagnosis.detail
-                        : `노란 20일선이 이 선 위에 있으면 상승장(골든크로스), 아래에 있으면 하락장으로 1초 만에 구분합니다.`),
+                title: `🟣 보라 곡선 · 50일 큰손 방어선 (${latestMa50 ? fmt(latestMa50) : '최근 2달 반 평균'})`,
+                body: ma50Diagnosis
+                    ? ma50Diagnosis.detail
+                    : `기관·외인 큰손이 지키는 중기 방어선! 노란 20일선이 이 선 위면 상승장(골든크로스), 아래면 하락장입니다.`,
             };
         }
         if (hoverIdx !== null && bars[hoverIdx]) {
@@ -420,22 +404,11 @@ function PriceOverlayCandleChart({
             const isUp = b.close >= b.open;
             const dayPct = b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0;
             const volRatio = (b.volume || 0) / avgVol;
-            const volMsg =
-                volRatio >= 1.5
-                    ? ` 이날은 거래량이 평소 대비 ${volRatio.toFixed(1)}배로 돈이 크게 몰렸습니다.`
-                    : '';
-            const maMsg = b.ma20
-                ? b.close >= b.ma20
-                    ? ` 노란 20일 평균선(${fmt(b.ma20)}) 위 강세 구간!`
-                    : ` 노란 20일 평균선(${fmt(b.ma20)}) 아래 조정 구간!`
-                : '';
+            const volMsg = volRatio >= 1.5 ? ` · 거래량 평소 ${volRatio.toFixed(1)}배 집중!` : '';
             return {
-                boxClass: isUp
-                    ? 'bg-rose-950/35 border-rose-400/40 text-zinc-100'
-                    : 'bg-sky-950/35 border-sky-400/40 text-zinc-100',
                 titleClass: isUp ? 'text-rose-300' : 'text-sky-300',
-                title: `${isUp ? '🟥' : '🟦'} ${b.date} 막대 (${isUp ? '시작가보다 오른 날' : '시작가보다 내린 날'} · ${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(1)}%)`,
-                body: `아침 ${fmt(b.open)}에 시작해 최고 ${fmt(b.high)} · 최저 ${fmt(b.low)}를 오간 뒤 ${fmt(b.close)}로 마감했습니다.${volMsg}${maMsg}`,
+                title: `${isUp ? '🟥' : '🟦'} ${b.date} (${isUp ? '오른 날' : '내린 날'} · ${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(1)}%)`,
+                body: `시작 ${fmt(b.open)} → 최고 ${fmt(b.high)} / 최저 ${fmt(b.low)} → 마감 ${fmt(b.close)}${volMsg}`,
             };
         }
         return null;
@@ -644,128 +617,76 @@ function PriceOverlayCandleChart({
                         );
                     })}
 
-                    {/* 50일 이동평균선 (큰손 방어선 · 보라색 곡선 + 두꺼운 투명 터치·호버 영역) */}
+                    {/* 50일 이동평균선 (큰손 방어선 · 보라색 곡선 — 마우스 통과 시 깜빡임 방지, 선택 시 부드럽게 굵어짐) */}
                     {ma50Pts && (
-                        <g
-                            className="cursor-pointer"
-                            onMouseEnter={() => setHoveredTarget('ma50')}
-                            onMouseLeave={() => setHoveredTarget((prev) => (prev === 'ma50' ? null : prev))}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                togglePin('ma50');
-                            }}
-                        >
-                            <polyline
-                                fill="none"
-                                stroke="#c084fc"
-                                strokeWidth={activeTarget === 'ma50' ? 3.2 : 1.7}
-                                strokeOpacity={
-                                    activeTarget && activeTarget !== 'ma50' && activeTarget !== 'ma20'
-                                        ? 0.25
-                                        : activeTarget === 'ma50'
-                                        ? 1
-                                        : 0.85
-                                }
-                                points={ma50Pts}
-                            />
-                            <polyline
-                                fill="none"
-                                stroke="transparent"
-                                strokeWidth={14}
-                                points={ma50Pts}
-                            />
-                        </g>
+                        <polyline
+                            fill="none"
+                            stroke="#c084fc"
+                            strokeWidth={activeTarget === 'ma50' ? 2.8 : 1.6}
+                            strokeOpacity={activeTarget === 'ma50' ? 1 : 0.85}
+                            points={ma50Pts}
+                            pointerEvents="none"
+                        />
                     )}
 
-                    {/* 20일 이동평균선 (두꺼운 투명 터치·호버 영역 포함) */}
+                    {/* 20일 이동평균선 (노란색 곡선 — 마우스 통과 시 깜빡임 방지, 선택 시 부드럽게 굵어짐) */}
                     {ma20Pts && (
-                        <g
-                            className="cursor-pointer"
-                            onMouseEnter={() => setHoveredTarget('ma20')}
-                            onMouseLeave={() => setHoveredTarget((prev) => (prev === 'ma20' ? null : prev))}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                togglePin('ma20');
-                            }}
-                        >
-                            <polyline
-                                fill="none"
-                                stroke="#facc15"
-                                strokeWidth={activeTarget === 'ma20' ? 3.2 : 1.7}
-                                strokeOpacity={
-                                    activeTarget && activeTarget !== 'ma20' && activeTarget !== 'ma50'
-                                        ? 0.25
-                                        : activeTarget === 'ma20'
-                                        ? 1
-                                        : 0.85
-                                }
-                                points={ma20Pts}
-                            />
-                            <polyline
-                                fill="none"
-                                stroke="transparent"
-                                strokeWidth={14}
-                                points={ma20Pts}
-                            />
-                        </g>
+                        <polyline
+                            fill="none"
+                            stroke="#facc15"
+                            strokeWidth={activeTarget === 'ma20' ? 2.8 : 1.6}
+                            strokeOpacity={activeTarget === 'ma20' ? 1 : 0.85}
+                            points={ma20Pts}
+                            pointerEvents="none"
+                        />
                     )}
 
-                    {/* 진입가 · 1차익절 · 최종목표 · 손절선 오버레이 (선/배지 호버·터치 시 강조 + 설명) */}
+                    {/* 진입가 · 1차익절 · 최종목표 · 손절선 오버레이 (우측 가격표 배지에 마우스/터치 시 부드럽게 강조 · 깜빡임 없음) */}
                     {positionedLevels.map((lv) => {
                         const isFocused = activeTarget === lv.key;
-                        const isDimmed = activeTarget !== null && !isFocused;
                         return (
-                            <g
-                                key={`lv-${lv.key}`}
-                                className="cursor-pointer"
-                                onMouseEnter={() => setHoveredTarget(lv.key)}
-                                onMouseLeave={() => setHoveredTarget((prev) => (prev === lv.key ? null : prev))}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    togglePin(lv.key);
-                                }}
-                            >
-                                {/* 쉬운 마우스/터치 감지를 위한 투명 12px 히트 라인 */}
-                                <line
-                                    x1={padL}
-                                    x2={padL + plotW}
-                                    y1={lv.y}
-                                    y2={lv.y}
-                                    stroke="transparent"
-                                    strokeWidth={12}
-                                />
+                            <g key={`lv-${lv.key}`}>
                                 <line
                                     x1={padL}
                                     x2={padL + plotW}
                                     y1={lv.y}
                                     y2={lv.y}
                                     stroke={lv.color}
-                                    strokeWidth={isFocused ? 3.0 : lv.dash ? 1.4 : 1.9}
+                                    strokeWidth={isFocused ? 2.6 : lv.dash ? 1.4 : 1.8}
                                     strokeDasharray={lv.dash || undefined}
-                                    strokeOpacity={isDimmed ? 0.28 : 0.96}
+                                    strokeOpacity={isFocused ? 1 : 0.88}
+                                    pointerEvents="none"
                                 />
-                                <rect
-                                    x={padL + plotW + 4}
-                                    y={lv.labelY - 9}
-                                    width={114}
-                                    height={18}
-                                    rx={4}
-                                    fill={lv.bg}
-                                    stroke={lv.color}
-                                    strokeWidth={isFocused ? 2.0 : 0.9}
-                                    opacity={isDimmed ? 0.45 : 1}
-                                />
-                                <text
-                                    x={padL + plotW + 9}
-                                    y={lv.labelY + 3.5}
-                                    fill="#ffffff"
-                                    fontSize={9.5}
-                                    fontWeight={700}
-                                    fontFamily="monospace"
-                                    opacity={isDimmed ? 0.55 : 1}
+                                <g
+                                    className="cursor-pointer"
+                                    onMouseEnter={() => setHoveredTarget(lv.key)}
+                                    onMouseLeave={() => setHoveredTarget((prev) => (prev === lv.key ? null : prev))}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        togglePin(lv.key);
+                                    }}
                                 >
-                                    {lv.label.split(' ')[0]} {fmt(lv.price)}
-                                </text>
+                                    <rect
+                                        x={padL + plotW + 4}
+                                        y={lv.labelY - 9}
+                                        width={114}
+                                        height={18}
+                                        rx={4}
+                                        fill={lv.bg}
+                                        stroke={lv.color}
+                                        strokeWidth={isFocused ? 1.8 : 0.9}
+                                    />
+                                    <text
+                                        x={padL + plotW + 9}
+                                        y={lv.labelY + 3.5}
+                                        fill="#ffffff"
+                                        fontSize={9.5}
+                                        fontWeight={700}
+                                        fontFamily="monospace"
+                                    >
+                                        {lv.label.split(' ')[0]} {fmt(lv.price)}
+                                    </text>
+                                </g>
                             </g>
                         );
                     })}
@@ -792,38 +713,34 @@ function PriceOverlayCandleChart({
                 </svg>
             </div>
 
-            {/* 마우스 호버 · 손가락 터치 실시간 초보자 쉬운 설명 리본 */}
-            <div
-                className={`rounded-lg border px-2.5 py-2 text-[11px] leading-snug transition-colors ${
-                    liveCallout
-                        ? liveCallout.boxClass
-                        : 'bg-white/[0.03] border-white/10 text-zinc-400'
-                }`}
-            >
+            {/* 고정 높이(흔들림 0px) · 차분한 다크 고정 초보자 설명 리본 */}
+            <div className="h-[62px] overflow-hidden flex items-center rounded-lg border border-white/10 bg-slate-950/90 px-3 py-1.5 text-[11px] leading-snug">
                 {liveCallout ? (
-                    <div className="flex items-start justify-between gap-2">
-                        <div className="space-y-0.5 break-keep">
-                            <div className={`font-black text-[11.5px] ${liveCallout.titleClass}`}>
+                    <div className="flex items-center justify-between gap-2 w-full">
+                        <div className="space-y-0.5 min-w-0 flex-1 break-keep">
+                            <div className={`font-black text-[11.5px] truncate ${liveCallout.titleClass}`}>
                                 {liveCallout.title}
                             </div>
-                            <div className="text-[11px] text-zinc-200">{liveCallout.body}</div>
+                            <div className="text-[11px] text-zinc-200 line-clamp-2">{liveCallout.body}</div>
                         </div>
                         {pinnedTarget && (
                             <button
                                 type="button"
                                 onClick={() => setPinnedTarget(null)}
-                                className="text-[10px] px-1.5 py-0.5 rounded bg-black/40 text-zinc-300 hover:text-white shrink-0 cursor-pointer"
+                                className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300 hover:text-white shrink-0 cursor-pointer"
                             >
                                 ✕
                             </button>
                         )}
                     </div>
                 ) : (
-                    <div className="flex items-center gap-1.5 break-keep">
-                        <span>👆</span>
-                        <span>
-                            차트 위의 <strong className="text-zinc-200">가로선(목표·1차·진입·손절)·노란 20일선·보라 50일선·막대</strong>나 아래 항목에 마우스·손가락을 대면 초보자 쉬운 설명이 바로 뜹니다!
-                        </span>
+                    <div className="space-y-0.5 text-zinc-400 break-keep">
+                        <div className="font-bold text-zinc-200 text-[11px]">
+                            👆 우측 가격표 배지나 아래 항목(목표·1차·진입·손절·20일선·50일선)에 마우스·손가락을 대보세요!
+                        </div>
+                        <div className="text-[10.5px] text-zinc-400">
+                            차트 막대 위에 마우스를 올리면 날짜별 시·고·저·종가가 흔들림 없이 부드럽게 표시됩니다.
+                        </div>
                     </div>
                 )}
             </div>
