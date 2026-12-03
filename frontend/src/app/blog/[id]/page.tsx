@@ -5,6 +5,7 @@ import { Metadata } from "next";
 import SocialShareButtons from "@/components/SocialShareButtons";
 import BlogViewTracker from "@/components/BlogViewTracker";
 import PushSubscribeButton from "@/components/PushSubscribeButton";
+import ArticleNextReadFooter from "@/components/ArticleNextReadFooter";
 import { STATIC_POSTS } from "@/lib/staticBlogPosts";
 import { API_BASE_URL } from "@/lib/config";
 
@@ -62,6 +63,19 @@ async function getBlogPost(slug: string) {
 }
 
 // 동적 메타데이터 생성 (SEO 핵심)
+function isAutoMarketViewSlug(slug: string): boolean {
+    const low = decodeURIComponent(slug || '').toLowerCase();
+    return (
+        low.includes('kor-market-view') ||
+        low.includes('us-market-view') ||
+        low.includes('weekly-summary') ||
+        low.includes('daily-research') ||
+        low.includes('mass-') ||
+        low.includes('seo-') ||
+        /^\d{8}-\d{6}-/.test(low)
+    );
+}
+
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
     const resolvedParams = await params;
     const post = await getBlogPost(resolvedParams.id);
@@ -72,9 +86,12 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
         };
     }
 
+    const isAutoBrief = isAutoMarketViewSlug(resolvedParams.id);
+
     return {
         title: `${post.title} | 오늘의 마켓 리포트 - StockTrend`,
         description: (post?.content || '').replace(/<[^>]*>?/gm, '').substring(0, 150) + "...",
+        robots: isAutoBrief ? { index: false, follow: true } : { index: true, follow: true },
         alternates: {
             canonical: `/blog/${resolvedParams.id}`,
         },
@@ -224,7 +241,7 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
                     </Link>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-10">
-                    {STATIC_POSTS.filter(p => p.slug !== post.slug).slice(0, 4).map((rel, rIdx) => (
+                    {BLOG_STATIC_POOL.filter(p => p.slug !== post.slug).slice(0, 4).map((rel, rIdx) => (
                         <Link 
                             key={rIdx} 
                             href={`/blog/${rel.slug}`}
@@ -249,25 +266,7 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
                     ))}
                 </div>
 
-                {/* 주식 기초 교육 가이드 바로가기 (E-E-A-T 신뢰도 강화) */}
-                <div className="p-6 rounded-2xl bg-gradient-to-r from-blue-950/20 via-zinc-900/50 to-transparent border border-blue-500/20 mb-12">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div>
-                            <h4 className="text-base font-bold text-white mb-1">
-                                🎓 46대 필수 주식 용어 &amp; 가이드 백과사전
-                            </h4>
-                            <p className="text-xs sm:text-sm text-gray-400">
-                                PER, PBR, 공매도, 골든크로스 등 실전 투자에 필요한 기초 지식을 무료로 학습하세요.
-                            </p>
-                        </div>
-                        <Link 
-                            href="/guide" 
-                            className="shrink-0 px-5 py-2.5 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 text-xs sm:text-sm font-bold border border-blue-500/30 transition-all text-center"
-                        >
-                            용어 사전 둘러보기
-                        </Link>
-                    </div>
-                </div>
+                <ArticleNextReadFooter currentCategory="blog" currentSlug={post.slug} />
             </div>
 
             {/* 푸시 알림 구독 버튼 (본문 끝난 후) */}

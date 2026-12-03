@@ -67,9 +67,31 @@ export const metadata: Metadata = {
 };
 
 // Google AdSense 정책 준수: 충분한 게시자 오리지널 콘텐츠가 존재하는 에디토리얼 경로에만
-// adsbygoogle.js 스크립트를 로드합니다. (로그인·관리자·빈 관심종목·리다이렉트·도구 화면 노출 원천 차단)
+// adsbygoogle.js 스크립트를 로드합니다. (로그인·관리자·자동생성 시황·빈 관심종목·리다이렉트·도구 화면 노출 원천 차단)
 function isAdSenseEligiblePath(pathname: string): boolean {
   const cleanPath = (pathname || "/").split("?")[0].replace(/\/+$/, "") || "/";
+  const low = cleanPath.toLowerCase();
+  // 일간 자동생성 AI 시황 및 자동생성 이론 슬러그에서는 애드센스 심사 스크립트 제외
+  if (low.startsWith("/blog/")) {
+    const slug = low.slice("/blog/".length);
+    if (
+      slug.includes("kor-market-view") ||
+      slug.includes("us-market-view") ||
+      slug.includes("weekly-summary") ||
+      slug.includes("daily-research") ||
+      slug.includes("mass-") ||
+      slug.includes("seo-") ||
+      /^\d{8}-\d{6}-/.test(slug)
+    ) {
+      return false;
+    }
+  }
+  if (low.startsWith("/theory/")) {
+    const slug = low.slice("/theory/".length);
+    if (/^theory-\d{8}/.test(slug) || slug.includes("mass-") || slug.includes("seo-")) {
+      return false;
+    }
+  }
   if (cleanPath === "/") return true;
   if (
     cleanPath === "/economics" ||

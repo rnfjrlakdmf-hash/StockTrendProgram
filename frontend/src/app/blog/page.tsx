@@ -99,24 +99,30 @@ async function getBlogPosts(page: number, limitPerPage: number) {
             }
         }
 
-        // 중복 방지 병합 (동적 포스트 우선, 동일 제목 중복 제거 + 정적 포스트 보강)
+        // 정성 오리지널 심층 칼럼 13편을 최상단에 고정 노출하고, 일간 시황 브리핑은 그 아래에 배치 (에디토리얼 품질 중심)
         const postMap = new Map<string, BlogPost>();
         const seenTitleKeys = new Set<string>();
+        baseStaticPosts.forEach(p => {
+            const tk = String(p.title || "").replace(/\s+/g, "").slice(0, 22);
+            if (tk) seenTitleKeys.add(tk);
+            postMap.set(p.slug, p);
+        });
         dynamicPosts.forEach(p => {
             const tk = String(p.title || "").replace(/\s+/g, "").slice(0, 22);
             if (tk && seenTitleKeys.has(tk)) return;
             if (tk) seenTitleKeys.add(tk);
-            postMap.set(p.slug, p);
-        });
-        baseStaticPosts.forEach(p => {
             if (!postMap.has(p.slug)) {
                 postMap.set(p.slug, p);
             }
         });
 
-        const mergedPosts = Array.from(postMap.values()).sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
+        const staticSlugSet = new Set(baseStaticPosts.map(p => p.slug));
+        const mergedPosts = Array.from(postMap.values()).sort((a, b) => {
+            const aStatic = staticSlugSet.has(a.slug) ? 1 : 0;
+            const bStatic = staticSlugSet.has(b.slug) ? 1 : 0;
+            if (aStatic !== bStatic) return bStatic - aStatic;
+            return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        });
 
         const totalPages = Math.max(1, Math.ceil(mergedPosts.length / limitPerPage));
         const startIndex = (page - 1) * limitPerPage;

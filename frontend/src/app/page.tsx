@@ -9,31 +9,7 @@ import EditorialArchiveHub from '@/components/EditorialArchiveHub';
 export const revalidate = 60;
 
 async function getFeaturedBlogPosts() {
-  try {
-    const baseUrl = API_BASE_URL || (typeof window === 'undefined' ? "http://127.0.0.1:8000" : "");
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
-    const res = await fetch(`${baseUrl}/api/blog/posts?page=1&limit=12`, {
-      next: { revalidate: 60 },
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.status === "ok" && Array.isArray(data.posts) && data.posts.length > 0) {
-        const seen = new Set<string>();
-        const deduped = data.posts.filter((p: any) => {
-          const k = String(p.title || '').replace(/\s+/g, '').slice(0, 20);
-          if (!k || seen.has(k)) return false;
-          seen.add(k);
-          return true;
-        });
-        if (deduped.length > 0) return deduped.slice(0, 6);
-      }
-    }
-  } catch (err) {
-    console.warn("Featured blog posts fallback to static:", err);
-  }
+  // 애드센스·SEO 품질 최우선: 홈페이지에는 자동 생성 일간 시황이 아닌 100% 정성 오리지널 심층 칼럼만 노출
   return STATIC_POSTS.slice(0, 6);
 }
 
@@ -286,21 +262,19 @@ export default async function Home() {
             })()}
           </section>
         }
+        archiveSlot={
+          <div className="rounded-3xl border border-white/10 bg-[#080b14]/90 p-5 sm:p-7">
+            <EditorialArchiveHub
+              featuredBlogPosts={featuredBlogPosts}
+              latestEconomicsPosts={latestEconomicsPosts}
+              latestTheoryPosts={latestTheoryPosts}
+              investmentGuides={INVESTMENT_GUIDES}
+              sectorResearchLinks={SECTOR_RESEARCH_LINKS}
+              faqs={FAQS}
+            />
+          </div>
+        }
       />
-
-      {/* ── 2. 금융 리서치 & 투자 지식 아카이브 (전체 핵심 섹션 100% SSR 초기 렌더링) ── */}
-      <div className="border-t border-white/10 bg-[#06070a]">
-        <div className="max-w-7xl mx-auto px-4 md:px-8 py-10">
-          <EditorialArchiveHub
-            featuredBlogPosts={featuredBlogPosts}
-            latestEconomicsPosts={latestEconomicsPosts}
-            latestTheoryPosts={latestTheoryPosts}
-            investmentGuides={INVESTMENT_GUIDES}
-            sectorResearchLinks={SECTOR_RESEARCH_LINKS}
-            faqs={FAQS}
-          />
-        </div>
-      </div>
     </>
   );
 }

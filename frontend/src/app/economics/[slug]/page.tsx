@@ -4,6 +4,7 @@ import { Metadata } from "next";
 import { Clock, ArrowLeft, Eye, BookOpen, ChevronLeft, ChevronRight, GraduationCap } from "lucide-react";
 import SocialShareButtons from "@/components/SocialShareButtons";
 import PushSubscribeButton from "@/components/PushSubscribeButton";
+import ArticleNextReadFooter from "@/components/ArticleNextReadFooter";
 import { API_BASE_URL } from "@/lib/config";
 import { EconomicsPost, FALLBACK_ECONOMICS_POSTS } from "@/lib/economicsFallback";
 import EconomicsStudyTools from "./EconomicsStudyTools";
@@ -362,6 +363,9 @@ export default async function EconomicsDetailPage({
                     </div>
                 </div>
             )}
+
+            {/* 교차 추천 리서치 3선 + 무료 금융 계산기 */}
+            <ArticleNextReadFooter currentCategory="economics" currentSlug={post.slug} />
 
             {/* 매일 아침 푸시 알림 구독 */}
             <div className="mt-10">

@@ -11,7 +11,13 @@ import { CalendarClock, ChevronRight, Newspaper, Flame, BookOpen, Calculator } f
 import Link from "next/link";
 import { useAuth, isAdminEmail } from "@/context/AuthContext";
 
-export default function HomeClient({ editorialSlot }: { editorialSlot?: ReactNode }) {
+export default function HomeClient({
+  editorialSlot,
+  archiveSlot,
+}: {
+  editorialSlot?: ReactNode;
+  archiveSlot?: ReactNode;
+}) {
   const router = useRouter();
   const { user } = useAuth();
   const isAdmin = isAdminEmail(user?.email);
@@ -93,17 +99,15 @@ export default function HomeClient({ editorialSlot }: { editorialSlot?: ReactNod
           </div>
         </div>
 
-        {/* 1.5. 슬림 SSR 에디토리얼 마스트헤드 (헤더·로그인 바 아래에 정돈 배치, 애드센스·SEO용 H1 유지) */}
+        {/* 1.5. SSR 에디토리얼 마스트헤드 & 오늘의 필독 리서치 3선 (첫 화면 주인공 배치) */}
         {editorialSlot}
 
-        {/* 2. [최상단 배치] 핵심 마켓 상황판 2단 그리드: 좌측(공포·탐욕 지수) / 우측(실시간 시세 & 랭킹 허브) */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6 items-stretch">
-          <FearGreedSpeedometer />
-          <LiveMarketHub />
-        </div>
-
-        {/* 2.5. 🛡️ 한·미 실시간 사이드카 · 서킷브레이커 경보 레이더 */}
-        <MarketSidecarRadar />
+        {/* 2. [금융 리서치 미디어 중심 배치] 오리지널 심층 칼럼 · 매일 1일 1경제학 · 차트/재무 아카데미 · FAQ */}
+        {archiveSlot && (
+          <div className="pt-2">
+            {archiveSlot}
+          </div>
+        )}
 
         {/* 3. 핵심 아카데미 & 리서치 바로가기 3단 카드 */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -234,10 +238,33 @@ export default function HomeClient({ editorialSlot }: { editorialSlot?: ReactNod
           )}
         </div>
 
-        {/* 4. 글로벌 핵심 거시경제 지표 */}
-        <div>
-          <MarketIndicators limit={10} />
-        </div>
+        {/* 4. 참고용 실시간 시장 상황판 & 글로벌 핵심 거시경제 지표 (에디토리얼 보조 데이터 섹션) */}
+        <section className="space-y-4 pt-6 border-t border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <span className="text-[11px] font-black text-cyan-300 uppercase tracking-wider">
+                LIVE MARKET REFERENCE DATA
+              </span>
+              <h2 className="text-lg sm:text-xl font-black text-white">
+                실시간 시장 참고 지표 &amp; 글로벌 거시 현황
+              </h2>
+            </div>
+            <span className="text-xs text-gray-400">
+              리서치 칼럼 학습 시 참고용 공식 시장 통계 (KRX · 글로벌 지수)
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6 items-stretch">
+            <FearGreedSpeedometer />
+            <LiveMarketHub />
+          </div>
+
+          <MarketSidecarRadar />
+
+          <div>
+            <MarketIndicators limit={10} />
+          </div>
+        </section>
       </div>
     </div>
   );

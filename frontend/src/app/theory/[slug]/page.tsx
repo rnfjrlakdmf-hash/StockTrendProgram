@@ -4,6 +4,7 @@ import { Clock, ArrowLeft, UserCheck, Eye, BookOpen } from "lucide-react";
 import { Metadata } from "next";
 import SocialShareButtons from "@/components/SocialShareButtons";
 import PushSubscribeButton from "@/components/PushSubscribeButton";
+import ArticleNextReadFooter from "@/components/ArticleNextReadFooter";
 import { STATIC_POSTS } from "@/lib/staticBlogPosts";
 import { API_BASE_URL } from "@/lib/config";
 
@@ -53,6 +54,11 @@ async function getTheoryPost(slug: string) {
     }
 }
 
+function isAutoTheorySlug(slug: string): boolean {
+    const low = decodeURIComponent(slug || '').toLowerCase();
+    return /^theory-\d{8}/.test(low) || low.includes('mass-') || low.includes('seo-');
+}
+
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
     const resolvedParams = await params;
     const post = await getTheoryPost(resolvedParams.slug);
@@ -63,10 +69,12 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
         };
     }
     const desc = (post?.content || '').replace(/<[^>]*>?/gm, '').substring(0, 150) + "...";
+    const isAuto = isAutoTheorySlug(resolvedParams.slug);
 
     return {
         title: `${post.title} | 스마트 투자비서`,
         description: desc,
+        robots: isAuto ? { index: false, follow: true } : { index: true, follow: true },
         alternates: {
             canonical: `/theory/${resolvedParams.slug}`,
         },
@@ -288,6 +296,8 @@ export default async function TheoryPostPage({ params }: { params: Promise<{ slu
                     ))}
                 </div>
             </div>
+
+            <ArticleNextReadFooter currentCategory="theory" currentSlug={post.slug} />
 
             <div className="mt-8 mb-4">
                 <PushSubscribeButton />

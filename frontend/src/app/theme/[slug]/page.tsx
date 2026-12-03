@@ -3,6 +3,7 @@ import { Metadata } from 'next';
 import Link from 'next/link';
 import { Layers, TrendingUp, ShieldAlert, ArrowLeft, BookOpen, CheckCircle2, BarChart3 } from 'lucide-react';
 import SeoContentBlock from '@/components/SeoContentBlock';
+import ArticleNextReadFooter from '@/components/ArticleNextReadFooter';
 
 export const revalidate = 21600;
 
@@ -650,6 +651,8 @@ export default async function ThemeDetailPage({ params }: Props) {
                         ))}
                     </div>
                 </section>
+
+                <ArticleNextReadFooter currentCategory="theme" currentSlug={themeData.slug} />
             </div>
             <SeoContentBlock
                 asH1={false}

@@ -5,24 +5,16 @@ import { API_BASE_URL } from '@/lib/config';
 
 export const revalidate = 3600; // 1시간마다 ISR 재생성 및 CDN 캐싱
 
-const ALL_THEME_SLUGS = [
-    'ai', 'secondary-battery', 'robot', 'semiconductor', 'superconductor',
-    'low-pbr', 'defense', 'entertainment', 'bio', 'ecommerce',
-    'shipbuilding', 'metaverse', 'nuclear', 'cloud', 'gaming',
-    'webtoon', 'beauty', 'healthcare', 'aviation', 'food'
+// 핵심 최정예 산업 밸류체인 8선 (사이트맵 과밀 완화 및 고품질 페이지 집중 색인)
+const CORE_THEME_SLUGS = [
+    'semiconductor', 'ai', 'secondary-battery', 'nuclear',
+    'defense', 'bio', 'shipbuilding', 'low-pbr'
 ];
 
-const ALL_GUIDE_SLUGS = [
-    "ai-investing", "averaging-down", "beta", "bollinger-band", "book-value",
-    "dart", "dead-cross", "disclosure", "diversification", "dividend",
-    "dividend-yield", "ebitda", "eps", "etf", "ex-dividend-date",
-    "fomc", "fundamental-analysis", "golden-cross", "growth-investing",
-    "inflation", "interest-rate", "kosdaq", "kospi", "limit-order",
-    "macd", "market-cap", "market-order", "momentum", "moving-average",
-    "net-profit", "operating-profit", "pbr", "per", "portfolio",
-    "rebalancing", "revenue", "risk-management", "roe", "rsi",
-    "sector-rotation", "short-selling", "stop-loss", "supply-chain-analysis",
-    "technical-analysis", "value-investing", "volume"
+// 핵심 최정예 금융 필수 가이드 12선 (홈페이지·칼럼과 직접 연결되는 대표 정성 문서 집중)
+const CORE_GUIDE_SLUGS = [
+    "per", "pbr", "roe", "eps", "rsi", "macd",
+    "bollinger-band", "moving-average", "dividend-yield", "dart", "fomc", "etf"
 ];
 
 async function fetchJsonSafe(url: string): Promise<any | null> {
@@ -58,18 +50,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         { url: `${baseUrl}/disclaimer`, lastModified: now, changeFrequency: 'yearly', priority: 0.7 },
     ];
 
-    // 2. 46대 주식 투자 필수 금융 백과사전 가이드 (전 종목 심층 SSR 콘텐츠)
-    ALL_GUIDE_SLUGS.forEach((slug) => {
+    // 2. 핵심 12대 주식 투자 필수 금융 가이드 (최정예 대표 가이드 집중 색인)
+    CORE_GUIDE_SLUGS.forEach((slug) => {
         routes.push({
             url: `${baseUrl}/guide/${slug}`,
             lastModified: now,
             changeFrequency: 'monthly',
-            priority: 0.9,
+            priority: 0.88,
         });
     });
 
-    // 3. 20대 핵심 산업·섹터 밸류체인 리서치 페이지
-    ALL_THEME_SLUGS.forEach((slug) => {
+    // 3. 핵심 8대 산업·섹터 밸류체인 리서치 페이지
+    CORE_THEME_SLUGS.forEach((slug) => {
         routes.push({
             url: `${baseUrl}/theme/${slug}`,
             lastModified: now,
@@ -78,7 +70,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         });
     });
 
-    // 4. 정적 오리지널 칼럼 분할 등록 (/blog: 0~12, /theory: 13~끝 — 중복 0%)
+    // 4. 정성 오리지널 심층 칼럼 및 아카데미 분할 등록 (/blog: 0~12, /theory: 13~끝 — 중복 0%)
     const blogStaticPosts = STATIC_POSTS.slice(0, 13);
     const theoryStaticPosts = STATIC_POSTS.slice(13);
 
@@ -87,7 +79,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
             url: `${baseUrl}/blog/${encodeURIComponent(post.slug)}`,
             lastModified: new Date(post.createdAt),
             changeFrequency: 'monthly',
-            priority: 0.9,
+            priority: 0.92,
         });
     });
 
@@ -100,14 +92,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         });
     });
 
-    // 5. 동적 발행 에디토리얼 글 (1일 1경제학, 최신 마켓 리서치 칼럼, 차트 스터디) 자동 반영
-    const [econData, blogData, theoryData] = await Promise.all([
-        fetchJsonSafe(`${apiBase}/api/economics/posts?page=1&limit=100`),
-        fetchJsonSafe(`${apiBase}/api/blog/posts?page=1&limit=60`),
-        fetchJsonSafe(`${apiBase}/api/theory/posts?page=1&limit=60`),
-    ]);
+    // 5. 매일 1일 1경제학 공부방 (편당 5,000자+ 최고 퀄리티 오리지널 에디토리얼 전편 포함)
+    // ※ 자동 생성 일간 시황(kor-market-view / us-market-view) 및 반복 이론 글은 구글 저가치 콘텐츠 오인 방지를 위해 사이트맵 제외
+    const econData = await fetchJsonSafe(`${apiBase}/api/economics/posts?page=1&limit=100`);
 
-    // 5-1. 매일 1일 1경제학 공부방 (전편 포함)
     const econList = (econData?.status === 'ok' && Array.isArray(econData.posts) && econData.posts.length > 0)
         ? econData.posts
         : FALLBACK_ECONOMICS_POSTS;
@@ -118,54 +106,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
             url: `${baseUrl}/economics/${encodeURIComponent(slug)}`,
             lastModified: p.createdAt ? new Date(p.createdAt) : now,
             changeFrequency: 'monthly',
-            priority: 0.92,
+            priority: 0.94,
         });
     });
-
-    // 5-2. 최신 마켓 리서치 칼럼 (제목 앞 20자 기준 중복 제거, 최대 40편)
-    if (blogData?.status === 'ok' && Array.isArray(blogData.posts)) {
-        const seenBlogTitles = new Set<string>();
-        let added = 0;
-        for (const p of blogData.posts) {
-            if (added >= 40) break;
-            const slug = String(p.slug || p.id || '').trim();
-            const title = String(p.title || '').trim();
-            if (!slug || !title) continue;
-            if (slug.includes('daily-research') || slug.includes('mass-') || slug.includes('seo-')) continue;
-            const titleKey = title.replace(/\s+/g, '').slice(0, 22);
-            if (seenBlogTitles.has(titleKey)) continue;
-            seenBlogTitles.add(titleKey);
-            routes.push({
-                url: `${baseUrl}/blog/${encodeURIComponent(slug)}`,
-                lastModified: p.createdAt ? new Date(p.createdAt) : now,
-                changeFrequency: 'weekly',
-                priority: 0.85,
-            });
-            added += 1;
-        }
-    }
-
-    // 5-3. 최신 차트·재무 아카데미 강의 (중복 제거, 최대 40편)
-    if (theoryData?.status === 'ok' && Array.isArray(theoryData.posts)) {
-        const seenTheoryTitles = new Set<string>();
-        let added = 0;
-        for (const p of theoryData.posts) {
-            if (added >= 40) break;
-            const slug = String(p.slug || p.id || '').trim();
-            const title = String(p.title || '').trim();
-            if (!slug || !title) continue;
-            const titleKey = title.replace(/\s+/g, '').slice(0, 22);
-            if (seenTheoryTitles.has(titleKey)) continue;
-            seenTheoryTitles.add(titleKey);
-            routes.push({
-                url: `${baseUrl}/theory/${encodeURIComponent(slug)}`,
-                lastModified: p.createdAt ? new Date(p.createdAt) : now,
-                changeFrequency: 'monthly',
-                priority: 0.85,
-            });
-            added += 1;
-        }
-    }
 
     // 최종 URL 중복 제거
     const seenUrls = new Set<string>();
