@@ -1026,6 +1026,37 @@ def api_admin_hedge_fund_live_tick(
     )
 
 
+@app.get("/api/system/admin/auto-trader/hedge-fund/top3")
+async def api_admin_hedge_fund_top3_cached(
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from trading_agents_service import get_cached_top3_recommendations
+    return get_cached_top3_recommendations()
+
+
+@app.post("/api/system/admin/auto-trader/hedge-fund/top3/scan")
+def api_admin_hedge_fund_top3_scan(
+    payload: dict = Body(default={}),
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from trading_agents_service import scan_hedge_fund_top3_recommendations
+    return scan_hedge_fund_top3_recommendations(
+        capital_krw=int(payload.get("capital_krw") or 100000),
+        watchlist_symbols=payload.get("watchlist_symbols") or [],
+        force_refresh=bool(payload.get("force_refresh", True)),
+    )
+
+
 @app.get("/api/system/admin/sidecar-guard")
 def api_admin_get_sidecar_guard(
     x_admin_key: Optional[str] = Header(None),

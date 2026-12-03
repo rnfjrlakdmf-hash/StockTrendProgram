@@ -30,10 +30,14 @@ import requests
 KST = timezone(timedelta(hours=9))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 HISTORY_FILE = os.path.join(BASE_DIR, "trading_agents_history.json")
+TOP3_CACHE_FILE = os.path.join(BASE_DIR, "data", "hedge_fund_top3_cache.json")
 
 # 메모리 캐시 (자동매매 게이트 중복 호출 및 AI 비용 폭주 방지: 30분 TTL)
 _ANALYSIS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 _CACHE_TTL_SEC = 1800.0  # 30분
+_TOP3_MEM_CACHE: Dict[str, Any] = {}
+_TOP3_MEM_TS: float = 0.0
+_TOP3_TTL_SEC = 1200.0  # TOP 3 추천 20분 캐시
 
 # 한글 미국주식 별칭 매핑
 US_ALIAS_MAP: Dict[str, Tuple[str, str]] = {
@@ -1547,3 +1551,295 @@ def fetch_live_tick_and_trigger_check(
         "trigger_reason": trigger_reason,
         "new_breaking_title": new_breaking_title,
     }
+
+
+def _classify_ma50_tag(tech: Dict[str, Any]) -> Tuple[str, str]:
+    """현재가·20일선·50일선 위치로 1초 골든크로스/큰손선 배지와 톤을 반환합니다."""
+    price = float(tech.get("price") or 0.0)
+    ma20 = float(tech.get("ma20") or 0.0)
+    ma50 = float(tech.get("ma50") or tech.get("ma60") or 0.0)
+    if price <= 0 or ma20 <= 0 or ma50 <= 0:
+        return "📊 추세 점검 중", "neutral"
+    is_gc = ma20 >= ma50
+    above20 = price >= ma20
+    above50 = price >= ma50
+    if is_gc and above20:
+        return "🟢 골든크로스 상승장 · 50일선 지지", "bull"
+    if is_gc and not above20 and above50:
+        return "🟣 골든크로스 눌림목 · 50일선 방어", "purple"
+    if not is_gc and above50:
+        return "🟡 50일 큰손선 돌파 · 전환 시도", "gold"
+    if is_gc and not above50:
+        return "🟠 50일선 이탈 경계", "warn"
+    if not is_gc and above20:
+        return "🟠 단기 반등(20일선↑) · 50일선 아래", "warn"
+    return "🔴 역배열 하락 주의 · 50일선 아래", "bear"
+
+
+def get_cached_top3_recommendations() -> Dict[str, Any]:
+    """[0.005초 초고속] 메모리/디스크에 저장된 최신 13인 헤지펀드 엄선 TOP 3 추천을 즉시 반환합니다."""
+    global _TOP3_MEM_CACHE, _TOP3_MEM_TS
+    now_ts = time.time()
+    if _TOP3_MEM_CACHE and _TOP3_MEM_CACHE.get("items"):
+        stale = (now_ts - _TOP3_MEM_TS) > _TOP3_TTL_SEC
+        out = dict(_TOP3_MEM_CACHE)
+        out["stale"] = stale
+        return out
+
+    try:
+        if os.path.exists(TOP3_CACHE_FILE):
+            with open(TOP3_CACHE_FILE, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+                if isinstance(saved, dict) and saved.get("items"):
+                    saved_ts = float(saved.get("generated_ts") or 0.0)
+                    _TOP3_MEM_CACHE = saved
+                    _TOP3_MEM_TS = saved_ts
+                    out = dict(saved)
+                    out["stale"] = (now_ts - saved_ts) > _TOP3_TTL_SEC
+                    return out
+    except Exception:
+        pass
+
+    return {
+        "status": "success",
+        "items": [],
+        "scanned_count": 0,
+        "generated_at": "",
+        "needs_scan": True,
+        "stale": True,
+    }
+
+
+def scan_hedge_fund_top3_recommendations(
+    capital_krw: int = 100000,
+    watchlist_symbols: Optional[List[str]] = None,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """
+    [🏆 오늘의 13인 AI 헤지펀드 엄선 TOP 3 추천 엔진]
+    - 1단계 (0원 병렬): 집무실 상정 안건 + 자동매매 사령부 후보 + 대표님 관심종목에서 최대 6개 유망 후보를
+      실시간 차트(20·50일선·RSI)·수급·뉴스·손익비로 0원 초고속 채점
+    - 2단계 (TOP 3 정밀): 상위 3종목만 13인 AI 회의(뉴스 본문 스캔 + 찬반토론 + PM 최종 결재)를 병렬 실행해
+      🥇 1순위 · 🥈 2순위 · 🥉 3순위 추천 카드로 완성 (20분 캐시 적용!)
+    """
+    global _TOP3_MEM_CACHE, _TOP3_MEM_TS
+    t0 = time.time()
+    now_ts = time.time()
+
+    if not force_refresh:
+        cached = get_cached_top3_recommendations()
+        if cached.get("items") and not cached.get("stale"):
+            cached["from_cache"] = True
+            return cached
+
+    # 1) 다중 소스에서 유망 후보 풀 수집 (집무실 상정 + 사령부 후보 + 관심종목 + 대표 주도주)
+    raw_pool: List[Tuple[str, str, str]] = []  # (target_str, source_tag, market_hint)
+    seen_syms = set()
+
+    def _add_candidate(raw_target: str, src_tag: str):
+        sym, disp, is_us = _resolve_target_symbol(raw_target)
+        if not sym:
+            return
+        k = sym.upper()
+        if k in seen_syms:
+            return
+        seen_syms.add(k)
+        target_fmt = f"{disp} ({sym})" if disp and disp.upper() != sym.upper() else sym
+        raw_pool.append((target_fmt, src_tag, "US" if is_us else "KR"))
+
+    # (A) 대표이사 집무실 오늘 상정 종목 스냅샷
+    try:
+        ceo_prop_path = os.path.join(BASE_DIR, "data", "ceo_proposals_latest.json")
+        if os.path.exists(ceo_prop_path):
+            with open(ceo_prop_path, "r", encoding="utf-8") as f:
+                saved_p = json.load(f) or {}
+                for p in (saved_p.get("proposals") or []):
+                    nm = str(p.get("name") or "").strip()
+                    sy = str(p.get("symbol") or "").strip()
+                    if nm or sy:
+                        _add_candidate(f"{nm} ({sy})" if nm and sy and nm != sy else (nm or sy), "👑 집무실 상정")
+    except Exception:
+        pass
+
+    # (B) 자동매매 사령부 상위 후보
+    try:
+        from auto_trader_service import load_state
+        st = load_state() or {}
+        for c in (st.get("candidates") or [])[:5]:
+            nm = str(c.get("name") or "").strip()
+            sy = str(c.get("symbol") or "").strip()
+            if nm or sy:
+                _add_candidate(f"{nm} ({sy})" if nm and sy else (nm or sy), "🤖 사령부 포착")
+    except Exception:
+        pass
+
+    # (C) 대표님 관심종목
+    for w in (watchlist_symbols or [])[:4]:
+        if w and str(w).strip():
+            _add_candidate(str(w).strip(), "⭐ 내 관심종목")
+
+    # (D) 최소 후보 보장용 기본 대표 주도주
+    for fb in ["클래시스 (214150)", "두산에너빌리티 (034020)", "실리콘투 (257720)", "삼성중공업 (010140)", "엔비디아 (NVDA)", "브로드컴 (AVGO)"]:
+        _add_candidate(fb, "🔥 시장 주도주")
+
+    # 한국 4개 + 미국 2개 균형으로 총 6개 선별
+    kr_cands = [x for x in raw_pool if x[2] == "KR"][:4]
+    us_cands = [x for x in raw_pool if x[2] == "US"][:2]
+    selected_pool = (kr_cands + us_cands)[:6]
+    if len(selected_pool) < 6:
+        for item in raw_pool:
+            if item not in selected_pool:
+                selected_pool.append(item)
+            if len(selected_pool) >= 6:
+                break
+
+    # 2) [1단계 · 0원 병렬 퀀트/차트/뉴스 스캔] 6개 후보를 2~3초 만에 채점
+    def _screen_one(entry: Tuple[str, str, str]) -> Optional[Dict[str, Any]]:
+        target_str, src_tag, _ = entry
+        try:
+            sym, disp, is_us = _resolve_target_symbol(target_str)
+            if not sym:
+                return None
+            fact = _collect_fact_packet(sym, disp, is_us, fast_gate=True)
+            plan = _compute_trade_plan(fact, capital_krw=capital_krw)
+            base = _build_deterministic_13_agents(fact, plan)
+            tech = fact["tech"]
+            q_score = int(base["pm"]["confidence"] or 50)
+            price = float(tech.get("price") or 0)
+            ma20 = float(tech.get("ma20") or 0)
+            ma50 = float(tech.get("ma50") or tech.get("ma60") or 0)
+            bonus = 0
+            if price > 0 and ma20 > 0 and ma50 > 0:
+                if price >= ma20 and ma20 >= ma50:
+                    bonus += 10
+                elif price >= ma50 and ma20 >= ma50:
+                    bonus += 7
+                elif price >= ma20:
+                    bonus += 4
+            if float(plan.get("risk_reward_ratio") or 0) >= 3.0:
+                bonus += 4
+            news_an = next((a for a in base.get("analysts", []) if a.get("id") == "news_analyst"), None)
+            if news_an and int(news_an.get("score") or 0) >= 65:
+                bonus += 3
+            return {
+                "target_str": target_str,
+                "source_tag": src_tag,
+                "symbol": sym,
+                "name": fact["name"],
+                "screen_score": q_score + bonus,
+                "quant_score": q_score,
+            }
+        except Exception as e:
+            print(f"[TradingAgents TOP3] screen note ({target_str}): {e}")
+            return None
+
+    screened: List[Dict[str, Any]] = []
+    ex1 = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+    futs1 = [ex1.submit(_screen_one, item) for item in selected_pool]
+    try:
+        for f in futs1:
+            try:
+                r = f.result(timeout=12.0)
+                if r:
+                    screened.append(r)
+            except Exception:
+                pass
+    finally:
+        ex1.shutdown(wait=False, cancel_futures=True)
+
+    screened.sort(key=lambda x: x["screen_score"], reverse=True)
+    top3_candidates = screened[:3]
+
+    # 3) [2단계 · 상위 3개 종목만 13인 AI 정밀 회의 병렬 실행]
+    def _deep_council(cand: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        try:
+            full = run_trading_agents_council(
+                target=cand["target_str"],
+                capital_krw=capital_krw,
+                force_refresh=force_refresh,
+                fast_gate=False,
+                source="TOP3_PICK",
+            )
+            if full.get("status") != "success":
+                return None
+            ma50_badge, ma50_tone = _classify_ma50_tag(full.get("tech") or {})
+            pm = full.get("pm") or {}
+            tp = full.get("trade_plan") or {}
+            na = next((a for a in (full.get("analysts") or []) if a.get("id") == "news_analyst"), None)
+            return {
+                "symbol": full["symbol"],
+                "name": full["name"],
+                "is_us": full["is_us"],
+                "market_badge": full["market_badge"],
+                "source_tag": cand["source_tag"],
+                "screen_score": cand["screen_score"],
+                "price": full["tech"]["price"],
+                "change_pct": full["tech"]["change_pct"],
+                "ma50_badge": ma50_badge,
+                "ma50_tone": ma50_tone,
+                "decision": pm.get("decision") or "HOLD",
+                "decision_badge": pm.get("decision_badge") or "",
+                "confidence": int(pm.get("confidence") or 0),
+                "final_reason": pm.get("final_reason") or "",
+                "news_highlight": (na.get("summary") or "") if na else "",
+                "news_count": len(full.get("news_articles") or []),
+                "trade_plan": tp,
+                "full_result": full,
+            }
+        except Exception as e:
+            print(f"[TradingAgents TOP3] deep note ({cand.get('symbol')}): {e}")
+            return None
+
+    final_items: List[Dict[str, Any]] = []
+    ex2 = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+    futs2 = [ex2.submit(_deep_council, c) for c in top3_candidates]
+    try:
+        for f in futs2:
+            try:
+                res = f.result(timeout=28.0)
+                if res:
+                    final_items.append(res)
+            except Exception:
+                pass
+    finally:
+        ex2.shutdown(wait=False, cancel_futures=True)
+
+    # 최종 순위 정렬: BUY 우선 -> PM 확신도 -> 1단계 종합 점수
+    dec_rank = {"BUY": 2, "HOLD": 1, "SELL": 0}
+    final_items.sort(
+        key=lambda x: (dec_rank.get(x["decision"], 0), x["confidence"], x["screen_score"]),
+        reverse=True,
+    )
+    medals = [
+        ("🥇 1순위 · 최우선 추천", "gold"),
+        ("🥈 2순위 · 핵심 유망주", "silver"),
+        ("🥉 3순위 · 관심 추천주", "bronze"),
+    ]
+    for idx, item in enumerate(final_items[:3]):
+        item["rank"] = idx + 1
+        item["rank_badge"] = medals[idx][0] if idx < len(medals) else f"{idx+1}순위"
+        item["rank_tone"] = medals[idx][1] if idx < len(medals) else "bronze"
+
+    now_kst = datetime.now(KST)
+    payload = {
+        "status": "success",
+        "generated_at": now_kst.strftime("%Y-%m-%d %H:%M:%S"),
+        "generated_ts": now_ts,
+        "elapsed_sec": round(time.time() - t0, 2),
+        "scanned_count": len(selected_pool),
+        "from_cache": False,
+        "stale": False,
+        "items": final_items[:3],
+    }
+
+    if final_items:
+        _TOP3_MEM_CACHE = payload
+        _TOP3_MEM_TS = now_ts
+        try:
+            os.makedirs(os.path.dirname(TOP3_CACHE_FILE), exist_ok=True)
+            with open(TOP3_CACHE_FILE, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            print(f"[TradingAgents TOP3] cache save note: {e}")
+
+    return payload

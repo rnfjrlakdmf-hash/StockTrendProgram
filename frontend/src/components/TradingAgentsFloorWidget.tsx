@@ -20,6 +20,7 @@ import {
     Newspaper,
     HelpCircle,
     X,
+    Trophy,
 } from 'lucide-react';
 
 interface ChartBar {
@@ -157,6 +158,29 @@ interface GateLogItem {
     confidence: number;
     approved: boolean;
     reason: string;
+}
+
+interface Top3PickItem {
+    rank: number;
+    rank_badge: string;
+    rank_tone: 'gold' | 'silver' | 'bronze';
+    symbol: string;
+    name: string;
+    is_us: boolean;
+    market_badge: string;
+    source_tag: string;
+    price: number;
+    change_pct: number;
+    ma50_badge: string;
+    ma50_tone: string;
+    decision: 'BUY' | 'HOLD' | 'SELL';
+    decision_badge: string;
+    confidence: number;
+    final_reason: string;
+    news_highlight?: string;
+    news_count?: number;
+    trade_plan: HedgeFundResult['trade_plan'];
+    full_result: HedgeFundResult;
 }
 
 interface TradingAgentsFloorWidgetProps {
@@ -910,6 +934,21 @@ export default function TradingAgentsFloorWidget({
     const [deployingMode, setDeployingMode] = useState<'' | 'PAPER' | 'REAL'>('');
     const [deployMsg, setDeployMsg] = useState<string>('');
 
+    // 🏆 오늘의 13인 AI 헤지펀드 엄선 TOP 3 추천 상태
+    const [top3Items, setTop3Items] = useState<Top3PickItem[]>([]);
+    const [top3Meta, setTop3Meta] = useState<{
+        generatedAt?: string;
+        scannedCount?: number;
+        elapsedSec?: number;
+        fromCache?: boolean;
+    }>({});
+    const [top3Loading, setTop3Loading] = useState<boolean>(false);
+    const [top3Error, setTop3Error] = useState<string>('');
+    const [top3Collapsed, setTop3Collapsed] = useState<boolean>(false);
+    const [top3DeployBusy, setTop3DeployBusy] = useState<string>('');
+    const [top3DeployMsg, setTop3DeployMsg] = useState<string>('');
+    const didInitTop3Ref = useRef<boolean>(false);
+
     // 📡 30초 0원 실시간 주가 라이브 + ⏱️ 똑똑한 5분 조건부 자동 재회의 상태
     const [livePriceEnabled, setLivePriceEnabled] = useState<boolean>(true);
     const [smartAutoEnabled, setSmartAutoEnabled] = useState<boolean>(false);
@@ -1297,6 +1336,130 @@ export default function TradingAgentsFloorWidget({
         }
     };
 
+    // 🏆 오늘의 13인 헤지펀드 엄선 TOP 3 스캔 실행
+    const scanTop3 = useCallback(
+        async (forceRefresh = true) => {
+            setTop3Loading(true);
+            setTop3Error('');
+            try {
+                const watchSyms = watchlistChips
+                    .slice(0, 4)
+                    .map((w) => (w.symbol && w.name && w.symbol !== w.name ? `${w.name} (${w.symbol})` : w.name || w.symbol));
+                const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/top3/scan`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...adminHeaders },
+                    body: JSON.stringify({
+                        capital_krw: capitalKrw,
+                        watchlist_symbols: watchSyms,
+                        force_refresh: forceRefresh,
+                    }),
+                    cache: 'no-store',
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const json = await res.json();
+                if (json?.status === 'success' && Array.isArray(json.items)) {
+                    setTop3Items(json.items);
+                    setTop3Meta({
+                        generatedAt: json.generated_at || '',
+                        scannedCount: Number(json.scanned_count || 0),
+                        elapsedSec: Number(json.elapsed_sec || 0),
+                        fromCache: Boolean(json.from_cache),
+                    });
+                } else {
+                    setTop3Error('TOP 3 추천 종목을 산출하지 못했습니다.');
+                }
+            } catch (err: any) {
+                setTop3Error(`TOP 3 스캔 지연: ${err?.message || '잠시 후 다시 시도해 주세요.'}`);
+            } finally {
+                setTop3Loading(false);
+            }
+        },
+        [adminHeaders, capitalKrw, watchlistChips]
+    );
+
+    // 페이지 진입 시 0.01초 캐시 TOP 3 즉시 로드 (캐시 없으면 1회 자동 스캔)
+    useEffect(() => {
+        if (didInitTop3Ref.current) return;
+        didInitTop3Ref.current = true;
+        const loadCachedTop3 = async () => {
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/top3`, {
+                    headers: adminHeaders,
+                    cache: 'no-store',
+                });
+                if (res.ok) {
+                    const json = await res.json();
+                    if (json?.status === 'success' && Array.isArray(json.items) && json.items.length > 0) {
+                        setTop3Items(json.items);
+                        setTop3Meta({
+                            generatedAt: json.generated_at || '',
+                            scannedCount: Number(json.scanned_count || 0),
+                            elapsedSec: Number(json.elapsed_sec || 0),
+                            fromCache: true,
+                        });
+                        return;
+                    }
+                }
+                scanTop3(false);
+            } catch {
+                // ignore
+            }
+        };
+        loadCachedTop3();
+    }, [adminHeaders, scanTop3]);
+
+    // 🏆 추천 카드 클릭 시 0초 즉시 픽셀 오피스 + 차트에 상세 회의 로드
+    const handleSelectTop3 = (pick: Top3PickItem) => {
+        if (pick.full_result) {
+            setResult(pick.full_result);
+            setQuery(`${pick.name} (${pick.symbol})`);
+            setDetailTab('analysts');
+            setPostFinishStage(4);
+            setTimeout(() => setPostFinishStage(0), 3600);
+        } else {
+            runAnalysis(`${pick.name} (${pick.symbol})`, false);
+        }
+    };
+
+    // 🏆 추천 카드에서 1클릭 가상매매 투입
+    const handleQuickDeployTop3 = async (pick: Top3PickItem) => {
+        setTop3DeployBusy(pick.symbol);
+        setTop3DeployMsg('');
+        try {
+            const tp = pick.trade_plan;
+            const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/deploy`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...adminHeaders },
+                body: JSON.stringify({
+                    symbol: pick.symbol,
+                    name: pick.name,
+                    trade_mode: 'PAPER',
+                    allocation_krw: capitalKrw,
+                    entry_price: tp.entry_price,
+                    target_price: tp.target_price,
+                    stop_loss_price: tp.stop_loss_price,
+                    take_profit_pct: tp.tp1_pct,
+                    stop_loss_pct: Math.abs(tp.sl_pct),
+                    pm_confidence: pick.confidence,
+                    pm_decision: pick.decision,
+                    auto_enable_master: true,
+                }),
+            });
+            const json = await res.json();
+            if (res.ok && json?.status === 'success') {
+                setTop3DeployMsg(`✅ [${pick.name}] 가상 자동매매에 즉시 등록 완료! (진입 ${tp.entry_str} · 손절 ${tp.stop_loss_str})`);
+                onDeployed?.();
+                setTimeout(() => setTop3DeployMsg(''), 6000);
+            } else {
+                setTop3DeployMsg(`⚠️ [${pick.name}] 등록 실패: ${json?.detail || json?.message || '다시 시도해 주세요.'}`);
+            }
+        } catch (err: any) {
+            setTop3DeployMsg(`⚠️ [${pick.name}] 등록 오류: ${err?.message || '네트워크 확인'}`);
+        } finally {
+            setTop3DeployBusy('');
+        }
+    };
+
     // 원클릭 가상/실전 자동매매 등록
     const handleDeploy = async (mode: 'PAPER' | 'REAL') => {
         if (!result) return;
@@ -1576,6 +1739,202 @@ export default function TradingAgentsFloorWidget({
                     ⚠️ {errorMsg}
                 </div>
             )}
+
+            {/* 🏆 오늘의 13인 AI 헤지펀드 엄선 TOP 3 추천 덱 */}
+            <div className="rounded-2xl bg-gradient-to-br from-amber-950/25 via-slate-950/90 to-indigo-950/35 border border-amber-400/35 p-3.5 sm:p-4 space-y-3 shadow-xl">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-xs shadow-sm">
+                            <Trophy className="w-3.5 h-3.5" />
+                            <span>오늘의 13인 AI 엄선 TOP 3 추천</span>
+                        </span>
+                        <span className="text-[11px] font-bold text-zinc-300">
+                            {top3Meta.scannedCount
+                                ? `집무실·사령부·관심종목 ${top3Meta.scannedCount}개 후보 중 실시간 엄선`
+                                : '집무실·사령부·관심종목 후보에서 13인 AI가 최상위 3종목을 자동 선별합니다'}
+                        </span>
+                        {top3Meta.generatedAt && (
+                            <span className="text-[10.5px] font-mono text-zinc-400">
+                                ({top3Meta.generatedAt.slice(5, 16)}{top3Meta.fromCache ? ' · 캐시' : top3Meta.elapsedSec ? ` · ${top3Meta.elapsedSec}초` : ''})
+                            </span>
+                        )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                            type="button"
+                            disabled={top3Loading}
+                            onClick={() => scanTop3(true)}
+                            className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/50 text-amber-200 font-black text-[11px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-all"
+                        >
+                            <RefreshCw className={`w-3.5 h-3.5 ${top3Loading ? 'animate-spin' : ''}`} />
+                            <span>{top3Loading ? 'TOP 3 발굴 중…' : '🔍 TOP 3 새로 발굴'}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setTop3Collapsed((p) => !p)}
+                            className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 font-bold text-[11px] cursor-pointer"
+                        >
+                            {top3Collapsed ? '▼ 펼치기' : '▲ 접기'}
+                        </button>
+                    </div>
+                </div>
+
+                {top3DeployMsg && (
+                    <div className="rounded-xl bg-emerald-950/60 border border-emerald-400/45 px-3 py-2 text-xs font-bold text-emerald-200">
+                        {top3DeployMsg}
+                    </div>
+                )}
+
+                {top3Error && (
+                    <div className="rounded-xl bg-rose-950/45 border border-rose-500/40 px-3 py-2 text-xs font-bold text-rose-200">
+                        ⚠️ {top3Error}
+                    </div>
+                )}
+
+                {!top3Collapsed && (
+                    <>
+                        {top3Loading && top3Items.length === 0 ? (
+                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                                {[1, 2, 3].map((n) => (
+                                    <div key={n} className="rounded-xl bg-black/45 border border-white/10 p-3.5 space-y-2.5 animate-pulse">
+                                        <div className="flex items-center justify-between">
+                                            <div className="h-4 w-28 bg-amber-500/20 rounded" />
+                                            <div className="h-4 w-16 bg-white/10 rounded" />
+                                        </div>
+                                        <div className="h-6 w-36 bg-white/10 rounded" />
+                                        <div className="h-12 w-full bg-white/5 rounded-lg" />
+                                        <div className="h-8 w-full bg-white/5 rounded-lg" />
+                                    </div>
+                                ))}
+                            </div>
+                        ) : top3Items.length > 0 ? (
+                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                                {top3Items.map((pick) => {
+                                    const cardBorder =
+                                        pick.rank === 1
+                                            ? 'border-amber-400/60 bg-gradient-to-b from-amber-950/35 via-slate-950/90 to-black shadow-lg shadow-amber-950/30'
+                                            : pick.rank === 2
+                                            ? 'border-cyan-400/45 bg-gradient-to-b from-cyan-950/25 via-slate-950/90 to-black'
+                                            : 'border-indigo-400/40 bg-gradient-to-b from-indigo-950/25 via-slate-950/90 to-black';
+                                    const decCls =
+                                        pick.decision === 'BUY'
+                                            ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                                            : pick.decision === 'SELL'
+                                            ? 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+                                            : 'bg-amber-500/20 border-amber-400/45 text-amber-200';
+                                    const ma50Cls =
+                                        pick.ma50_tone === 'bull'
+                                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                                            : pick.ma50_tone === 'purple'
+                                            ? 'bg-purple-500/20 border-purple-400/45 text-purple-200'
+                                            : pick.ma50_tone === 'gold'
+                                            ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                                            : pick.ma50_tone === 'bear'
+                                            ? 'bg-rose-500/15 border-rose-400/40 text-rose-200'
+                                            : 'bg-orange-500/15 border-orange-400/40 text-orange-200';
+                                    const isSelectedNow = result?.symbol?.toUpperCase() === pick.symbol.toUpperCase();
+                                    return (
+                                        <div
+                                            key={`${pick.symbol}-${pick.rank}`}
+                                            className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-2.5 transition-all ${cardBorder} ${
+                                                isSelectedNow ? 'ring-2 ring-cyan-400/70' : ''
+                                            }`}
+                                        >
+                                            <div className="space-y-2">
+                                                {/* 1줄: 순위 메달 · 출처 · PM 판정/확신도 */}
+                                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <span className="text-[11px] font-black text-amber-300">
+                                                            {pick.rank_badge}
+                                                        </span>
+                                                        <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[9.5px] font-bold text-zinc-300">
+                                                            {pick.source_tag}
+                                                        </span>
+                                                    </div>
+                                                    <span className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-black ${decCls}`}>
+                                                        {pick.decision === 'BUY' ? '🟢 매수승인' : pick.decision === 'SELL' ? '🔴 주의' : '🟡 관망'} {pick.confidence}점
+                                                    </span>
+                                                </div>
+
+                                                {/* 2줄: 종목명 · 코드 · 현재가 · 50일선 배지 */}
+                                                <div className="flex items-baseline justify-between gap-2">
+                                                    <div className="flex items-center gap-1.5 min-w-0">
+                                                        <span className="text-base font-black text-white truncate">{pick.name}</span>
+                                                        <span className="font-mono text-[10.5px] text-cyan-300 bg-cyan-500/15 px-1.5 py-0.5 rounded border border-cyan-400/30 shrink-0">
+                                                            {pick.symbol}
+                                                        </span>
+                                                    </div>
+                                                    <span className={`text-xs font-mono font-black shrink-0 ${pick.change_pct >= 0 ? 'text-rose-400' : 'text-sky-400'}`}>
+                                                        {pick.is_us ? `$${pick.price.toFixed(2)}` : `${Math.round(pick.price).toLocaleString()}원`} ({pick.change_pct >= 0 ? '+' : ''}{pick.change_pct}%)
+                                                    </span>
+                                                </div>
+
+                                                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                                                    <span className={`px-2 py-0.5 rounded-md border font-black ${ma50Cls}`}>
+                                                        {pick.ma50_badge}
+                                                    </span>
+                                                    <span className="font-mono text-zinc-400">
+                                                        손익비 <strong className="text-cyan-300">1:{pick.trade_plan.risk_reward_ratio}</strong> · 10만원={pick.trade_plan.shares > 0 ? `${pick.trade_plan.shares}주` : '소수점'}
+                                                    </span>
+                                                </div>
+
+                                                {/* 3줄: 진입 · 1차 · 목표 · 손절 4칸 미니 플랜 */}
+                                                <div className="grid grid-cols-4 gap-1 bg-black/55 border border-white/10 rounded-xl p-2 text-center font-mono">
+                                                    <div>
+                                                        <div className="text-[9px] text-sky-300 font-bold">진입가</div>
+                                                        <div className="text-[10.5px] font-black text-white truncate">{pick.trade_plan.entry_str}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[9px] text-emerald-300 font-bold">1차(+{pick.trade_plan.tp1_pct}%)</div>
+                                                        <div className="text-[10.5px] font-black text-emerald-300 truncate">{pick.trade_plan.target_1_str}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[9px] text-amber-300 font-bold">목표(+{pick.trade_plan.tp_final_pct}%)</div>
+                                                        <div className="text-[10.5px] font-black text-amber-300 truncate">{pick.trade_plan.target_str}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[9px] text-rose-300 font-bold">손절({pick.trade_plan.sl_pct}%)</div>
+                                                        <div className="text-[10.5px] font-black text-rose-300 truncate">{pick.trade_plan.stop_loss_str}</div>
+                                                    </div>
+                                                </div>
+
+                                                {/* 4줄: PM 쉬운 1~2줄 추천 사유 */}
+                                                <p className="text-[11px] text-zinc-200 leading-relaxed break-keep line-clamp-2 bg-white/[0.03] rounded-lg px-2.5 py-1.5 border border-white/5">
+                                                    💬 {pick.final_reason}
+                                                </p>
+                                            </div>
+
+                                            {/* 하단 1클릭 액션 버튼 2종 */}
+                                            <div className="grid grid-cols-2 gap-1.5 pt-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSelectTop3(pick)}
+                                                    className="py-1.5 px-2 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/50 text-indigo-100 font-black text-[11px] cursor-pointer transition-all"
+                                                >
+                                                    🏢 13인 회의 보기
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={top3DeployBusy === pick.symbol}
+                                                    onClick={() => handleQuickDeployTop3(pick)}
+                                                    className="py-1.5 px-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] cursor-pointer disabled:opacity-60 transition-all"
+                                                >
+                                                    {top3DeployBusy === pick.symbol ? '등록 중…' : '🧪 가상매매 투입'}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        ) : (
+                            <div className="text-xs text-zinc-400 py-3 text-center">
+                                우측 상단 <strong className="text-amber-300">[🔍 TOP 3 새로 발굴]</strong> 버튼을 누르시면 13인 AI가 오늘의 최우선 3종목을 엄선해 드립니다.
+                            </div>
+                        )}
+                    </>
+                )}
+            </div>
 
             {/* 📡 30초 0원 실시간 주가 라이브 + ⏱️ 똑똑한 5분 조건부 자동 재회의 제어 바 */}
             {result && (
