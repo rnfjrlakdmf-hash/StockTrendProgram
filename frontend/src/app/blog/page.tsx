@@ -1,6 +1,5 @@
 import { Metadata } from "next";
 import { TrendingUp, Globe, Sparkles, BarChart2, ShieldCheck } from "lucide-react";
-import KakaoRevenueAd from "@/components/KakaoRevenueAd";
 import BlogListClient, { BlogPost } from "./BlogListClient";
 
 export const metadata: Metadata = {
@@ -182,11 +181,6 @@ export default async function BlogListPage(props: Props) {
                 dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
             />
 
-            {/* 상단 띠배너 광고 */}
-            <div className="flex justify-center -mt-2 mb-6">
-                <KakaoRevenueAd type="banner" />
-            </div>
-
             {/* Hero Header Section */}
             <div className="text-center mb-12 relative">
                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-blue-500/10 blur-[120px] rounded-full pointer-events-none -z-10" />
@@ -222,11 +216,6 @@ export default async function BlogListPage(props: Props) {
 
             {/* Interactive Client Component (실시간 검색, 카테고리 필터, 2열 카드 그리드, 내부 추천 링크) */}
             <BlogListClient initialPosts={posts} totalPages={totalPages} currentPage={page} />
-
-            {/* 하단 통합 배너 광고 */}
-            <div className="w-full flex justify-center mt-14 mb-8">
-                <KakaoRevenueAd type="bottom" />
-            </div>
         </div>
     );
 }

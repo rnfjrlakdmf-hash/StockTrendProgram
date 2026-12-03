@@ -5,7 +5,6 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { Calculator, DollarSign, Sparkles, AlertTriangle, Coffee, TrendingUp } from "lucide-react";
 import CalculatorClient from "./CalculatorClient";
 import DividendCalculator from "@/components/DividendCalculator";
-import KakaoRevenueAd from "@/components/KakaoRevenueAd";
 
 export default function CalculatorHub() {
   const searchParams = useSearchParams();
@@ -94,11 +93,6 @@ export default function CalculatorHub() {
         ) : (
           <DividendCalculator />
         )}
-      </div>
-
-      {/* 계산기 하단 정식 광고 배치 (체류 시간 동안 노출) */}
-      <div className="pt-4">
-        <KakaoRevenueAd type="banner" />
       </div>
     </div>
   );
