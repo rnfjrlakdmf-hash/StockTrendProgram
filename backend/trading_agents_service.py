@@ -1369,3 +1369,181 @@ def evaluate_hedge_fund_buy_gate(
         "from_cache": res.get("from_cache", False),
         "result": res,
     }
+
+
+def _norm_news_fingerprint(title: str) -> str:
+    return re.sub(r"[^0-9a-zA-Z가-힣]", "", str(title or "").lower())[:26]
+
+
+def fetch_live_tick_and_trigger_check(
+    symbol: str,
+    name: str = "",
+    is_us: bool = False,
+    last_price: float = 0.0,
+    known_titles: Optional[List[str]] = None,
+    check_news: bool = False,
+    entry_price: float = 0.0,
+    target_1_price: float = 0.0,
+    target_price: float = 0.0,
+    stop_loss_price: float = 0.0,
+    move_threshold_pct: float = 0.8,
+) -> Dict[str, Any]:
+    """
+    [완전 0원 실시간 시세 라이브 + 똑똑한 5분 자동 재회의 감지기]
+    - Gemini AI를 전혀 호출하지 않고(비용 0원) 0.2~0.8초 안에 실시간 현재가·등락률·목표/손절 도달 여부를 갱신합니다.
+    - check_news=True(5분 점검 시)일 때만 최신 속보 1~2건을 가볍게 대조하여,
+      '주가 ±0.8% 이상 변동' 또는 '새 속보 등장' 시에만 should_reanalyze=True를 반환합니다!
+    """
+    sym = str(symbol or "").strip().upper()
+    disp_name = str(name or sym).strip()
+    now_kst = datetime.now(KST)
+    live_price: float = 0.0
+    change_pct: Optional[float] = None
+
+    def _get_live_price() -> Tuple[float, Optional[float]]:
+        if not is_us and re.match(r"^\d{6}$", sym):
+            try:
+                r = requests.get(
+                    f"https://m.stock.naver.com/api/stock/{sym}/basic",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                    timeout=3.5,
+                )
+                if r.status_code == 200:
+                    j = r.json() or {}
+                    p_str = str(j.get("closePrice") or "").replace(",", "").strip()
+                    r_str = str(j.get("fluctuationsRatio") or "").replace(",", "").strip()
+                    p_val = float(p_str) if p_str else 0.0
+                    c_val = float(r_str) if r_str else None
+                    if p_val > 0:
+                        return round(p_val, 0), (round(c_val, 2) if c_val is not None else None)
+            except Exception as e:
+                print(f"[TradingAgents] live KR quote note ({sym}): {e}")
+        else:
+            try:
+                import yfinance as yf
+                tk = yf.Ticker(sym)
+                fi = getattr(tk, "fast_info", None)
+                lp = float(fi.get("lastPrice") or fi.get("last_price") or 0.0) if fi else 0.0
+                pc = float(fi.get("previousClose") or fi.get("previous_close") or 0.0) if fi else 0.0
+                if lp <= 0:
+                    hist = tk.history(period="2d", interval="1d")
+                    if hist is not None and not hist.empty:
+                        lp = float(hist["Close"].iloc[-1])
+                        if len(hist) >= 2:
+                            pc = float(hist["Close"].iloc[-2])
+                if lp > 0:
+                    chg = round(((lp - pc) / pc) * 100.0, 2) if pc > 0 else None
+                    return round(lp, 2), chg
+            except Exception as e:
+                print(f"[TradingAgents] live US quote note ({sym}): {e}")
+        return 0.0, None
+
+    def _get_latest_headlines() -> List[str]:
+        titles: List[str] = []
+        if not is_us and re.match(r"^\d{6}$", sym):
+            try:
+                nj = requests.get(
+                    f"https://m.stock.naver.com/api/news/stock/{sym}?pageSize=3&page=1",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                    timeout=3.0,
+                ).json()
+                for cluster in (nj or []):
+                    for it in cluster.get("items", []):
+                        t_full = html_lib.unescape(str(it.get("titleFull") or it.get("title") or "").strip())
+                        if t_full:
+                            titles.append(t_full)
+                        if len(titles) >= 2:
+                            break
+                    if len(titles) >= 2:
+                        break
+            except Exception:
+                pass
+        try:
+            g_items = _fetch_google_news_rss(sym, disp_name, is_us, limit=2)
+            for gi in g_items:
+                if gi.get("title"):
+                    titles.append(str(gi["title"]).strip())
+        except Exception:
+            pass
+        return titles
+
+    latest_titles: List[str] = []
+    if check_news:
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+        f_p = ex.submit(_get_live_price)
+        f_n = ex.submit(_get_latest_headlines)
+        try:
+            live_price, change_pct = f_p.result(timeout=4.5)
+        except Exception:
+            live_price, change_pct = 0.0, None
+        try:
+            latest_titles = f_n.result(timeout=4.0) or []
+        except Exception:
+            latest_titles = []
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+    else:
+        live_price, change_pct = _get_live_price()
+
+    if live_price <= 0:
+        live_price = float(last_price or 0.0)
+
+    move_pct = 0.0
+    if last_price and last_price > 0 and live_price > 0:
+        move_pct = round(((live_price - float(last_price)) / float(last_price)) * 100.0, 2)
+
+    # 목표가 / 1차익절 / 진입가 / 손절선 도달 실시간 상태 배지
+    zone_alert = "📡 30초 실시간 시세 정상 감시 중"
+    zone_level = "normal"
+    if live_price > 0:
+        if stop_loss_price > 0 and live_price <= stop_loss_price:
+            zone_alert = f"🚨 손절 방어선({_fmt_price(stop_loss_price, is_us)}) 이탈 경고!"
+            zone_level = "danger"
+        elif target_price > 0 and live_price >= target_price:
+            zone_alert = f"🏆 최종 목표가({_fmt_price(target_price, is_us)}) 돌파!"
+            zone_level = "win"
+        elif target_1_price > 0 and live_price >= target_1_price:
+            zone_alert = f"🎯 1차 반팔기 구간({_fmt_price(target_1_price, is_us)}) 도달!"
+            zone_level = "profit"
+        elif entry_price > 0 and live_price <= entry_price * 1.006:
+            zone_alert = f"🟢 추천 진입 구간({_fmt_price(entry_price, is_us)} 부근) 진입!"
+            zone_level = "entry"
+
+    # 똑똑한 5분 조건부 재회의 판단 (주가 ±0.8%↑ 또는 새 속보 등장 시에만 True!)
+    should_reanalyze = False
+    trigger_reason = ""
+    new_breaking_title = None
+
+    if check_news:
+        known_fps = {_norm_news_fingerprint(t) for t in (known_titles or []) if t}
+        for cand_t in latest_titles:
+            fp = _norm_news_fingerprint(cand_t)
+            if fp and known_fps and fp not in known_fps:
+                new_breaking_title = cand_t
+                break
+
+        reasons = []
+        if abs(move_pct) >= float(move_threshold_pct or 0.8):
+            reasons.append(f"주가 {move_pct:+.2f}% 변동")
+        if new_breaking_title:
+            reasons.append(f"새 속보 감지('{new_breaking_title[:34]}…')")
+
+        if reasons:
+            should_reanalyze = True
+            trigger_reason = " + ".join(reasons)
+        else:
+            trigger_reason = f"주가 변동 미미({move_pct:+.2f}%) · 새 속보 없음 → 0원 패스"
+
+    return {
+        "status": "success",
+        "symbol": sym,
+        "price": live_price,
+        "change_pct": change_pct,
+        "move_from_analysis_pct": move_pct,
+        "zone_alert": zone_alert,
+        "zone_level": zone_level,
+        "checked_at": now_kst.strftime("%H:%M:%S"),
+        "should_reanalyze": should_reanalyze,
+        "trigger_reason": trigger_reason,
+        "new_breaking_title": new_breaking_title,
+    }

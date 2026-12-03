@@ -1000,6 +1000,32 @@ def api_admin_hedge_fund_deploy(
     return deploy_hedge_fund_to_bot(payload)
 
 
+@app.post("/api/system/admin/auto-trader/hedge-fund/live-tick")
+def api_admin_hedge_fund_live_tick(
+    payload: dict = Body(default={}),
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from trading_agents_service import fetch_live_tick_and_trigger_check
+    return fetch_live_tick_and_trigger_check(
+        symbol=str(payload.get("symbol") or "").strip(),
+        name=str(payload.get("name") or "").strip(),
+        is_us=bool(payload.get("is_us", False)),
+        last_price=float(payload.get("last_price") or 0.0),
+        known_titles=payload.get("known_titles") or [],
+        check_news=bool(payload.get("check_news", False)),
+        entry_price=float(payload.get("entry_price") or 0.0),
+        target_1_price=float(payload.get("target_1_price") or 0.0),
+        target_price=float(payload.get("target_price") or 0.0),
+        stop_loss_price=float(payload.get("stop_loss_price") or 0.0),
+        move_threshold_pct=float(payload.get("move_threshold_pct") or 0.8),
+    )
+
+
 @app.get("/api/system/admin/sidecar-guard")
 def api_admin_get_sidecar_guard(
     x_admin_key: Optional[str] = Header(None),

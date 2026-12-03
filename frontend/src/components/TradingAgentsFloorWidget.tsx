@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { API_BASE_URL } from '@/lib/config';
 import TradingOfficeAnimation, { OfficeAgentSummary, OfficeConsoleLog } from '@/components/TradingOfficeAnimation';
 import {
@@ -904,6 +904,51 @@ export default function TradingAgentsFloorWidget({
     const [deployingMode, setDeployingMode] = useState<'' | 'PAPER' | 'REAL'>('');
     const [deployMsg, setDeployMsg] = useState<string>('');
 
+    // 📡 30초 0원 실시간 주가 라이브 + ⏱️ 똑똑한 5분 조건부 자동 재회의 상태
+    const [livePriceEnabled, setLivePriceEnabled] = useState<boolean>(true);
+    const [smartAutoEnabled, setSmartAutoEnabled] = useState<boolean>(false);
+    const [liveCountdownSec, setLiveCountdownSec] = useState<number>(30);
+    const [smartCountdownSec, setSmartCountdownSec] = useState<number>(300);
+    const [liveTickBusy, setLiveTickBusy] = useState<boolean>(false);
+    const [liveTickInfo, setLiveTickInfo] = useState<{
+        checkedAt: string;
+        zoneAlert: string;
+        zoneLevel: 'normal' | 'entry' | 'profit' | 'win' | 'danger';
+        movePct: number;
+        lastCheckNote: string;
+    } | null>(null);
+    const [autoReanalyzeCount, setAutoReanalyzeCount] = useState<number>(0);
+    const [smartPassCount, setSmartPassCount] = useState<number>(0);
+    const [liveActivityLogs, setLiveActivityLogs] = useState<OfficeConsoleLog[]>([]);
+
+    const resultRef = useRef<HedgeFundResult | null>(null);
+    const loadingRef = useRef<boolean>(false);
+    const basePriceRef = useRef<number>(0);
+    const tickBusyRef = useRef<boolean>(false);
+    const runAnalysisRef = useRef<(targetOverride?: string, forceRefresh?: boolean) => Promise<void>>(async () => {});
+
+    useEffect(() => {
+        resultRef.current = result;
+    }, [result]);
+    useEffect(() => {
+        loadingRef.current = loading;
+    }, [loading]);
+
+    // 종목이 바뀔 때만 이전 종목의 라이브 활동 로그 초기화 (같은 종목 재회의 시에는 발동 로그 유지!)
+    useEffect(() => {
+        setLiveActivityLogs([]);
+    }, [result?.symbol]);
+
+    // 새 분석 결과가 나올 때마다 5분 변동 비교 기준가와 타이머 리셋 (30초 시세 갱신 때는 id가 같아 유지됨!)
+    useEffect(() => {
+        if (result?.id) {
+            basePriceRef.current = Number(result.tech?.price || 0);
+            setLiveCountdownSec(30);
+            setSmartCountdownSec(300);
+            setLiveTickInfo(null);
+        }
+    }, [result?.id]);
+
     // 히스토리 & 게이트 상태 초기 로드
     const loadHistoryAndGate = useCallback(async () => {
         try {
@@ -1055,6 +1100,155 @@ export default function TradingAgentsFloorWidget({
             setLoadingStage(0);
         }
     };
+
+    runAnalysisRef.current = runAnalysis;
+
+    // 📡 완전 0원 실시간 주가 틱 & 똑똑한 5분 조건부 재회의 감지기
+    const performLiveTick = useCallback(
+        async (checkNews: boolean) => {
+            const cur = resultRef.current;
+            if (!cur || loadingRef.current || tickBusyRef.current) return;
+            if (typeof document !== 'undefined' && document.hidden) return;
+            tickBusyRef.current = true;
+            setLiveTickBusy(true);
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/live-tick`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...adminHeaders },
+                    body: JSON.stringify({
+                        symbol: cur.symbol,
+                        name: cur.name,
+                        is_us: cur.is_us,
+                        last_price: basePriceRef.current || cur.tech.price,
+                        known_titles: (cur.news_articles || []).map((a) => a.title),
+                        check_news: checkNews,
+                        entry_price: cur.trade_plan.entry_price,
+                        target_1_price: cur.trade_plan.target_1_price,
+                        target_price: cur.trade_plan.target_price,
+                        stop_loss_price: cur.trade_plan.stop_loss_price,
+                        move_threshold_pct: 0.8,
+                    }),
+                    cache: 'no-store',
+                });
+                if (!res.ok) return;
+                const json = await res.json();
+                if (json?.status !== 'success') return;
+
+                const newPrice = Number(json.price || 0);
+                const newChg = typeof json.change_pct === 'number' ? json.change_pct : cur.tech.change_pct;
+                const movePct = Number(json.move_from_analysis_pct || 0);
+                const checkedAt = String(json.checked_at || '');
+
+                if (newPrice > 0) {
+                    setResult((prev) => {
+                        if (!prev || prev.id !== cur.id) return prev;
+                        const nextBars = Array.isArray(prev.chart_bars) && prev.chart_bars.length > 0
+                            ? prev.chart_bars.map((b, idx) =>
+                                  idx === prev.chart_bars.length - 1
+                                      ? {
+                                            ...b,
+                                            close: newPrice,
+                                            high: Math.max(b.high, newPrice),
+                                            low: Math.min(b.low, newPrice),
+                                        }
+                                      : b
+                              )
+                            : prev.chart_bars;
+                        return {
+                            ...prev,
+                            tech: {
+                                ...prev.tech,
+                                price: newPrice,
+                                change_pct: newChg,
+                            },
+                            trade_plan: {
+                                ...prev.trade_plan,
+                                current_price: newPrice,
+                            },
+                            chart_bars: nextBars,
+                        };
+                    });
+                }
+
+                setLiveTickInfo({
+                    checkedAt,
+                    zoneAlert: String(json.zone_alert || '📡 30초 실시간 시세 정상 감시 중'),
+                    zoneLevel: (json.zone_level || 'normal') as 'normal' | 'entry' | 'profit' | 'win' | 'danger',
+                    movePct,
+                    lastCheckNote: String(json.trigger_reason || ''),
+                });
+
+                if (checkNews) {
+                    if (json.should_reanalyze) {
+                        setAutoReanalyzeCount((c) => c + 1);
+                        setLiveActivityLogs((prev) =>
+                            [
+                                {
+                                    category: 'all' as const,
+                                    title: `⚡ [똑똑한 5분 재회의 발동 · ${checkedAt}]`,
+                                    body: `${json.trigger_reason} ➔ 13인 AI 긴급 재소집 실행!`,
+                                    tone: 'gold' as const,
+                                },
+                                ...prev,
+                            ].slice(0, 6)
+                        );
+                        runAnalysisRef.current(`${cur.name} (${cur.symbol})`, true);
+                    } else {
+                        setSmartPassCount((c) => c + 1);
+                        setLiveActivityLogs((prev) =>
+                            [
+                                {
+                                    category: 'all' as const,
+                                    title: `🛡️ [5분 자동점검 · 0원 패스 · ${checkedAt}]`,
+                                    body: String(json.trigger_reason || '주가 변동 미미 · 새 속보 없음 → 기존 판정 유지'),
+                                    tone: 'neutral' as const,
+                                },
+                                ...prev,
+                            ].slice(0, 6)
+                        );
+                    }
+                }
+            } catch {
+                // 네트워크 일시 오류 시 조용히 다음 틱 대기
+            } finally {
+                tickBusyRef.current = false;
+                setLiveTickBusy(false);
+            }
+        },
+        [adminHeaders]
+    );
+
+    // 1초 카운트다운 엔진 (브라우저 탭 숨김·분석 중에는 자동 일시정지!)
+    useEffect(() => {
+        if (!result?.symbol) return;
+        if (!livePriceEnabled && !smartAutoEnabled) return;
+
+        const iv = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            if (loadingRef.current) return;
+
+            if (livePriceEnabled) {
+                setLiveCountdownSec((prev) => {
+                    if (prev <= 1) {
+                        performLiveTick(false);
+                        return 30;
+                    }
+                    return prev - 1;
+                });
+            }
+            if (smartAutoEnabled) {
+                setSmartCountdownSec((prev) => {
+                    if (prev <= 1) {
+                        performLiveTick(true);
+                        return 300;
+                    }
+                    return prev - 1;
+                });
+            }
+        }, 1000);
+
+        return () => clearInterval(iv);
+    }, [result?.symbol, livePriceEnabled, smartAutoEnabled, performLiveTick]);
 
     // 자동매매 매수 직전 13인 자동 심사 스위치 토글
     const handleToggleGate = async (nextEnabled?: boolean, nextMinConf?: number) => {
@@ -1340,6 +1534,109 @@ export default function TradingAgentsFloorWidget({
                 </div>
             )}
 
+            {/* 📡 30초 0원 실시간 주가 라이브 + ⏱️ 똑똑한 5분 조건부 자동 재회의 제어 바 */}
+            {result && (
+                <div className="rounded-2xl bg-slate-950/85 border border-cyan-500/30 px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shadow-md">
+                    {/* 좌측: 30초 0원 실시간 주가 라이브 상태 + 목표/손절 도달 배지 */}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const next = !livePriceEnabled;
+                                setLivePriceEnabled(next);
+                                if (next) {
+                                    setLiveCountdownSec(30);
+                                    performLiveTick(false);
+                                }
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border font-black cursor-pointer transition-all ${
+                                livePriceEnabled
+                                    ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                                    : 'bg-zinc-900 border-white/15 text-zinc-400'
+                            }`}
+                            title="AI 비용 0원으로 30초마다 실시간 현재가·등락률·목표/손절 도달 여부를 자동 갱신합니다"
+                        >
+                            <span className="relative flex h-2 w-2">
+                                {livePriceEnabled && (
+                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                                )}
+                                <span className={`relative inline-flex rounded-full h-2 w-2 ${livePriceEnabled ? 'bg-emerald-400' : 'bg-zinc-500'}`} />
+                            </span>
+                            <span>
+                                30초 0원 실시간 시세 {livePriceEnabled ? `ON (${liveCountdownSec}초)` : 'OFF'}
+                            </span>
+                        </button>
+
+                        {liveTickInfo ? (
+                            <span
+                                className={`px-2.5 py-1 rounded-xl border font-black ${
+                                    liveTickInfo.zoneLevel === 'danger'
+                                        ? 'bg-rose-500/20 border-rose-400/55 text-rose-200 animate-pulse'
+                                        : liveTickInfo.zoneLevel === 'win' || liveTickInfo.zoneLevel === 'profit'
+                                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                        : liveTickInfo.zoneLevel === 'entry'
+                                        ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                                        : 'bg-white/5 border-white/10 text-zinc-200'
+                                }`}
+                            >
+                                {liveTickInfo.zoneAlert}
+                                <span className="ml-1.5 font-mono text-[10px] text-zinc-400">
+                                    ({liveTickInfo.checkedAt} · 분석대비 {liveTickInfo.movePct >= 0 ? '+' : ''}{liveTickInfo.movePct}%)
+                                </span>
+                            </span>
+                        ) : (
+                            <span className="text-zinc-400 font-semibold">
+                                {liveTickBusy ? '실시간 시세 조회 중…' : '현재 보고 있는 종목의 시세를 30초마다 0원으로 자동 갱신합니다'}
+                            </span>
+                        )}
+                    </div>
+
+                    {/* 우측: 똑똑한 5분 조건부 자동 재회의 스위치 + 지금 즉시 재회의 버튼 */}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const next = !smartAutoEnabled;
+                                setSmartAutoEnabled(next);
+                                if (next) {
+                                    setSmartCountdownSec(300);
+                                }
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border font-black cursor-pointer transition-all ${
+                                smartAutoEnabled
+                                    ? 'bg-amber-500/20 border-amber-400/55 text-amber-200 shadow-sm'
+                                    : 'bg-white/5 hover:bg-white/10 border-white/15 text-zinc-300'
+                            }`}
+                            title="5분마다 0원으로 주가 ±0.8% 변동·새 속보 여부를 체크해 변화가 있을 때만 13인 AI 재회의를 돌립니다 (탭 닫으면 자동 정지)"
+                        >
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>
+                                {smartAutoEnabled
+                                    ? `⏱️ 똑똑한 5분 재회의 ON (${String(Math.floor(smartCountdownSec / 60)).padStart(2, '0')}:${String(smartCountdownSec % 60).padStart(2, '0')})`
+                                    : '⏱️ 똑똑한 5분 자동 재회의 OFF'}
+                            </span>
+                        </button>
+
+                        {smartAutoEnabled && (
+                            <span className="px-2 py-1 rounded-lg bg-black/50 border border-white/10 font-mono text-[10px] text-zinc-300">
+                                AI재회의 <strong className="text-amber-300">{autoReanalyzeCount}</strong>회 · 0원패스 <strong className="text-emerald-300">{smartPassCount}</strong>회
+                            </span>
+                        )}
+
+                        <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => runAnalysis(`${result.name} (${result.symbol})`, true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 font-black cursor-pointer disabled:opacity-50"
+                            title="현재 종목을 최신 시세·뉴스로 지금 바로 다시 13인 회의 소집"
+                        >
+                            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+                            <span>지금 즉시 재회의</span>
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* 🏢 2D 픽셀 라이브 트레이딩 오피스 (우드 마루 평면도 + 13명 이동 + AGENT CONSOLE!) */}
             <TradingOfficeAnimation
                 isAnalyzing={loading || postFinishStage > 0}
@@ -1395,7 +1692,7 @@ export default function TradingAgentsFloorWidget({
                 })()}
                 consoleLogs={(() => {
                     if (!result) return [] as OfficeConsoleLog[];
-                    const logs: OfficeConsoleLog[] = [];
+                    const logs: OfficeConsoleLog[] = [...liveActivityLogs];
                     logs.push({
                         category: 'all',
                         title: `최종 판정: ${result.pm.decision_badge} (${result.pm.confidence}점)`,
