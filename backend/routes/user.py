@@ -219,6 +219,31 @@ class WatchlistPurchaseRequest(BaseModel):
     buy_price: float
     quantity: float
 
+
+class WatchlistHoldingRequest(BaseModel):
+    symbol: str
+    avg_price: float
+    quantity: float
+
+
+@router.post("/watchlist/holding")
+def set_watchlist_holding_api(req: WatchlistHoldingRequest, response: Response, x_user_id: str = Header(None)):
+    """관제실·관심종목 공용: 내 보유 평단가·수량 간편 저장 (기존 .KS/.KQ 심볼 자동 매칭 및 분할매수 동기화)"""
+    response.headers["Cache-Control"] = "no-store"
+    from db_manager import set_watchlist_holding
+    user_id = (x_user_id or "").strip()
+    if not user_id or user_id.lower().startswith("guest") or user_id.lower() in ("null", "undefined", "none"):
+        return {"status": "error", "message": "로그인이 필요합니다."}
+    saved = set_watchlist_holding(user_id, req.symbol, req.avg_price, req.quantity)
+    if saved:
+        try:
+            from utils.briefing_store import invalidate_today_briefing
+            invalidate_today_briefing(user_id)
+        except Exception:
+            pass
+        return {"status": "success", "data": saved}
+    return {"status": "error", "message": "보유 평단가 저장에 실패했습니다."}
+
 @router.post("/watchlist/purchases")
 def add_watchlist_purchase_api(req: WatchlistPurchaseRequest, x_user_id: str = Header(None)):
     from db_manager import add_watchlist_purchase_record

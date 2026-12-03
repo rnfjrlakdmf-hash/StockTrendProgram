@@ -32,7 +32,7 @@ function AdminHedgeFundInner() {
   const fromSource = (searchParams.get("from") || "").trim();
 
   const [quickCandidates, setQuickCandidates] = useState<
-    { symbol: string; name: string; badge?: string }[]
+    { symbol: string; name: string; badge?: string; avgPrice?: number; quantity?: number; positionSource?: string }[]
   >([]);
   const [ceoProposals, setCeoProposals] = useState<
     { symbol: string; name: string; badge?: string }[]
@@ -134,12 +134,23 @@ function AdminHedgeFundInner() {
           const data = json?.data || json || {};
 
           const seen = new Set<string>();
-          const list: { symbol: string; name: string; badge?: string }[] = [];
+          const cfgMode = String(data?.config?.mode || "AI_PAPER").toUpperCase();
+          const posSource = cfgMode.includes("REAL") ? "AUTO_TRADER_REAL" : "AUTO_TRADER_PAPER";
+          const list: { symbol: string; name: string; badge?: string; avgPrice?: number; quantity?: number; positionSource?: string }[] = [];
           (data?.positions || []).forEach((p: any) => {
             const s = String(p?.symbol || "").trim();
             if (s && !seen.has(s.toUpperCase())) {
               seen.add(s.toUpperCase());
-              list.push({ symbol: s, name: p?.name || s, badge: "보유" });
+              const avgP = Number(p?.avg_price || p?.buy_price || 0);
+              const qty = Number(p?.qty || p?.quantity || 0);
+              list.push({
+                symbol: s,
+                name: p?.name || s,
+                badge: "보유",
+                avgPrice: avgP > 0 ? avgP : undefined,
+                quantity: qty > 0 ? qty : undefined,
+                positionSource: posSource,
+              });
             }
           });
           (data?.candidates || []).forEach((c: any) => {

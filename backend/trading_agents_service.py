@@ -255,6 +255,8 @@ def _compute_technicals(bars: List[Dict[str, Any]], live_price: float = 0.0, is_
         p = live_price or 10000.0
         return {
             "price": p,
+            "prev_close": p,
+            "day_change_amt": 0.0,
             "change_pct": 0.0,
             "ma5": p,
             "ma20": p,
@@ -337,6 +339,8 @@ def _compute_technicals(bars: List[Dict[str, Any]], live_price: float = 0.0, is_
     rnd = 2 if is_us else 0
     return {
         "price": round(curr, rnd),
+        "prev_close": round(prev_close, rnd),
+        "day_change_amt": round(curr - prev_close, rnd),
         "change_pct": chg_pct,
         "ma5": round(ma5, rnd),
         "ma20": round(ma20, rnd),
@@ -629,7 +633,14 @@ def _collect_fact_packet(symbol: str, name: str, is_us: bool, fast_gate: bool = 
     tech = _compute_technicals(bars, live_price=live_price, is_us=is_us)
     if report.get("change_pct") is not None:
         try:
-            tech["change_pct"] = round(float(report["change_pct"]), 2)
+            rep_chg = round(float(report["change_pct"]), 2)
+            tech["change_pct"] = rep_chg
+            # 실시간 등락률에 맞춰 전일 종가·오늘 1주당 변동액도 정밀 보정
+            if tech["price"] > 0 and (100.0 + rep_chg) > 0:
+                est_prev = tech["price"] / (1.0 + rep_chg / 100.0)
+                rnd = 2 if is_us else 0
+                tech["prev_close"] = round(est_prev, rnd)
+                tech["day_change_amt"] = round(tech["price"] - tech["prev_close"], rnd)
         except Exception:
             pass
 
@@ -789,7 +800,103 @@ def _compute_trade_plan(fact: Dict[str, Any], capital_krw: int = 100000) -> Dict
     }
 
 
-def _build_deterministic_13_agents(fact: Dict[str, Any], plan: Dict[str, Any]) -> Dict[str, Any]:
+def _compute_position_analysis(
+    fact: Dict[str, Any],
+    plan: Dict[str, Any],
+    user_avg_price: float = 0.0,
+    user_quantity: float = 0.0,
+    position_source: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    대표님이 실제 보유 중인 평단가·주수와 실시간 현재가·전일종가를 비교해
+    총 누적 손익 · 오늘 하루 손익 · 목표/손절 도달 시 예상 손익을 정밀 계산합니다.
+    """
+    try:
+        avg_p = float(user_avg_price or 0.0)
+        qty = float(user_quantity or 0.0)
+    except Exception:
+        return None
+    if avg_p <= 0 or qty <= 0:
+        return None
+
+    is_us = bool(fact.get("is_us"))
+    tech = fact.get("tech") or {}
+    curr = max(0.0, float(tech.get("price") or plan.get("current_price") or 0.0))
+    if curr <= 0:
+        return None
+
+    prev_close = float(tech.get("prev_close") or 0.0)
+    chg_pct = float(tech.get("change_pct") or 0.0)
+    if prev_close <= 0 and (100.0 + chg_pct) > 0:
+        prev_close = curr / (1.0 + chg_pct / 100.0)
+    if prev_close <= 0:
+        prev_close = curr
+
+    day_diff = curr - prev_close
+    fx = float(fact.get("fx_rate") or 1350.0) if is_us else 1.0
+    rnd = 2 if is_us else 0
+
+    cost_basis = avg_p * qty
+    eval_value = curr * qty
+    total_pnl = eval_value - cost_basis
+    total_pnl_pct = round((total_pnl / cost_basis) * 100.0, 2) if cost_basis > 0 else 0.0
+    today_pnl = day_diff * qty
+
+    cost_basis_krw = int(round(cost_basis * fx))
+    eval_value_krw = int(round(eval_value * fx))
+    total_pnl_krw = int(round(total_pnl * fx))
+    today_pnl_krw = int(round(today_pnl * fx))
+
+    to_breakeven_pct = round(((avg_p - curr) / curr) * 100.0, 2) if avg_p > curr else 0.0
+    at_target1_pnl_krw = int(round((float(plan.get("target_1_price") or curr) - avg_p) * qty * fx))
+    at_target_pnl_krw = int(round((float(plan.get("target_price") or curr) - avg_p) * qty * fx))
+    at_stop_pnl_krw = int(round((float(plan.get("stop_loss_price") or curr) - avg_p) * qty * fx))
+
+    src_clean = str(position_source or "WATCHLIST").upper()
+    src_label = (
+        "한국투자 실전 계좌"
+        if "REAL" in src_clean
+        else ("가상 모의투자 보유" if "PAPER" in src_clean else "내 관심종목 보유")
+    )
+
+    return {
+        "has_position": True,
+        "source": src_clean,
+        "source_label": src_label,
+        "is_us": is_us,
+        "fx_rate": fx,
+        "avg_price": round(avg_p, rnd),
+        "avg_price_str": _fmt_price(avg_p, is_us),
+        "quantity": round(qty, 4) if qty % 1 != 0 else int(qty),
+        "current_price": round(curr, rnd),
+        "prev_close": round(prev_close, rnd),
+        "day_change_amt": round(day_diff, rnd),
+        "cost_basis": round(cost_basis, rnd),
+        "eval_value": round(eval_value, rnd),
+        "total_pnl": round(total_pnl, rnd),
+        "total_pnl_pct": total_pnl_pct,
+        "today_pnl": round(today_pnl, rnd),
+        "today_pnl_pct": round(chg_pct, 2),
+        "cost_basis_krw": cost_basis_krw,
+        "eval_value_krw": eval_value_krw,
+        "total_pnl_krw": total_pnl_krw,
+        "today_pnl_krw": today_pnl_krw,
+        "to_breakeven_pct": to_breakeven_pct,
+        "at_target1_pnl_krw": at_target1_pnl_krw,
+        "at_target_pnl_krw": at_target_pnl_krw,
+        "at_stop_pnl_krw": at_stop_pnl_krw,
+        "holder_action": "HOLD_WATCH",
+        "holder_badge": "⚖️ 보유 상태 점검 중",
+        "holder_tone": "neutral",
+        "holder_verdict": "",
+    }
+
+
+def _build_deterministic_13_agents(
+    fact: Dict[str, Any],
+    plan: Dict[str, Any],
+    user_position: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """
     실제 수집된 차트·수급·뉴스·재무 숫자를 기반으로 13인 헤지펀드 전원 보고서 및
     PM 최종 결재를 생성하는 100% 무장애 결정론적 엔진 (AI 비용 0원 / Gemini 실패 시 즉시 fallback).
@@ -1019,6 +1126,58 @@ def _build_deterministic_13_agents(fact: Dict[str, Any], plan: Dict[str, Any]) -
             f"{plan['entry_str']} 부근에서 바닥을 잘 버티는 걸 눈으로 확인한 뒤 재도전하세요."
         )
 
+    # 대표님 실제 보유 종목 맞춤 처방 계산 (평단가·수량·오늘 손익·누적 손익 반영)
+    pos_out = dict(user_position) if isinstance(user_position, dict) else None
+    if pos_out and pos_out.get("has_position"):
+        pnl_pct = float(pos_out.get("total_pnl_pct") or 0.0)
+        pnl_krw = int(pos_out.get("total_pnl_krw") or 0)
+        today_krw = int(pos_out.get("today_pnl_krw") or 0)
+        avg_s = pos_out.get("avg_price_str") or _fmt_price(float(pos_out.get("avg_price") or 0), is_us)
+        qty_v = pos_out.get("quantity")
+        pnl_sign = "+" if pnl_krw >= 0 else ""
+        today_sign = "+" if today_krw >= 0 else ""
+
+        if pnl_pct >= 10.0 or price >= float(plan.get("target_1_price") or 0):
+            pos_out["holder_action"] = "PARTIAL_TP"
+            pos_out["holder_badge"] = "💰 수익권 · 절반 익절로 수익 챙기기"
+            pos_out["holder_tone"] = "win"
+            pos_out["holder_verdict"] = (
+                f"대표님 평단가 {avg_s}({qty_v}주) 대비 총 {pnl_sign}{pnl_krw:,}원({pnl_pct:+.2f}%), 오늘 하루 {today_sign}{today_krw:,}원 구간입니다. "
+                f"이미 넉넉한 수익권이므로 1차 목표({plan['target_1_str']}) 부근에서 절반 정도 수익을 먼저 챙기고, 나머지는 최종 목표({plan['target_str']})까지 편하게 들고 가세요."
+            )
+        elif pnl_pct >= 2.0:
+            pos_out["holder_action"] = "HOLD_PROFIT"
+            pos_out["holder_badge"] = "📈 수익 구간 · 추세 따라 홀딩"
+            pos_out["holder_tone"] = "bull"
+            pos_out["holder_verdict"] = (
+                f"대표님 평단가 {avg_s}({qty_v}주) 대비 총 {pnl_sign}{pnl_krw:,}원({pnl_pct:+.2f}%), 오늘 {today_sign}{today_krw:,}원 흐름입니다. "
+                f"본전({avg_s})을 안전선으로 삼고 1차 반팔기 구간({plan['target_1_str']})까지 추세를 따라가며 보유하는 전략이 유리합니다."
+            )
+        elif pnl_pct >= -3.5:
+            pos_out["holder_action"] = "HOLD_WATCH"
+            pos_out["holder_badge"] = "⚖️ 본전권 · 지지선 확인하며 차분히 보유"
+            pos_out["holder_tone"] = "neutral"
+            pos_out["holder_verdict"] = (
+                f"대표님 평단가 {avg_s}({qty_v}주) 대비 총 {pnl_sign}{pnl_krw:,}원({pnl_pct:+.2f}%), 오늘 {today_sign}{today_krw:,}원으로 본전 부근입니다. "
+                f"손절 방어선({plan['stop_loss_str']})만 깨지지 않으면 성급히 팔지 말고 1차 익절({plan['target_1_str']}) 반등을 기다려 보세요."
+            )
+        elif pnl_pct >= -10.0 and avg_score >= 60:
+            pos_out["holder_action"] = "AVG_DOWN_OK"
+            pos_out["holder_badge"] = "💧 눌림목 · 지지 확인 시 소액 물타기 검토"
+            pos_out["holder_tone"] = "purple"
+            pos_out["holder_verdict"] = (
+                f"대표님 평단가 {avg_s}({qty_v}주) 대비 총 {pnl_sign}{pnl_krw:,}원({pnl_pct:+.2f}%), 오늘 {today_sign}{today_krw:,}원 구간입니다. "
+                f"13인 종합 점수가 {avg_score}점으로 체력이 살아 있으므로, 진입선({plan['entry_str']}) 지지가 확인되면 소액 분할 물타기로 평단가를 낮추는 전략을 검토해 볼 만합니다."
+            )
+        else:
+            pos_out["holder_action"] = "RISK_DEFEND"
+            pos_out["holder_badge"] = "🛡️ 손실 방어 · 무리한 물타기 금지 & 비중 점검"
+            pos_out["holder_tone"] = "danger"
+            pos_out["holder_verdict"] = (
+                f"대표님 평단가 {avg_s}({qty_v}주) 대비 총 {pnl_sign}{pnl_krw:,}원({pnl_pct:+.2f}%), 오늘 {today_sign}{today_krw:,}원 손실 구간입니다. "
+                f"지금은 추가 물타기를 멈추고 손절선({plan['stop_loss_str']})과 20일선({_fmt_price(ma20, is_us)}) 회복 여부를 확인하며 손실 확대를 막는 것이 최우선입니다."
+            )
+
     return {
         "analysts": analysts,
         "debate": {
@@ -1038,11 +1197,17 @@ def _build_deterministic_13_agents(fact: Dict[str, Any], plan: Dict[str, Any]) -
             "final_reason": pm_reason,
             "risk_level": "낮음(안정)" if avg_score >= 70 else ("보통(분할권장)" if avg_score >= 52 else "높음(주의)"),
         },
+        "user_position": pos_out,
         "ai_powered": False,
     }
 
 
-def _generate_13_agents_with_gemini(fact: Dict[str, Any], plan: Dict[str, Any], base_result: Dict[str, Any]) -> Dict[str, Any]:
+def _generate_13_agents_with_gemini(
+    fact: Dict[str, Any],
+    plan: Dict[str, Any],
+    base_result: Dict[str, Any],
+    user_position: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """
     초경량 Gemini(`gemini-3.5-flash-lite` -> `gemini-2.5-flash-lite`) 1회 통합 호출로
     13인 헤지펀드 토론·반박·최종 결재 문장을 진짜 전문가처럼 생생하고 쉬운 한국어로 업그레이드합니다.
@@ -1085,6 +1250,30 @@ def _generate_13_agents_with_gemini(fact: Dict[str, Any], plan: Dict[str, Any], 
         "트레이더가격안": f"진입 {plan['entry_str']} / 1차익절 {plan['target_1_str']}(+{plan['tp1_pct']}%) / 최종목표 {plan['target_str']}(+{plan['tp_final_pct']}%) / 손절 {plan['stop_loss_str']}({plan['sl_pct']}%) / 손익비 1:{plan['risk_reward_ratio']} / 10만원={plan['shares']}주",
     }
 
+    has_pos = bool(isinstance(user_position, dict) and user_position.get("has_position"))
+    if has_pos:
+        up = user_position  # type: ignore
+        pnl_k = int(up.get("total_pnl_krw") or 0)
+        day_k = int(up.get("today_pnl_krw") or 0)
+        fact_brief["대표님_실제보유현황"] = (
+            f"평단가 {up.get('avg_price_str')} × {up.get('quantity')}주 "
+            f"(매입원금 {int(up.get('cost_basis_krw') or 0):,}원 → 현재평가 {int(up.get('eval_value_krw') or 0):,}원) | "
+            f"총 누적 손익 {pnl_k:+,}원 ({float(up.get('total_pnl_pct') or 0):+.2f}%) | "
+            f"오늘 하루 손익 {day_k:+,}원 ({float(up.get('today_pnl_pct') or 0):+.2f}%)"
+        )
+
+    holder_rule = (
+        "5. 대표님이 실제로 보유 중인 종목이므로 '대표님_실제보유현황'(평단가·주수·총손익·오늘손익)을 꼭 반영해, "
+        "'holder_verdict'에 기존 보유자 맞춤 대응 전략(일부 익절 / 본전까지 홀딩 / 분할 물타기 / 손절 대응 등 구체적 가격 포함)을 2~3문장으로 아주 쉽게 작성해라.\n"
+        if has_pos
+        else ""
+    )
+    holder_schema_line = (
+        ',\n  "holder_verdict": "대표님 실제 평단가·수량·오늘손익 기준 보유자 맞춤 처방 2~3문장(아주 쉽게)"\n'
+        if has_pos
+        else "\n"
+    )
+
     prompt = (
         "너는 13명의 AI 직원이 협력하는 헤지펀드 'TradingAgents' 팀이야.\n"
         "아래 실제 종목 데이터(네이버·야후·구글뉴스 최신 기사 제목과 실제 스캔한 기사 본문 포함)를 보고 13명의 의견을 초보자도 3초 만에 이해하는 아주 쉬운 일상 한국어로 작성해 줘.\n"
@@ -1093,6 +1282,7 @@ def _generate_13_agents_with_gemini(fact: Dict[str, Any], plan: Dict[str, Any], 
         "2. 반드시 제공된 실제 숫자(가격·RSI·목표가·손절선)와 실제 인터넷 기사 내용(본문요약 포함)을 구체적으로 인용해 말해라.\n"
         "3. news_analyst(박준영)는 제공된 실시간 인터넷 기사 제목·본문 핵심 팩트를 꼭 언급해 호재인지 악재인지 쉽게 설명해라.\n"
         "4. 아래 JSON 형식만 순수하게 출력하라(마크다운 코드블록 금지).\n"
+        f"{holder_rule}"
         f"[실제 데이터]\n{json.dumps(fact_brief, ensure_ascii=False)}\n\n"
         "[출력 JSON 스키마]\n"
         "{\n"
@@ -1114,7 +1304,7 @@ def _generate_13_agents_with_gemini(fact: Dict[str, Any], plan: Dict[str, Any], 
         '  ],\n'
         '  "pm_decision": "BUY|HOLD|SELL",\n'
         '  "pm_confidence": 0~100,\n'
-        '  "pm_final_reason": "대표님께 드리는 최종 결재 2~3문장(아주 쉽게)"\n'
+        f'  "pm_final_reason": "대표님께 드리는 최종 결재 2~3문장(아주 쉽게)"{holder_schema_line}'
         "}"
     )
 
@@ -1188,6 +1378,8 @@ def _generate_13_agents_with_gemini(fact: Dict[str, Any], plan: Dict[str, Any], 
                 merged["pm"]["risk_level"] = "낮음(안정)" if conf >= 70 else ("보통(분할권장)" if conf >= 52 else "높음(주의)")
             if parsed.get("pm_final_reason"):
                 merged["pm"]["final_reason"] = str(parsed["pm_final_reason"]).strip()
+            if parsed.get("holder_verdict") and isinstance(merged.get("user_position"), dict):
+                merged["user_position"]["holder_verdict"] = str(parsed["holder_verdict"]).strip()
 
             merged["ai_powered"] = True
             merged["ai_model"] = model_name
@@ -1235,20 +1427,26 @@ def run_trading_agents_council(
     force_refresh: bool = False,
     fast_gate: bool = False,
     source: str = "MANUAL",
+    user_avg_price: float = 0.0,
+    user_quantity: float = 0.0,
+    position_source: str = "",
 ) -> Dict[str, Any]:
     """
     AI 직원 13인 헤지펀드(TradingAgents) 전체 파이프라인을 실행합니다.
     - 1단계: 애널리스트 4인 (차트·수급·뉴스/공시·재무)
     - 2단계: 리서치 토론 3인 (매수파 vs 매도파 -> 팀장 심판)
     - 3단계: 트레이더 + 리스크 위원회 3인 (공격/중립/보수)
-    - 4단계: PM 최종 결재 + 차트용 OHLCV 및 진입/목표/손절가 + 자동매매 집행 파라미터
+    - 4단계: PM 최종 결재 + 차트용 OHLCV 및 진입/목표/손절가 + 대표님 보유 손익 맞춤 처방 + 자동매매 집행 파라미터
     """
     t0 = time.time()
     symbol, disp_name, is_us = _resolve_target_symbol(target)
     if not symbol:
         return {"status": "error", "message": "종목명 또는 종목코드(티커)를 입력해 주세요."}
 
-    cache_key = f"{symbol.upper()}:{int(capital_krw or 100000)}"
+    safe_avg = max(0.0, float(user_avg_price or 0.0))
+    safe_qty = max(0.0, float(user_quantity or 0.0))
+    pos_key = f"{round(safe_avg, 2)}:{round(safe_qty, 4)}" if (safe_avg > 0 and safe_qty > 0) else "0:0"
+    cache_key = f"{symbol.upper()}:{int(capital_krw or 100000)}:{pos_key}"
     now_ts = time.time()
     if not force_refresh and cache_key in _ANALYSIS_CACHE:
         cached_ts, cached_res = _ANALYSIS_CACHE[cache_key]
@@ -1259,8 +1457,15 @@ def run_trading_agents_council(
 
     fact = _collect_fact_packet(symbol, disp_name, is_us, fast_gate=fast_gate)
     plan = _compute_trade_plan(fact, capital_krw=capital_krw)
-    base_council = _build_deterministic_13_agents(fact, plan)
-    final_council = _generate_13_agents_with_gemini(fact, plan, base_council)
+    user_position = _compute_position_analysis(
+        fact=fact,
+        plan=plan,
+        user_avg_price=safe_avg,
+        user_quantity=safe_qty,
+        position_source=position_source,
+    )
+    base_council = _build_deterministic_13_agents(fact, plan, user_position=user_position)
+    final_council = _generate_13_agents_with_gemini(fact, plan, base_council, user_position=base_council.get("user_position"))
 
     now_kst = datetime.now(KST)
     elapsed_sec = round(time.time() - t0, 2)
@@ -1314,6 +1519,7 @@ def run_trading_agents_council(
         "support_monitor": fact["support_monitor"],
         "chart_bars": fact["bars"][-48:],
         "trade_plan": plan,
+        "user_position": final_council.get("user_position"),
         "analysts": final_council["analysts"],
         "debate": final_council["debate"],
         "trader": final_council["trader"],
@@ -1379,6 +1585,72 @@ def _norm_news_fingerprint(title: str) -> str:
     return re.sub(r"[^0-9a-zA-Z가-힣]", "", str(title or "").lower())[:26]
 
 
+def _fetch_realtime_quote_fast(sym: str, is_us: bool) -> Tuple[float, Optional[float], float, float]:
+    """
+    [0원 초고속 실시간 시세] (live_price, change_pct, prev_close, day_change_amt) 반환
+    """
+    clean_sym = str(sym or "").strip().upper().split(".")[0]
+    if not is_us and re.match(r"^\d{6}$", clean_sym):
+        try:
+            r = requests.get(
+                f"https://m.stock.naver.com/api/stock/{clean_sym}/basic",
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=3.5,
+            )
+            if r.status_code == 200:
+                j = r.json() or {}
+                p_str = str(j.get("closePrice") or "").replace(",", "").strip()
+                r_str = str(j.get("fluctuationsRatio") or "").replace(",", "").strip()
+                d_str = str(j.get("compareToPreviousClosePrice") or "").replace(",", "").strip()
+                cmp_code = str((j.get("compareToPreviousPrice") or {}).get("code") or "").strip()
+
+                p_val = float(p_str) if p_str else 0.0
+                c_val = float(r_str) if r_str else None
+                if p_val > 0:
+                    day_amt = 0.0
+                    if d_str:
+                        try:
+                            raw_d = abs(float(d_str))
+                            if cmp_code in ("4", "5") or (c_val is not None and c_val < 0):
+                                day_amt = -raw_d
+                            elif cmp_code == "3" or (c_val is not None and c_val == 0):
+                                day_amt = 0.0
+                            else:
+                                day_amt = raw_d
+                        except Exception:
+                            day_amt = 0.0
+                    elif c_val is not None and (100.0 + c_val) > 0:
+                        est_pc = p_val / (1.0 + c_val / 100.0)
+                        day_amt = p_val - est_pc
+
+                    prev_c = max(0.0, p_val - day_amt)
+                    return round(p_val, 0), (round(c_val, 2) if c_val is not None else None), round(prev_c, 0), round(day_amt, 0)
+        except Exception as e:
+            print(f"[TradingAgents] live KR quote note ({clean_sym}): {e}")
+    else:
+        try:
+            import yfinance as yf
+            tk = yf.Ticker(clean_sym)
+            fi = getattr(tk, "fast_info", None)
+            lp = float(fi.get("lastPrice") or fi.get("last_price") or 0.0) if fi else 0.0
+            pc = float(fi.get("previousClose") or fi.get("previous_close") or 0.0) if fi else 0.0
+            if lp <= 0:
+                hist = tk.history(period="2d", interval="1d")
+                if hist is not None and not hist.empty:
+                    lp = float(hist["Close"].iloc[-1])
+                    if len(hist) >= 2:
+                        pc = float(hist["Close"].iloc[-2])
+            if lp > 0:
+                if pc <= 0:
+                    pc = lp
+                day_amt = lp - pc
+                chg = round((day_amt / pc) * 100.0, 2) if pc > 0 else None
+                return round(lp, 2), chg, round(pc, 2), round(day_amt, 2)
+        except Exception as e:
+            print(f"[TradingAgents] live US quote note ({clean_sym}): {e}")
+    return 0.0, None, 0.0, 0.0
+
+
 def fetch_live_tick_and_trigger_check(
     symbol: str,
     name: str = "",
@@ -1394,7 +1666,7 @@ def fetch_live_tick_and_trigger_check(
 ) -> Dict[str, Any]:
     """
     [완전 0원 실시간 시세 라이브 + 똑똑한 5분 자동 재회의 감지기]
-    - Gemini AI를 전혀 호출하지 않고(비용 0원) 0.2~0.8초 안에 실시간 현재가·등락률·목표/손절 도달 여부를 갱신합니다.
+    - Gemini AI를 전혀 호출하지 않고(비용 0원) 0.2~0.8초 안에 실시간 현재가·전일종가·등락률·목표/손절 도달 여부를 갱신합니다.
     - check_news=True(5분 점검 시)일 때만 최신 속보 1~2건을 가볍게 대조하여,
       '주가 ±0.8% 이상 변동' 또는 '새 속보 등장' 시에만 should_reanalyze=True를 반환합니다!
     """
@@ -1403,44 +1675,11 @@ def fetch_live_tick_and_trigger_check(
     now_kst = datetime.now(KST)
     live_price: float = 0.0
     change_pct: Optional[float] = None
+    prev_close: float = 0.0
+    day_change_amt: float = 0.0
 
-    def _get_live_price() -> Tuple[float, Optional[float]]:
-        if not is_us and re.match(r"^\d{6}$", sym):
-            try:
-                r = requests.get(
-                    f"https://m.stock.naver.com/api/stock/{sym}/basic",
-                    headers={"User-Agent": "Mozilla/5.0"},
-                    timeout=3.5,
-                )
-                if r.status_code == 200:
-                    j = r.json() or {}
-                    p_str = str(j.get("closePrice") or "").replace(",", "").strip()
-                    r_str = str(j.get("fluctuationsRatio") or "").replace(",", "").strip()
-                    p_val = float(p_str) if p_str else 0.0
-                    c_val = float(r_str) if r_str else None
-                    if p_val > 0:
-                        return round(p_val, 0), (round(c_val, 2) if c_val is not None else None)
-            except Exception as e:
-                print(f"[TradingAgents] live KR quote note ({sym}): {e}")
-        else:
-            try:
-                import yfinance as yf
-                tk = yf.Ticker(sym)
-                fi = getattr(tk, "fast_info", None)
-                lp = float(fi.get("lastPrice") or fi.get("last_price") or 0.0) if fi else 0.0
-                pc = float(fi.get("previousClose") or fi.get("previous_close") or 0.0) if fi else 0.0
-                if lp <= 0:
-                    hist = tk.history(period="2d", interval="1d")
-                    if hist is not None and not hist.empty:
-                        lp = float(hist["Close"].iloc[-1])
-                        if len(hist) >= 2:
-                            pc = float(hist["Close"].iloc[-2])
-                if lp > 0:
-                    chg = round(((lp - pc) / pc) * 100.0, 2) if pc > 0 else None
-                    return round(lp, 2), chg
-            except Exception as e:
-                print(f"[TradingAgents] live US quote note ({sym}): {e}")
-        return 0.0, None
+    def _get_live_price() -> Tuple[float, Optional[float], float, float]:
+        return _fetch_realtime_quote_fast(sym, is_us)
 
     def _get_latest_headlines() -> List[str]:
         titles: List[str] = []
@@ -1477,9 +1716,9 @@ def fetch_live_tick_and_trigger_check(
         f_p = ex.submit(_get_live_price)
         f_n = ex.submit(_get_latest_headlines)
         try:
-            live_price, change_pct = f_p.result(timeout=4.5)
+            live_price, change_pct, prev_close, day_change_amt = f_p.result(timeout=4.5)
         except Exception:
-            live_price, change_pct = 0.0, None
+            live_price, change_pct, prev_close, day_change_amt = 0.0, None, 0.0, 0.0
         try:
             latest_titles = f_n.result(timeout=4.0) or []
         except Exception:
@@ -1487,7 +1726,7 @@ def fetch_live_tick_and_trigger_check(
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
     else:
-        live_price, change_pct = _get_live_price()
+        live_price, change_pct, prev_close, day_change_amt = _get_live_price()
 
     if live_price <= 0:
         live_price = float(last_price or 0.0)
@@ -1542,6 +1781,8 @@ def fetch_live_tick_and_trigger_check(
         "status": "success",
         "symbol": sym,
         "price": live_price,
+        "prev_close": prev_close,
+        "day_change_amt": day_change_amt,
         "change_pct": change_pct,
         "move_from_analysis_pct": move_pct,
         "zone_alert": zone_alert,
@@ -1550,6 +1791,128 @@ def fetch_live_tick_and_trigger_check(
         "should_reanalyze": should_reanalyze,
         "trigger_reason": trigger_reason,
         "new_breaking_title": new_breaking_title,
+    }
+
+
+def compute_watchlist_live_pnl(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    [0원 초고속] 대표님 내 관심종목 전체(예: 삼성중공업·파라다이스·에스엠씨지)의
+    실시간 현재가 · 오늘 하루 손익 · 총 평가손익을 병렬(0.4~1초)로 계산해 반환합니다.
+    """
+    now_kst = datetime.now(KST)
+    clean_items: List[Dict[str, Any]] = []
+    for raw in (items or [])[:15]:
+        if not isinstance(raw, dict):
+            continue
+        raw_sym = str(raw.get("raw_symbol") or raw.get("symbol") or "").strip()
+        sym = raw_sym.split(".")[0].upper()
+        if not sym:
+            continue
+        name = str(raw.get("name") or sym).strip()
+        avg_p = max(0.0, float(raw.get("avg_price") or raw.get("added_price") or 0.0))
+        qty = max(0.0, float(raw.get("quantity") or 0.0))
+        is_us = not re.match(r"^\d{6}$", sym)
+        clean_items.append({
+            "symbol": sym,
+            "raw_symbol": raw_sym,
+            "name": name,
+            "is_us": is_us,
+            "avg_price": avg_p,
+            "quantity": qty,
+        })
+
+    if not clean_items:
+        return {
+            "status": "success",
+            "checked_at": now_kst.strftime("%H:%M:%S"),
+            "items": [],
+            "summary": {
+                "total_count": 0,
+                "holding_count": 0,
+                "total_cost_krw": 0,
+                "total_eval_krw": 0,
+                "total_pnl_krw": 0,
+                "total_pnl_pct": 0.0,
+                "today_pnl_krw": 0,
+                "today_pnl_pct": 0.0,
+            },
+        }
+
+    def _quote_one(it: Dict[str, Any]) -> Dict[str, Any]:
+        lp, chg, pc, day_amt = _fetch_realtime_quote_fast(it["symbol"], it["is_us"])
+        fx = 1350.0 if it["is_us"] else 1.0
+        rnd = 2 if it["is_us"] else 0
+        avg_p = it["avg_price"]
+        qty = it["quantity"]
+        has_pos = avg_p > 0 and qty > 0 and lp > 0
+
+        cost_basis = avg_p * qty if has_pos else 0.0
+        eval_value = lp * qty if has_pos else 0.0
+        total_pnl = (eval_value - cost_basis) if has_pos else 0.0
+        total_pnl_pct = round((total_pnl / cost_basis) * 100.0, 2) if (has_pos and cost_basis > 0) else 0.0
+        today_pnl = (day_amt * qty) if has_pos else 0.0
+        prev_eval = (pc * qty) if (has_pos and pc > 0) else eval_value
+
+        return {
+            "symbol": it["symbol"],
+            "raw_symbol": it["raw_symbol"],
+            "name": it["name"],
+            "is_us": it["is_us"],
+            "fx_rate": fx,
+            "avg_price": round(avg_p, rnd),
+            "quantity": round(qty, 4) if qty % 1 != 0 else int(qty),
+            "has_position": has_pos,
+            "current_price": lp,
+            "prev_close": pc,
+            "day_change_amt": day_amt,
+            "change_pct": chg if chg is not None else 0.0,
+            "cost_basis": round(cost_basis, rnd),
+            "eval_value": round(eval_value, rnd),
+            "total_pnl": round(total_pnl, rnd),
+            "total_pnl_pct": total_pnl_pct,
+            "today_pnl": round(today_pnl, rnd),
+            "cost_basis_krw": int(round(cost_basis * fx)),
+            "eval_value_krw": int(round(eval_value * fx)),
+            "prev_eval_krw": int(round(prev_eval * fx)),
+            "total_pnl_krw": int(round(total_pnl * fx)),
+            "today_pnl_krw": int(round(today_pnl * fx)),
+        }
+
+    results: List[Dict[str, Any]] = []
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(clean_items)))
+    try:
+        futs = [ex.submit(_quote_one, it) for it in clean_items]
+        for fut in futs:
+            try:
+                results.append(fut.result(timeout=5.5))
+            except Exception:
+                pass
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+
+    holding_rows = [r for r in results if r.get("has_position")]
+    tot_cost = sum(int(r.get("cost_basis_krw") or 0) for r in holding_rows)
+    tot_eval = sum(int(r.get("eval_value_krw") or 0) for r in holding_rows)
+    tot_prev = sum(int(r.get("prev_eval_krw") or 0) for r in holding_rows)
+    tot_pnl = tot_eval - tot_cost
+    tot_pnl_pct = round((tot_pnl / tot_cost) * 100.0, 2) if tot_cost > 0 else 0.0
+    tot_today = sum(int(r.get("today_pnl_krw") or 0) for r in holding_rows)
+    tot_today_pct = round((tot_today / tot_prev) * 100.0, 2) if tot_prev > 0 else 0.0
+
+    return {
+        "status": "success",
+        "checked_at": now_kst.strftime("%H:%M:%S"),
+        "items": results,
+        "summary": {
+            "total_count": len(results),
+            "holding_count": len(holding_rows),
+            "total_cost_krw": tot_cost,
+            "total_eval_krw": tot_eval,
+            "total_pnl_krw": tot_pnl,
+            "total_pnl_pct": tot_pnl_pct,
+            "today_pnl_krw": tot_today,
+            "today_pnl_pct": tot_today_pct,
+        },
     }
 
 

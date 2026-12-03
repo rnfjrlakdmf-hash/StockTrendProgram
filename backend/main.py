@@ -930,21 +930,75 @@ def api_admin_hedge_fund_analyze(
     x_admin_key: Optional[str] = Header(None),
     authorization: Optional[str] = Header(None),
     x_ceo_email: Optional[str] = Header(None),
+    x_user_id: Optional[str] = Header(None),
 ):
     ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
     if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
         raise HTTPException(status_code=403, detail="Admin access only")
-    from trading_agents_service import run_trading_agents_council
+    from trading_agents_service import run_trading_agents_council, _resolve_target_symbol
     target = str(payload.get("target") or payload.get("symbol") or "").strip()
     capital_krw = int(payload.get("capital_krw") or 100000)
     force_refresh = bool(payload.get("force_refresh", False))
+    user_avg_price = float(payload.get("user_avg_price") or 0.0)
+    user_quantity = float(payload.get("user_quantity") or 0.0)
+    position_source = str(payload.get("position_source") or "").strip()
+
+    # 프론트에서 평단가/수량을 안 넘겼더라도 DB 관심종목·사령부 보유 포지션에서 자동 매칭!
+    if (user_avg_price <= 0 or user_quantity <= 0) and target:
+        try:
+            clean_sym, _, _ = _resolve_target_symbol(target)
+            if clean_sym:
+                uid = str(payload.get("user_id") or x_user_id or "").strip()
+                if uid and not uid.lower().startswith("guest"):
+                    from db_manager import get_watchlist_holding_for_symbol
+                    db_avg, db_qty, _ = get_watchlist_holding_for_symbol(uid, clean_sym)
+                    if db_avg > 0 and db_qty > 0:
+                        user_avg_price = db_avg
+                        user_quantity = db_qty
+                        position_source = position_source or "WATCHLIST"
+                if user_avg_price <= 0 or user_quantity <= 0:
+                    from auto_trader_service import load_state
+                    st = load_state()
+                    cfg_mode = str((st.get("config") or {}).get("mode") or "AI_PAPER").upper()
+                    for pos in (st.get("positions") or []):
+                        p_sym = str(pos.get("symbol") or "").split(".")[0].upper()
+                        if p_sym == clean_sym.upper():
+                            p_avg = float(pos.get("avg_price") or pos.get("buy_price") or 0.0)
+                            p_qty = float(pos.get("qty") or pos.get("quantity") or 0.0)
+                            if p_avg > 0 and p_qty > 0:
+                                user_avg_price = p_avg
+                                user_quantity = p_qty
+                                position_source = "AUTO_TRADER_REAL" if "REAL" in cfg_mode else "AUTO_TRADER_PAPER"
+                                break
+        except Exception as e:
+            print(f"[HedgeFund] auto holding lookup note: {e}")
+
     return run_trading_agents_council(
         target=target,
         capital_krw=capital_krw,
         force_refresh=force_refresh,
         fast_gate=False,
         source="MANUAL",
+        user_avg_price=user_avg_price,
+        user_quantity=user_quantity,
+        position_source=position_source,
     )
+
+
+@app.post("/api/system/admin/auto-trader/hedge-fund/watchlist-pnl")
+def api_admin_hedge_fund_watchlist_pnl(
+    payload: dict = Body(default={}),
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    """[0원 초고속] 대표님 내 관심종목 전체의 실시간 현재가 · 오늘 하루 손익 · 총 평가손익 병렬 계산"""
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from trading_agents_service import compute_watchlist_live_pnl
+    items = payload.get("items") or []
+    return compute_watchlist_live_pnl(items)
 
 
 @app.get("/api/system/admin/auto-trader/hedge-fund/history")

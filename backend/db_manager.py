@@ -1490,6 +1490,107 @@ def add_watchlist(user_id: str, symbol: str, added_price: float = 0, quantity: f
     finally:
         conn.close()
 
+
+def set_watchlist_holding(user_id: str, symbol: str, avg_price: float, quantity: float):
+    """
+    관심종목의 내 평단가(added_price)와 보유 수량(quantity)을 간편 저장/수정합니다.
+    - 기존 watchlist에 010140 / 010140.KS / 010140.KQ 형태로 이미 들어 있으면 그 원본 키를 우선 업데이트해 중복을 방지합니다.
+    - watchlist_purchases 테이블도 단일 평단가·수량 기준으로 동기화하여 /watchlist 페이지와 100% 일치시킵니다.
+    """
+    conn = get_db_connection()
+    try:
+        u_id = (user_id or "").strip()
+        raw_sym = (symbol or "").strip()
+        if not u_id or not raw_sym:
+            return None
+
+        clean_base = raw_sym.split(".")[0].upper()
+        cursor = conn.cursor()
+        cursor.execute("SELECT symbol FROM watchlist WHERE user_id = ?", (u_id,))
+        existing_syms = [r[0] for r in cursor.fetchall()]
+
+        target_sym = raw_sym
+        for ex in existing_syms:
+            if ex.upper() == raw_sym.upper():
+                target_sym = ex
+                break
+            if ex.split(".")[0].upper() == clean_base:
+                target_sym = ex
+                break
+
+        safe_price = max(0.0, float(avg_price or 0.0))
+        safe_qty = max(0.0, float(quantity or 0.0))
+
+        # 1. watchlist_purchases 동기화
+        cursor.execute(
+            "DELETE FROM watchlist_purchases WHERE user_id = ? AND symbol = ?",
+            (u_id, target_sym),
+        )
+        if safe_price > 0 and safe_qty > 0:
+            cursor.execute(
+                "INSERT INTO watchlist_purchases (user_id, symbol, buy_price, quantity) VALUES (?, ?, ?, ?)",
+                (u_id, target_sym, safe_price, safe_qty),
+            )
+
+        # 2. watchlist 메인 테이블 업데이트 (없으면 신규 추가)
+        cursor.execute(
+            "UPDATE watchlist SET added_price = ?, quantity = ? WHERE user_id = ? AND symbol = ?",
+            (safe_price, safe_qty, u_id, target_sym),
+        )
+        if cursor.rowcount == 0:
+            cursor.execute(
+                "INSERT INTO watchlist (user_id, symbol, added_price, quantity) VALUES (?, ?, ?, ?)",
+                (u_id, target_sym, safe_price, safe_qty),
+            )
+
+        # 3. watchlist_backup 동기화
+        cursor.execute(
+            """
+            INSERT INTO watchlist_backup (user_id, symbol, added_price, quantity, is_deleted, updated_at)
+            VALUES (?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+            ON CONFLICT(user_id, symbol) DO UPDATE SET
+                added_price = ?,
+                quantity = ?,
+                is_deleted = 0,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (u_id, target_sym, safe_price, safe_qty, safe_price, safe_qty),
+        )
+
+        conn.commit()
+        return {"symbol": target_sym, "added_price": safe_price, "quantity": safe_qty}
+    except Exception as e:
+        print(f"Error setting watchlist holding: {e}")
+        return None
+    finally:
+        conn.close()
+
+
+def get_watchlist_holding_for_symbol(user_id: str, symbol: str):
+    """특정 유저의 관심종목에서 해당 심볼(.KS/.KQ 무관)의 (avg_price, quantity, raw_symbol)을 조회합니다."""
+    u_id = (user_id or "").strip()
+    raw_sym = (symbol or "").strip()
+    if not u_id or not raw_sym:
+        return 0.0, 0.0, ""
+    clean_base = raw_sym.split(".")[0].upper()
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT symbol, added_price, quantity FROM watchlist WHERE user_id = ?",
+            (u_id,),
+        )
+        for row in cursor.fetchall():
+            ex_sym = str(row[0] or "")
+            if ex_sym.upper() == raw_sym.upper() or ex_sym.split(".")[0].upper() == clean_base:
+                return float(row[1] or 0.0), float(row[2] or 0.0), ex_sym
+        return 0.0, 0.0, ""
+    except Exception as e:
+        print(f"Error getting watchlist holding for symbol: {e}")
+        return 0.0, 0.0, ""
+    finally:
+        conn.close()
+
 def remove_watchlist(user_id, symbol):
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()

@@ -21,6 +21,10 @@ import {
     HelpCircle,
     X,
     Trophy,
+    Wallet,
+    Pencil,
+    Plus,
+    Save,
 } from 'lucide-react';
 
 interface ChartBar {
@@ -72,6 +76,82 @@ interface NewsScanStats {
     body_scanned_count?: number;
 }
 
+interface UserPositionAnalysis {
+    has_position: boolean;
+    source?: string;
+    source_label?: string;
+    is_us?: boolean;
+    fx_rate?: number;
+    avg_price: number;
+    avg_price_str: string;
+    quantity: number;
+    current_price: number;
+    prev_close: number;
+    day_change_amt: number;
+    cost_basis: number;
+    eval_value: number;
+    total_pnl: number;
+    total_pnl_pct: number;
+    today_pnl: number;
+    today_pnl_pct: number;
+    cost_basis_krw: number;
+    eval_value_krw: number;
+    total_pnl_krw: number;
+    today_pnl_krw: number;
+    to_breakeven_pct?: number;
+    at_target1_pnl_krw?: number;
+    at_target_pnl_krw?: number;
+    at_stop_pnl_krw?: number;
+    holder_action?: string;
+    holder_badge?: string;
+    holder_tone?: 'win' | 'bull' | 'neutral' | 'purple' | 'danger' | string;
+    holder_verdict?: string;
+}
+
+interface WatchlistChipItem {
+    symbol: string;
+    rawSymbol: string;
+    name: string;
+    avgPrice: number;
+    quantity: number;
+}
+
+interface WatchlistPnlItem {
+    symbol: string;
+    raw_symbol: string;
+    name: string;
+    is_us: boolean;
+    fx_rate: number;
+    avg_price: number;
+    quantity: number;
+    has_position: boolean;
+    current_price: number;
+    prev_close: number;
+    day_change_amt: number;
+    change_pct: number;
+    cost_basis: number;
+    eval_value: number;
+    total_pnl: number;
+    total_pnl_pct: number;
+    today_pnl: number;
+    cost_basis_krw: number;
+    eval_value_krw: number;
+    total_pnl_krw: number;
+    today_pnl_krw: number;
+}
+
+interface WatchlistPnlSummary {
+    total_count: number;
+    holding_count: number;
+    total_cost_krw: number;
+    total_eval_krw: number;
+    total_pnl_krw: number;
+    total_pnl_pct: number;
+    today_pnl_krw: number;
+    today_pnl_pct: number;
+    checked_at?: string;
+}
+
 interface HedgeFundResult {
     status: string;
     id: string;
@@ -85,6 +165,8 @@ interface HedgeFundResult {
     market_badge: string;
     tech: {
         price: number;
+        prev_close?: number;
+        day_change_amt?: number;
         change_pct: number;
         ma5: number;
         ma20: number;
@@ -118,6 +200,7 @@ interface HedgeFundResult {
         max_loss_krw: number;
         price_exceeds_budget: boolean;
     };
+    user_position?: UserPositionAnalysis | null;
     analysts: AnalystItem[];
     debate: {
         bull: { name: string; role: string; icon: string; points: string[] };
@@ -187,7 +270,7 @@ interface TradingAgentsFloorWidgetProps {
     adminHeaders: Record<string, string>;
     userId?: string;
     ceoProposals?: { symbol: string; name: string; badge?: string }[];
-    quickCandidates?: { symbol: string; name: string; badge?: string }[];
+    quickCandidates?: { symbol: string; name: string; badge?: string; avgPrice?: number; quantity?: number; positionSource?: string }[];
     initialTarget?: string;
     autoRunInitial?: boolean;
     onDeployed?: () => void;
@@ -197,12 +280,14 @@ function PriceOverlayCandleChart({
     bars,
     plan,
     isUs,
+    userPosition,
 }: {
     bars: ChartBar[];
     plan: HedgeFundResult['trade_plan'];
     isUs: boolean;
+    userPosition?: UserPositionAnalysis | null;
 }) {
-    type GuideTarget = 'target' | 'target1' | 'entry' | 'stop' | 'ma20' | 'ma50' | null;
+    type GuideTarget = 'target' | 'target1' | 'entry' | 'stop' | 'myavg' | 'ma20' | 'ma50' | null;
     const [hoverIdx, setHoverIdx] = useState<number | null>(null);
     const [hoveredTarget, setHoveredTarget] = useState<GuideTarget>(null);
     const [pinnedTarget, setPinnedTarget] = useState<GuideTarget>(null);
@@ -236,6 +321,14 @@ function PriceOverlayCandleChart({
         if (plan.target_price <= plan.current_price * 1.45) {
             allPrices.push(plan.target_price);
         }
+        if (
+            userPosition?.has_position &&
+            userPosition.avg_price > 0 &&
+            userPosition.avg_price >= plan.current_price * 0.55 &&
+            userPosition.avg_price <= plan.current_price * 1.55
+        ) {
+            allPrices.push(userPosition.avg_price);
+        }
 
         const rawMin = Math.min(...allPrices);
         const rawMax = Math.max(...allPrices);
@@ -267,7 +360,7 @@ function PriceOverlayCandleChart({
             .join(' ');
 
         return { W, H, padL, padR, padT, padB, plotW, plotH, minP, maxP, yOf, stepX, candleW, maxVol, avgVol, ma20Pts, ma50Pts };
-    }, [bars, plan]);
+    }, [bars, plan, userPosition?.has_position, userPosition?.avg_price]);
 
     if (!chartData || bars.length === 0) {
         return (
@@ -338,7 +431,7 @@ function PriceOverlayCandleChart({
     })();
 
     const levelLines: {
-        key: 'target' | 'target1' | 'entry' | 'stop';
+        key: 'target' | 'target1' | 'entry' | 'stop' | 'myavg';
         label: string;
         price: number;
         color: string;
@@ -349,9 +442,21 @@ function PriceOverlayCandleChart({
         { key: 'target1', label: `🎯 1차익절`, price: plan.target_1_price, color: '#34d399', dash: '4 3', bg: '#064e3b' },
         { key: 'entry', label: `🟢 진입가`, price: plan.entry_price, color: '#38bdf8', dash: '', bg: '#0c4a6e' },
         { key: 'stop', label: `🛡️ 손절선`, price: plan.stop_loss_price, color: '#fb7185', dash: '4 3', bg: '#881337' },
+        ...(userPosition?.has_position && userPosition.avg_price > 0
+            ? [{ key: 'myavg' as const, label: `📍 내평단`, price: userPosition.avg_price, color: '#e879f9', dash: '6 2', bg: '#581c87' }]
+            : []),
     ];
 
     const liveCallout = (() => {
+        if (activeTarget === 'myavg' && userPosition?.has_position) {
+            const pnlSign = userPosition.total_pnl_krw >= 0 ? '+' : '';
+            const daySign = userPosition.today_pnl_krw >= 0 ? '+' : '';
+            return {
+                titleClass: 'text-fuchsia-300',
+                title: `📍 보라 핑크선 · 대표님 내 평단가 (${userPosition.avg_price_str} · ${userPosition.quantity}주 보유)`,
+                body: `현재가(${fmt(plan.current_price)}) 기준 총 손익 ${pnlSign}${userPosition.total_pnl_krw.toLocaleString()}원(${userPosition.total_pnl_pct >= 0 ? '+' : ''}${userPosition.total_pnl_pct}%) · 오늘 하루 ${daySign}${userPosition.today_pnl_krw.toLocaleString()}원`,
+            };
+        }
         if (activeTarget === 'target') {
             return {
                 titleClass: 'text-amber-300',
@@ -753,6 +858,16 @@ function PriceOverlayCandleChart({
                         { key: 'target1' as const, cls: 'text-emerald-300', activeBg: 'bg-emerald-500/20 border-emerald-400/50', text: `━ 🎯 1차 ${plan.target_1_str} (+${plan.tp1_pct}%)` },
                         { key: 'entry' as const, cls: 'text-sky-300', activeBg: 'bg-sky-500/20 border-sky-400/50', text: `━ 🟢 진입 ${plan.entry_str}` },
                         { key: 'stop' as const, cls: 'text-rose-300', activeBg: 'bg-rose-500/20 border-rose-400/50', text: `━ 🛡️ 손절 ${plan.stop_loss_str} (${plan.sl_pct}%)` },
+                        ...(userPosition?.has_position && userPosition.avg_price > 0
+                            ? [
+                                  {
+                                      key: 'myavg' as const,
+                                      cls: 'text-fuchsia-300',
+                                      activeBg: 'bg-fuchsia-500/25 border-fuchsia-400/55',
+                                      text: `━ 📍 내평단 ${userPosition.avg_price_str} (${userPosition.total_pnl_pct >= 0 ? '+' : ''}${userPosition.total_pnl_pct}%)`,
+                                  },
+                              ]
+                            : []),
                     ].map((item) => {
                         const isAct = activeTarget === item.key;
                         return (
@@ -847,7 +962,21 @@ export default function TradingAgentsFloorWidget({
     const [gateLogs, setGateLogs] = useState<GateLogItem[]>([]);
     const [historyList, setHistoryList] = useState<HedgeFundResult[]>([]);
 
-    const [watchlistChips, setWatchlistChips] = useState<{ symbol: string; name: string }[]>([]);
+    const [watchlistChips, setWatchlistChips] = useState<WatchlistChipItem[]>([]);
+    const [watchlistPnlMap, setWatchlistPnlMap] = useState<Record<string, WatchlistPnlItem>>({});
+    const [watchlistPnlSummary, setWatchlistPnlSummary] = useState<WatchlistPnlSummary | null>(null);
+    const [watchlistPnlLoading, setWatchlistPnlLoading] = useState<boolean>(false);
+    const [holdingBoardCollapsed, setHoldingBoardCollapsed] = useState<boolean>(false);
+    const [editingHolding, setEditingHolding] = useState<{
+        symbol: string;
+        rawSymbol: string;
+        name: string;
+        isUs?: boolean;
+    } | null>(null);
+    const [editAvgInput, setEditAvgInput] = useState<string>('');
+    const [editQtyInput, setEditQtyInput] = useState<string>('');
+    const [savingHolding, setSavingHolding] = useState<boolean>(false);
+    const [holdingFeedback, setHoldingFeedback] = useState<string>('');
     const [deployingMode, setDeployingMode] = useState<'' | 'PAPER' | 'REAL'>('');
     const [deployMsg, setDeployMsg] = useState<string>('');
 
@@ -938,27 +1067,89 @@ export default function TradingAgentsFloorWidget({
         }
     }, [adminHeaders]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // 내 관심종목 칩 로드
+    // 💼 내 관심종목 전체 실시간 손익(오늘 손익 · 누적 손익) 0원 병렬 계산
+    const fetchWatchlistPnl = useCallback(
+        async (chips: WatchlistChipItem[]) => {
+            if (!chips || chips.length === 0) {
+                setWatchlistPnlMap({});
+                setWatchlistPnlSummary(null);
+                return;
+            }
+            setWatchlistPnlLoading(true);
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/watchlist-pnl`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...adminHeaders },
+                    body: JSON.stringify({
+                        items: chips.map((c) => ({
+                            symbol: c.symbol,
+                            raw_symbol: c.rawSymbol,
+                            name: c.name,
+                            avg_price: c.avgPrice,
+                            quantity: c.quantity,
+                        })),
+                    }),
+                    cache: 'no-store',
+                });
+                if (res.ok) {
+                    const json = await res.json();
+                    if (json?.status === 'success' && Array.isArray(json.items)) {
+                        const map: Record<string, WatchlistPnlItem> = {};
+                        json.items.forEach((it: WatchlistPnlItem) => {
+                            if (it?.symbol) map[it.symbol.toUpperCase()] = it;
+                        });
+                        setWatchlistPnlMap(map);
+                        if (json.summary) {
+                            setWatchlistPnlSummary({
+                                ...json.summary,
+                                checked_at: json.checked_at,
+                            });
+                        }
+                    }
+                }
+            } catch {
+                // ignore
+            } finally {
+                setWatchlistPnlLoading(false);
+            }
+        },
+        [adminHeaders]
+    );
+
+    // 내 관심종목 칩(평단가·보유주수 포함!) 로드
     useEffect(() => {
         loadHistoryAndGate();
+        const parseChips = (arr: any[]): WatchlistChipItem[] =>
+            arr.slice(0, 12).map((it: any) => {
+                const rawSym = String(it?.symbol || it?.code || it || '').trim();
+                const cleanSym = rawSym.replace(/\.(KS|KQ)$/i, '').toUpperCase();
+                return {
+                    symbol: cleanSym,
+                    rawSymbol: rawSym || cleanSym,
+                    name: String(it?.name || cleanSym),
+                    avgPrice: Number(it?.added_price ?? it?.avg_price ?? it?.buy_price ?? 0) || 0,
+                    quantity: Number(it?.quantity ?? it?.qty ?? 0) || 0,
+                };
+            }).filter((x) => !!x.symbol);
+
         const loadWatch = async () => {
+            let localChips: WatchlistChipItem[] = [];
             try {
                 const cached = localStorage.getItem('cached_watchlist');
                 if (cached) {
                     const arr = JSON.parse(cached);
                     if (Array.isArray(arr) && arr.length > 0) {
-                        setWatchlistChips(
-                            arr.slice(0, 10).map((it: any) => ({
-                                symbol: String(it?.symbol || it?.code || it || '').replace(/\.(KS|KQ)$/i, ''),
-                                name: String(it?.name || it?.symbol || it || ''),
-                            }))
-                        );
+                        localChips = parseChips(arr);
+                        setWatchlistChips(localChips);
                     }
                 }
             } catch {
                 // ignore
             }
-            if (!userId) return;
+            if (!userId) {
+                if (localChips.length > 0) fetchWatchlistPnl(localChips);
+                return;
+            }
             try {
                 const res = await fetch(`${API_BASE_URL}/api/watchlist`, {
                     headers: { 'X-User-ID': userId },
@@ -966,21 +1157,237 @@ export default function TradingAgentsFloorWidget({
                 });
                 if (res.ok) {
                     const json = await res.json();
-                    if (json?.status === 'success' && Array.isArray(json.data) && json.data.length > 0) {
-                        setWatchlistChips(
-                            json.data.slice(0, 10).map((it: any) => ({
-                                symbol: String(it?.symbol || it || '').replace(/\.(KS|KQ)$/i, ''),
-                                name: String(it?.name || it?.symbol || it || ''),
-                            }))
-                        );
+                    if (json?.status === 'success' && Array.isArray(json.data)) {
+                        const freshChips = parseChips(json.data);
+                        setWatchlistChips(freshChips);
+                        try {
+                            localStorage.setItem('cached_watchlist', JSON.stringify(json.data));
+                        } catch {
+                            // ignore
+                        }
+                        if (freshChips.length > 0) {
+                            fetchWatchlistPnl(freshChips);
+                        }
+                        return;
                     }
                 }
             } catch {
                 // ignore
             }
+            if (localChips.length > 0) {
+                fetchWatchlistPnl(localChips);
+            }
         };
         loadWatch();
-    }, [userId, loadHistoryAndGate]);
+    }, [userId, loadHistoryAndGate, fetchWatchlistPnl]);
+
+    // 대상 문자열에서 보유 평단가·수량 자동 매칭 (관심종목 우선 -> 사령부 보유 종목 fallback)
+    const resolveHoldingForTarget = useCallback(
+        (targetText: string): { avgPrice: number; quantity: number; source: string } => {
+            const raw = (targetText || '').trim();
+            if (!raw) return { avgPrice: 0, quantity: 0, source: '' };
+            const mParen = raw.match(/\(([0-9A-Za-z.\-]+)\)/);
+            const codeKey = (mParen ? mParen[1] : raw).replace(/\.(KS|KQ)$/i, '').trim().toUpperCase();
+            const nameKey = raw.replace(/\([^)]*\)/g, '').trim().toUpperCase();
+
+            const wHit = watchlistChips.find(
+                (w) =>
+                    w.symbol.toUpperCase() === codeKey ||
+                    w.name.toUpperCase() === nameKey ||
+                    w.name.toUpperCase() === raw.toUpperCase()
+            );
+            if (wHit && wHit.avgPrice > 0 && wHit.quantity > 0) {
+                return { avgPrice: wHit.avgPrice, quantity: wHit.quantity, source: 'WATCHLIST' };
+            }
+
+            const qHit = quickCandidates.find(
+                (c) =>
+                    c.symbol.replace(/\.(KS|KQ)$/i, '').toUpperCase() === codeKey ||
+                    c.name.toUpperCase() === nameKey ||
+                    c.name.toUpperCase() === raw.toUpperCase()
+            );
+            if (qHit && (qHit.avgPrice || 0) > 0 && (qHit.quantity || 0) > 0) {
+                return {
+                    avgPrice: Number(qHit.avgPrice || 0),
+                    quantity: Number(qHit.quantity || 0),
+                    source: qHit.positionSource || 'AUTO_TRADER_PAPER',
+                };
+            }
+            return { avgPrice: 0, quantity: 0, source: '' };
+        },
+        [watchlistChips, quickCandidates]
+    );
+
+    // ✏️ 평단가·보유 주수 인라인 편집기 열기
+    const openHoldingEditor = (item: { symbol: string; rawSymbol?: string; name: string; avgPrice?: number; quantity?: number; isUs?: boolean }) => {
+        const cleanSym = item.symbol.replace(/\.(KS|KQ)$/i, '').toUpperCase();
+        const existing = watchlistChips.find((w) => w.symbol.toUpperCase() === cleanSym);
+        const curAvg = item.avgPrice ?? existing?.avgPrice ?? 0;
+        const curQty = item.quantity ?? existing?.quantity ?? 0;
+        setEditingHolding({
+            symbol: cleanSym,
+            rawSymbol: item.rawSymbol || existing?.rawSymbol || cleanSym,
+            name: item.name || existing?.name || cleanSym,
+            isUs: item.isUs ?? !/^\d{6}$/.test(cleanSym),
+        });
+        setEditAvgInput(curAvg > 0 ? String(curAvg) : '');
+        setEditQtyInput(curQty > 0 ? String(curQty) : '');
+        setHoldingFeedback('');
+    };
+
+    // 💾 평단가·보유 주수 DB 저장 (/watchlist 100% 동기화) + 즉시 손익 재계산 (+ 선택 시 13인 보유자 재분석!)
+    const handleSaveHolding = async (andAnalyze = false) => {
+        if (!editingHolding) return;
+        const avgNum = Number(String(editAvgInput || '0').replace(/,/g, '').trim());
+        const qtyNum = Number(String(editQtyInput || '0').replace(/,/g, '').trim());
+        if (Number.isNaN(avgNum) || Number.isNaN(qtyNum) || avgNum < 0 || qtyNum < 0) {
+            setHoldingFeedback('⚠️ 평단가와 보유 주수는 0 이상의 숫자로 입력해 주세요.');
+            return;
+        }
+        if ((avgNum > 0 && qtyNum <= 0) || (qtyNum > 0 && avgNum <= 0)) {
+            setHoldingFeedback('⚠️ 매수가(평단가)와 보유 주수를 둘 다 입력해 주세요. (보유 해제 시 둘 다 0 입력)');
+            return;
+        }
+
+        setSavingHolding(true);
+        setHoldingFeedback('');
+        try {
+            let savedSym = editingHolding.rawSymbol || editingHolding.symbol;
+            if (userId) {
+                const res = await fetch(`${API_BASE_URL}/api/watchlist/holding`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-User-ID': userId },
+                    body: JSON.stringify({
+                        symbol: savedSym,
+                        avg_price: avgNum,
+                        quantity: qtyNum,
+                    }),
+                });
+                const json = await res.json();
+                if (!res.ok || json?.status !== 'success') {
+                    setHoldingFeedback(`⚠️ 저장 실패: ${json?.message || '다시 시도해 주세요.'}`);
+                    return;
+                }
+                if (json?.data?.symbol) savedSym = String(json.data.symbol);
+            }
+
+            // 로컬 watchlistChips + localStorage 즉시 동기화
+            const exists = watchlistChips.some((w) => w.symbol.toUpperCase() === editingHolding.symbol.toUpperCase());
+            const nextChips: WatchlistChipItem[] = exists
+                ? watchlistChips.map((w) =>
+                      w.symbol.toUpperCase() === editingHolding.symbol.toUpperCase()
+                          ? { ...w, rawSymbol: savedSym, avgPrice: avgNum, quantity: qtyNum }
+                          : w
+                  )
+                : [
+                      {
+                          symbol: editingHolding.symbol,
+                          rawSymbol: savedSym,
+                          name: editingHolding.name,
+                          avgPrice: avgNum,
+                          quantity: qtyNum,
+                      },
+                      ...watchlistChips,
+                  ];
+            setWatchlistChips(nextChips);
+            try {
+                localStorage.setItem(
+                    'cached_watchlist',
+                    JSON.stringify(
+                        nextChips.map((c) => ({
+                            symbol: c.rawSymbol,
+                            name: c.name,
+                            added_price: c.avgPrice,
+                            quantity: c.quantity,
+                        }))
+                    )
+                );
+            } catch {
+                // ignore
+            }
+
+            // 0원 실시간 손익 보드 즉시 재계산
+            fetchWatchlistPnl(nextChips);
+
+            const targetLabel = `${editingHolding.name} (${editingHolding.symbol})`;
+            const isClearing = avgNum === 0 || qtyNum === 0;
+            setHoldingFeedback(
+                isClearing
+                    ? `✅ [${editingHolding.name}] 보유 기록을 초기화했습니다.`
+                    : `✅ [${editingHolding.name}] 평단가 ${editingHolding.isUs ? `$${avgNum.toLocaleString()}` : `${Math.round(avgNum).toLocaleString()}원`} · ${qtyNum}주 저장 완료! (관심종목 DB 자동 동기화)`
+            );
+            setEditingHolding(null);
+
+            if (andAnalyze && !isClearing) {
+                runAnalysis(targetLabel, true, {
+                    avgPrice: avgNum,
+                    quantity: qtyNum,
+                    source: 'WATCHLIST',
+                });
+            } else if (result && result.symbol.toUpperCase() === editingHolding.symbol.toUpperCase()) {
+                if (isClearing) {
+                    setResult((prev) => (prev ? { ...prev, user_position: null } : prev));
+                } else {
+                    setResult((prev) => {
+                        if (!prev) return prev;
+                        const curr = Number(prev.tech?.price || prev.trade_plan?.current_price || 0);
+                        if (curr <= 0) return prev;
+                        const chgPct = Number(prev.tech?.change_pct || 0);
+                        const pc =
+                            Number(prev.tech?.prev_close || 0) ||
+                            (100 + chgPct > 0 ? curr / (1 + chgPct / 100) : curr);
+                        const dayDiff =
+                            typeof prev.tech?.day_change_amt === 'number' ? prev.tech.day_change_amt : curr - pc;
+                        const fx = prev.is_us ? 1350 : 1;
+                        const cost = avgNum * qtyNum;
+                        const ev = curr * qtyNum;
+                        const totPnl = ev - cost;
+                        const totPct = cost > 0 ? Number(((totPnl / cost) * 100).toFixed(2)) : 0;
+                        const dayPnl = dayDiff * qtyNum;
+                        return {
+                            ...prev,
+                            user_position: {
+                                has_position: true,
+                                source: 'WATCHLIST',
+                                source_label: '내 관심종목 보유',
+                                is_us: prev.is_us,
+                                fx_rate: fx,
+                                avg_price: avgNum,
+                                avg_price_str: prev.is_us
+                                    ? `$${avgNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                    : `${Math.round(avgNum).toLocaleString()}원`,
+                                quantity: qtyNum,
+                                current_price: curr,
+                                prev_close: pc,
+                                day_change_amt: dayDiff,
+                                cost_basis: cost,
+                                eval_value: ev,
+                                total_pnl: totPnl,
+                                total_pnl_pct: totPct,
+                                today_pnl: dayPnl,
+                                today_pnl_pct: chgPct,
+                                cost_basis_krw: Math.round(cost * fx),
+                                eval_value_krw: Math.round(ev * fx),
+                                total_pnl_krw: Math.round(totPnl * fx),
+                                today_pnl_krw: Math.round(dayPnl * fx),
+                                to_breakeven_pct: avgNum > curr ? Number((((avgNum - curr) / curr) * 100).toFixed(2)) : 0,
+                                at_target1_pnl_krw: Math.round((prev.trade_plan.target_1_price - avgNum) * qtyNum * fx),
+                                at_target_pnl_krw: Math.round((prev.trade_plan.target_price - avgNum) * qtyNum * fx),
+                                at_stop_pnl_krw: Math.round((prev.trade_plan.stop_loss_price - avgNum) * qtyNum * fx),
+                                holder_badge: totPct >= 2 ? '📈 수익 구간 · 실시간 반영' : totPct >= -3.5 ? '⚖️ 본전권 · 실시간 반영' : '🛡️ 손실 구간 · 13인 재분석 권장',
+                                holder_tone: totPct >= 2 ? 'bull' : totPct >= -3.5 ? 'neutral' : 'danger',
+                                holder_verdict: '방금 입력하신 평단가·수량으로 손익과 차트 평단가선을 즉시 반영했습니다. 상단 [지금 즉시 재회의]를 누르시면 13인 AI가 이 평단가 기준으로 맞춤 처방을 작성합니다!',
+                            },
+                        };
+                    });
+                }
+            }
+        } catch (err: any) {
+            setHoldingFeedback(`⚠️ 저장 오류: ${err?.message || '네트워크 확인 필요'}`);
+        } finally {
+            setSavingHolding(false);
+        }
+    };
 
     // 국내·미국 전 종목 자동완성 검색
     useEffect(() => {
@@ -1011,8 +1418,12 @@ export default function TradingAgentsFloorWidget({
         return () => clearTimeout(timer);
     }, [query]);
 
-    // 13인 헤지펀드 분석 실행
-    const runAnalysis = async (targetOverride?: string, forceRefresh = false) => {
+    // 13인 헤지펀드 분석 실행 (보유 평단가·주수가 있으면 자동으로 보유자 맞춤 손익·전략까지 동시 분석!)
+    const runAnalysis = async (
+        targetOverride?: string,
+        forceRefresh = false,
+        holdingOverride?: { avgPrice: number; quantity: number; source?: string }
+    ) => {
         const target = (targetOverride ?? query).trim();
         if (!target) {
             setErrorMsg('분석할 종목명 또는 코드(예: 삼성중공업, 파라다이스, NVDA)를 입력하거나 아래 칩을 눌러주세요.');
@@ -1025,18 +1436,26 @@ export default function TradingAgentsFloorWidget({
         setPostFinishStage(0);
         setLoadingStage(1);
 
+        const resolvedHold = holdingOverride ?? resolveHoldingForTarget(target);
+
         const t1 = setTimeout(() => setLoadingStage(2), 1100);
         const t2 = setTimeout(() => setLoadingStage(3), 2300);
         const t3 = setTimeout(() => setLoadingStage(4), 3400);
 
         try {
+            const headers: Record<string, string> = { 'Content-Type': 'application/json', ...adminHeaders };
+            if (userId) headers['X-User-ID'] = userId;
             const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/analyze`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...adminHeaders },
+                headers,
                 body: JSON.stringify({
                     target,
                     capital_krw: capitalKrw,
                     force_refresh: forceRefresh,
+                    user_id: userId || '',
+                    user_avg_price: resolvedHold.avgPrice || 0,
+                    user_quantity: resolvedHold.quantity || 0,
+                    position_source: resolvedHold.source || '',
                 }),
                 cache: 'no-store',
             });
@@ -1112,6 +1531,8 @@ export default function TradingAgentsFloorWidget({
 
                 const newPrice = Number(json.price || 0);
                 const newChg = typeof json.change_pct === 'number' ? json.change_pct : cur.tech.change_pct;
+                const newPrevClose = Number(json.prev_close || 0);
+                const newDayAmt = typeof json.day_change_amt === 'number' ? json.day_change_amt : null;
                 const movePct = Number(json.move_from_analysis_pct || 0);
                 const checkedAt = String(json.checked_at || '');
 
@@ -1130,17 +1551,50 @@ export default function TradingAgentsFloorWidget({
                                       : b
                               )
                             : prev.chart_bars;
+
+                        let nextUserPos = prev.user_position;
+                        if (prev.user_position?.has_position && prev.user_position.avg_price > 0 && prev.user_position.quantity > 0) {
+                            const up = prev.user_position;
+                            const fx = Number(up.fx_rate || (prev.is_us ? 1350 : 1));
+                            const qty = up.quantity;
+                            const avgP = up.avg_price;
+                            const pc = newPrevClose > 0 ? newPrevClose : up.prev_close || newPrice;
+                            const dayDiff = newDayAmt !== null ? newDayAmt : newPrice - pc;
+                            const costBasis = avgP * qty;
+                            const evalVal = newPrice * qty;
+                            const totPnl = evalVal - costBasis;
+                            const totPnlPct = costBasis > 0 ? Number(((totPnl / costBasis) * 100).toFixed(2)) : 0;
+                            const dayPnl = dayDiff * qty;
+                            nextUserPos = {
+                                ...up,
+                                current_price: newPrice,
+                                prev_close: pc,
+                                day_change_amt: dayDiff,
+                                eval_value: evalVal,
+                                total_pnl: totPnl,
+                                total_pnl_pct: totPnlPct,
+                                today_pnl: dayPnl,
+                                today_pnl_pct: newChg,
+                                eval_value_krw: Math.round(evalVal * fx),
+                                total_pnl_krw: Math.round(totPnl * fx),
+                                today_pnl_krw: Math.round(dayPnl * fx),
+                            };
+                        }
+
                         return {
                             ...prev,
                             tech: {
                                 ...prev.tech,
                                 price: newPrice,
+                                prev_close: newPrevClose > 0 ? newPrevClose : prev.tech.prev_close,
+                                day_change_amt: newDayAmt !== null ? newDayAmt : prev.tech.day_change_amt,
                                 change_pct: newChg,
                             },
                             trade_plan: {
                                 ...prev.trade_plan,
                                 current_price: newPrice,
                             },
+                            user_position: nextUserPos,
                             chart_bars: nextBars,
                         };
                     });
@@ -1601,17 +2055,38 @@ export default function TradingAgentsFloorWidget({
                     {watchlistChips.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-[10.5px] font-black text-amber-300 shrink-0">⭐ 내 관심종목:</span>
-                            {watchlistChips.map((w, idx) => (
-                                <button
-                                    key={`w-${w.symbol}-${idx}`}
-                                    type="button"
-                                    disabled={loading}
-                                    onClick={() => runAnalysis(`${w.name} (${w.symbol})`)}
-                                    className="px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[11px] font-bold cursor-pointer transition-colors"
-                                >
-                                    {w.name}
-                                </button>
-                            ))}
+                            {watchlistChips.map((w, idx) => {
+                                const pnl = watchlistPnlMap[w.symbol.toUpperCase()];
+                                const hasHold = w.avgPrice > 0 && w.quantity > 0;
+                                return (
+                                    <button
+                                        key={`w-${w.symbol}-${idx}`}
+                                        type="button"
+                                        disabled={loading}
+                                        onClick={() =>
+                                            runAnalysis(`${w.name} (${w.symbol})`, false, hasHold ? { avgPrice: w.avgPrice, quantity: w.quantity, source: 'WATCHLIST' } : undefined)
+                                        }
+                                        className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors inline-flex items-center gap-1 ${
+                                            hasHold
+                                                ? 'bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border-fuchsia-400/45 text-fuchsia-100'
+                                                : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/35 text-amber-200'
+                                        }`}
+                                        title={hasHold ? `내 평단가 ${w.avgPrice.toLocaleString()} · ${w.quantity}주 보유 중 (클릭 시 13인 보유자 정밀분석)` : '클릭 시 13인 정밀분석 (아래 보드에서 내 매수가·주수 입력 가능)'}
+                                    >
+                                        <span>{w.name}</span>
+                                        {hasHold && (
+                                            <span className="text-[10px] font-mono opacity-90">
+                                                · {w.quantity}주
+                                                {pnl?.has_position && (
+                                                    <span className={pnl.total_pnl_krw >= 0 ? 'text-emerald-300 ml-1' : 'text-rose-300 ml-1'}>
+                                                        {pnl.total_pnl_pct >= 0 ? '+' : ''}{pnl.total_pnl_pct}%
+                                                    </span>
+                                                )}
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })}
                         </div>
                     )}
 
@@ -1654,6 +2129,200 @@ export default function TradingAgentsFloorWidget({
             {errorMsg && (
                 <div className="rounded-xl bg-rose-950/50 border border-rose-500/45 px-3.5 py-2.5 text-xs font-bold text-rose-200">
                     ⚠️ {errorMsg}
+                </div>
+            )}
+
+            {/* 💼 내 관심종목 실시간 보유 손익 보드 & 평단가·주수 즉시 관리 (0원 실시간 계산 + 관심종목 DB 100% 동기화) */}
+            {watchlistChips.length > 0 && (
+                <div className="rounded-2xl bg-gradient-to-br from-fuchsia-950/25 via-slate-950/90 to-slate-950 border border-fuchsia-400/35 p-3.5 sm:p-4 space-y-3 shadow-xl">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-gradient-to-r from-fuchsia-400 to-pink-300 text-slate-950 font-black text-xs shadow-sm">
+                                <Wallet className="w-3.5 h-3.5" />
+                                <span>내 관심종목 실시간 손익 · 평단가 관리</span>
+                            </span>
+                            {watchlistPnlSummary && watchlistPnlSummary.holding_count > 0 ? (
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono font-bold">
+                                    <span className="px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-zinc-200">
+                                        보유 <strong className="text-white">{watchlistPnlSummary.holding_count}</strong>/{watchlistPnlSummary.total_count}종목
+                                    </span>
+                                    <span className={`px-2 py-0.5 rounded-lg border ${
+                                        watchlistPnlSummary.today_pnl_krw >= 0
+                                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                                            : 'bg-rose-500/15 border-rose-400/40 text-rose-300'
+                                    }`}>
+                                        오늘 {watchlistPnlSummary.today_pnl_krw >= 0 ? '+' : ''}{watchlistPnlSummary.today_pnl_krw.toLocaleString()}원 ({watchlistPnlSummary.today_pnl_pct >= 0 ? '+' : ''}{watchlistPnlSummary.today_pnl_pct}%)
+                                    </span>
+                                    <span className={`px-2 py-0.5 rounded-lg border ${
+                                        watchlistPnlSummary.total_pnl_krw >= 0
+                                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                            : 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                                    }`}>
+                                        총 손익 {watchlistPnlSummary.total_pnl_krw >= 0 ? '+' : ''}{watchlistPnlSummary.total_pnl_krw.toLocaleString()}원 ({watchlistPnlSummary.total_pnl_pct >= 0 ? '+' : ''}{watchlistPnlSummary.total_pnl_pct}%)
+                                    </span>
+                                    {watchlistPnlSummary.checked_at && (
+                                        <span className="text-[10px] text-zinc-400">({watchlistPnlSummary.checked_at} · 0원)</span>
+                                    )}
+                                </div>
+                            ) : (
+                                <span className="text-[11px] font-semibold text-zinc-300">
+                                    각 종목의 <strong className="text-fuchsia-300">매수가(평단가) · 보유 주수</strong>를 적어두시면 오늘 손익·누적 손익·13인 보유자 맞춤 처방이 자동으로 열립니다!
+                                </span>
+                            )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                                type="button"
+                                disabled={watchlistPnlLoading}
+                                onClick={() => fetchWatchlistPnl(watchlistChips)}
+                                className="px-2.5 py-1 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/40 text-fuchsia-200 font-black text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                                <RefreshCw className={`w-3 h-3 ${watchlistPnlLoading ? 'animate-spin' : ''}`} />
+                                <span>{watchlistPnlLoading ? '계산 중…' : '손익 갱신'}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setHoldingBoardCollapsed((p) => !p)}
+                                className="px-2.5 py-1 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 font-bold text-[11px] cursor-pointer"
+                            >
+                                {holdingBoardCollapsed ? '▼ 펼치기' : '▲ 접기'}
+                            </button>
+                        </div>
+                    </div>
+
+                    {holdingFeedback && (
+                        <div className="rounded-xl bg-emerald-950/50 border border-emerald-400/40 px-3 py-2 text-xs font-bold text-emerald-200 flex items-center justify-between gap-2">
+                            <span>{holdingFeedback}</span>
+                            <button
+                                type="button"
+                                onClick={() => setHoldingFeedback('')}
+                                className="text-zinc-400 hover:text-white cursor-pointer"
+                            >
+                                <X className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    )}
+
+                    {!holdingBoardCollapsed && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                            {watchlistChips.map((w, idx) => {
+                                const pnl = watchlistPnlMap[w.symbol.toUpperCase()];
+                                const isUsItem = pnl?.is_us ?? !/^\d{6}$/.test(w.symbol);
+                                const hasHold = w.avgPrice > 0 && w.quantity > 0;
+                                const fmtP = (v: number) =>
+                                    isUsItem
+                                        ? `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                        : `${Math.round(v).toLocaleString()}원`;
+                                const isCurrent = result?.symbol?.toUpperCase() === w.symbol.toUpperCase();
+                                return (
+                                    <div
+                                        key={`hold-${w.symbol}-${idx}`}
+                                        className={`rounded-xl border p-3 flex flex-col justify-between gap-2 transition-all ${
+                                            hasHold
+                                                ? 'bg-black/55 border-fuchsia-400/35'
+                                                : 'bg-black/35 border-white/10'
+                                        } ${isCurrent ? 'ring-1 ring-cyan-400/60' : ''}`}
+                                    >
+                                        <div className="space-y-1.5">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                    <span className="text-sm font-black text-white truncate">{w.name}</span>
+                                                    <span className="font-mono text-[10px] text-zinc-400 shrink-0">{w.symbol}</span>
+                                                </div>
+                                                {pnl && pnl.current_price > 0 ? (
+                                                    <span className={`font-mono text-xs font-black shrink-0 ${pnl.change_pct >= 0 ? 'text-rose-300' : 'text-sky-300'}`}>
+                                                        {fmtP(pnl.current_price)} ({pnl.change_pct >= 0 ? '+' : ''}{pnl.change_pct}%)
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-[10.5px] text-zinc-500 font-mono">시세 확인 중…</span>
+                                                )}
+                                            </div>
+
+                                            {hasHold ? (
+                                                <div className="space-y-1.5">
+                                                    <div className="text-[11px] text-zinc-300 font-mono flex items-center justify-between gap-1">
+                                                        <span>
+                                                            평단 <strong className="text-fuchsia-200">{fmtP(w.avgPrice)}</strong> × <strong className="text-white">{w.quantity}주</strong>
+                                                        </span>
+                                                        {pnl?.has_position && (
+                                                            <span className="text-[10.5px] text-zinc-400">
+                                                                평가 {pnl.eval_value_krw.toLocaleString()}원
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {pnl?.has_position ? (
+                                                        <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                                                            <div className={`rounded-lg px-2 py-1 border ${
+                                                                pnl.today_pnl_krw >= 0
+                                                                    ? 'bg-emerald-950/35 border-emerald-500/30 text-emerald-300'
+                                                                    : 'bg-rose-950/35 border-rose-500/30 text-rose-300'
+                                                            }`}>
+                                                                <div className="text-[9.5px] text-zinc-400">오늘 하루 손익</div>
+                                                                <div className="font-black truncate">
+                                                                    {pnl.today_pnl_krw >= 0 ? '+' : ''}{pnl.today_pnl_krw.toLocaleString()}원
+                                                                </div>
+                                                            </div>
+                                                            <div className={`rounded-lg px-2 py-1 border ${
+                                                                pnl.total_pnl_krw >= 0
+                                                                    ? 'bg-emerald-950/45 border-emerald-400/40 text-emerald-200'
+                                                                    : 'bg-rose-950/45 border-rose-400/40 text-rose-200'
+                                                            }`}>
+                                                                <div className="text-[9.5px] text-zinc-400">총 누적 손익</div>
+                                                                <div className="font-black truncate">
+                                                                    {pnl.total_pnl_krw >= 0 ? '+' : ''}{pnl.total_pnl_krw.toLocaleString()}원 ({pnl.total_pnl_pct >= 0 ? '+' : ''}{pnl.total_pnl_pct}%)
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="text-[11px] text-zinc-400">실시간 손익 계산 중…</div>
+                                                    )}
+                                                </div>
+                                            ) : (
+                                                <div className="rounded-lg bg-white/[0.03] border border-dashed border-white/15 px-2.5 py-2 text-[11px] text-zinc-400 break-keep">
+                                                    아직 <strong className="text-zinc-200">얼마에 몇 주 샀는지</strong> 기록이 없습니다. 입력하시면 오늘 손익과 13인 보유자 맞춤 전략이 열립니다!
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    openHoldingEditor({
+                                                        symbol: w.symbol,
+                                                        rawSymbol: w.rawSymbol,
+                                                        name: w.name,
+                                                        avgPrice: w.avgPrice,
+                                                        quantity: w.quantity,
+                                                        isUs: isUsItem,
+                                                    })
+                                                }
+                                                className="py-1.5 px-2 rounded-lg bg-white/5 hover:bg-white/15 border border-white/15 text-zinc-200 font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer"
+                                            >
+                                                {hasHold ? <Pencil className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                                                <span>{hasHold ? '평단·주수 수정' : '매수가·주수 입력'}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={loading}
+                                                onClick={() =>
+                                                    runAnalysis(
+                                                        `${w.name} (${w.symbol})`,
+                                                        false,
+                                                        hasHold ? { avgPrice: w.avgPrice, quantity: w.quantity, source: 'WATCHLIST' } : undefined
+                                                    )
+                                                }
+                                                className="py-1.5 px-2 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/50 text-indigo-100 font-black text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                                            >
+                                                <span>{hasHold ? '🏛️ 13인 보유분석' : '🏛️ 13인 정밀분석'}</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -2012,6 +2681,17 @@ export default function TradingAgentsFloorWidget({
                 consoleLogs={(() => {
                     if (!result) return [] as OfficeConsoleLog[];
                     const logs: OfficeConsoleLog[] = [...liveActivityLogs];
+                    if (result.user_position?.has_position) {
+                        const up = result.user_position;
+                        const pnlSign = up.total_pnl_krw >= 0 ? '+' : '';
+                        const daySign = up.today_pnl_krw >= 0 ? '+' : '';
+                        logs.push({
+                            category: 'all',
+                            title: `💼 내 보유 손익 (${up.avg_price_str} × ${up.quantity}주 · 총 ${pnlSign}${up.total_pnl_krw.toLocaleString()}원 / 오늘 ${daySign}${up.today_pnl_krw.toLocaleString()}원)`,
+                            body: up.holder_verdict || up.holder_badge || '',
+                            tone: up.total_pnl_krw >= 0 ? 'bull' : 'gold',
+                        });
+                    }
                     logs.push({
                         category: 'all',
                         title: `최종 판정: ${result.pm.decision_badge} (${result.pm.confidence}점)`,
@@ -2160,9 +2840,164 @@ export default function TradingAgentsFloorWidget({
                 })}
             </div>
 
-            {/* 메인 결과 보드: [좌] 진입·목표·손절 캔들 차트  |  [우] PM 최종 결재 & 1클릭 자동매매 등록 */}
+            {/* 메인 결과 보드: [상단] 내 보유 실시간 손익 & 13인 보유자 맞춤 처방 | [좌] 차트 | [우] PM 최종 결재 */}
             {result && (
                 <div className="space-y-4">
+                    {/* 💼 현재 분석 종목의 내 보유 실시간 손익 & 13인 보유자 맞춤 처방 카드 */}
+                    {result.user_position?.has_position ? (
+                        <div className="rounded-2xl bg-gradient-to-r from-fuchsia-950/40 via-slate-950/95 to-indigo-950/35 border-2 border-fuchsia-400/50 p-4 space-y-3 shadow-xl">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-fuchsia-400 text-slate-950 font-black text-xs">
+                                        <Wallet className="w-3.5 h-3.5" />
+                                        <span>대표님 실제 보유 분석 · {result.user_position.source_label || '내 관심종목 보유'}</span>
+                                    </span>
+                                    {result.user_position.holder_badge && (
+                                        <span className={`px-2.5 py-1 rounded-xl border text-xs font-black ${
+                                            result.user_position.holder_tone === 'win' || result.user_position.holder_tone === 'bull'
+                                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                                : result.user_position.holder_tone === 'danger'
+                                                ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                                                : result.user_position.holder_tone === 'purple'
+                                                ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
+                                                : 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                        }`}>
+                                            {result.user_position.holder_badge}
+                                        </span>
+                                    )}
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        openHoldingEditor({
+                                            symbol: result.symbol,
+                                            name: result.name,
+                                            avgPrice: result.user_position?.avg_price,
+                                            quantity: result.user_position?.quantity,
+                                            isUs: result.is_us,
+                                        })
+                                    }
+                                    className="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-zinc-100 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>내 평단·주수 수정</span>
+                                </button>
+                            </div>
+
+                            {/* 4칸 실시간 손익 전광판 */}
+                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono">
+                                <div className="rounded-xl bg-black/55 border border-fuchsia-400/30 p-2.5">
+                                    <div className="text-[10.5px] font-sans font-bold text-fuchsia-300">📍 내 평단가 · 보유 주수</div>
+                                    <div className="text-sm sm:text-base font-black text-white mt-0.5">
+                                        {result.user_position.avg_price_str} × {result.user_position.quantity}주
+                                    </div>
+                                    <div className="text-[10.5px] text-zinc-400">
+                                        총 매입원금 {result.user_position.cost_basis_krw.toLocaleString()}원
+                                    </div>
+                                </div>
+
+                                <div className="rounded-xl bg-black/55 border border-white/15 p-2.5">
+                                    <div className="text-[10.5px] font-sans font-bold text-cyan-300">💰 현재 평가금액</div>
+                                    <div className="text-sm sm:text-base font-black text-white mt-0.5">
+                                        {result.user_position.eval_value_krw.toLocaleString()}원
+                                    </div>
+                                    <div className="text-[10.5px] text-zinc-400">
+                                        현재가 {result.is_us ? `$${result.tech.price.toFixed(2)}` : `${Math.round(result.tech.price).toLocaleString()}원`} 기준
+                                    </div>
+                                </div>
+
+                                <div className={`rounded-xl border p-2.5 ${
+                                    result.user_position.today_pnl_krw >= 0
+                                        ? 'bg-emerald-950/35 border-emerald-400/40'
+                                        : 'bg-rose-950/35 border-rose-400/40'
+                                }`}>
+                                    <div className="text-[10.5px] font-sans font-bold text-zinc-300">📆 오늘 하루 손익 (실시간)</div>
+                                    <div className={`text-sm sm:text-base font-black mt-0.5 ${
+                                        result.user_position.today_pnl_krw >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                                    }`}>
+                                        {result.user_position.today_pnl_krw >= 0 ? '+' : ''}
+                                        {result.user_position.today_pnl_krw.toLocaleString()}원
+                                    </div>
+                                    <div className={`text-[10.5px] font-bold ${
+                                        result.user_position.today_pnl_pct >= 0 ? 'text-emerald-200/80' : 'text-rose-200/80'
+                                    }`}>
+                                        전일 대비 {result.user_position.today_pnl_pct >= 0 ? '+' : ''}{result.user_position.today_pnl_pct}%
+                                    </div>
+                                </div>
+
+                                <div className={`rounded-xl border p-2.5 ${
+                                    result.user_position.total_pnl_krw >= 0
+                                        ? 'bg-emerald-950/45 border-emerald-400/55'
+                                        : 'bg-rose-950/45 border-rose-400/55'
+                                }`}>
+                                    <div className="text-[10.5px] font-sans font-bold text-zinc-200">📊 총 누적 손익 (수익률)</div>
+                                    <div className={`text-sm sm:text-base font-black mt-0.5 ${
+                                        result.user_position.total_pnl_krw >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                                    }`}>
+                                        {result.user_position.total_pnl_krw >= 0 ? '+' : ''}
+                                        {result.user_position.total_pnl_krw.toLocaleString()}원
+                                    </div>
+                                    <div className={`text-[10.5px] font-black ${
+                                        result.user_position.total_pnl_pct >= 0 ? 'text-emerald-200' : 'text-rose-200'
+                                    }`}>
+                                        {result.user_position.total_pnl_pct >= 0 ? '+' : ''}{result.user_position.total_pnl_pct}%
+                                        {result.user_position.to_breakeven_pct && result.user_position.to_breakeven_pct > 0
+                                            ? ` (본전까지 +${result.user_position.to_breakeven_pct}%)`
+                                            : ''}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* 13인 AI 보유자 맞춤 처방 + 목표/손절 도달 시 예상 내 손익 */}
+                            {result.user_position.holder_verdict && (
+                                <div className="rounded-xl bg-black/55 border border-fuchsia-400/35 px-3.5 py-2.5 text-xs sm:text-[13px] font-semibold text-zinc-100 leading-relaxed break-keep">
+                                    <span className="font-black text-fuchsia-300 mr-1.5">🏛️ 13인 보유자 맞춤 처방:</span>
+                                    {result.user_position.holder_verdict}
+                                </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                                <span className="text-zinc-400 font-sans font-bold">내 보유 {result.user_position.quantity}주 기준 시뮬레이션:</span>
+                                {typeof result.user_position.at_target1_pnl_krw === 'number' && (
+                                    <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 font-bold">
+                                        🎯 1차익절 도달 시 {result.user_position.at_target1_pnl_krw >= 0 ? '+' : ''}{result.user_position.at_target1_pnl_krw.toLocaleString()}원
+                                    </span>
+                                )}
+                                {typeof result.user_position.at_target_pnl_krw === 'number' && (
+                                    <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/35 text-amber-300 font-bold">
+                                        🏆 최종목표 도달 시 {result.user_position.at_target_pnl_krw >= 0 ? '+' : ''}{result.user_position.at_target_pnl_krw.toLocaleString()}원
+                                    </span>
+                                )}
+                                {typeof result.user_position.at_stop_pnl_krw === 'number' && (
+                                    <span className="px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-400/35 text-rose-300 font-bold">
+                                        🛡️ 손절선 도달 시 {result.user_position.at_stop_pnl_krw >= 0 ? '+' : ''}{result.user_position.at_stop_pnl_krw.toLocaleString()}원
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="rounded-xl bg-fuchsia-950/20 border border-dashed border-fuchsia-400/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="text-zinc-200 break-keep">
+                                <span className="font-black text-fuchsia-300 mr-1.5">💼 [{result.name}] 실제 보유 중이신가요?</span>
+                                <span>내 평단가와 보유 주수를 적어두시면 <strong>오늘 하루 손익 · 총 누적 손익 · 차트 내 평단가선 · 13인 보유자 맞춤 처방</strong>까지 바로 계산해 드립니다.</span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    openHoldingEditor({
+                                        symbol: result.symbol,
+                                        name: result.name,
+                                        isUs: result.is_us,
+                                    })
+                                }
+                                className="px-3 py-1.5 rounded-xl bg-fuchsia-500 hover:bg-fuchsia-400 text-slate-950 font-black text-xs inline-flex items-center gap-1 cursor-pointer shrink-0"
+                            >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>내 매수가·주수 입력</span>
+                            </button>
+                        </div>
+                    )}
+
                     <div className="grid grid-cols-1 xl:grid-cols-12 gap-3.5">
                         {/* 좌측 7칸: 실시간 주가 차트 + 가격선 오버레이 */}
                         <div className="xl:col-span-7 space-y-2">
@@ -2187,6 +3022,7 @@ export default function TradingAgentsFloorWidget({
                                 bars={result.chart_bars}
                                 plan={result.trade_plan}
                                 isUs={result.is_us}
+                                userPosition={result.user_position}
                             />
                         </div>
 
@@ -2600,6 +3436,126 @@ export default function TradingAgentsFloorWidget({
                                 </div>
                             </div>
                         )}
+                    </div>
+                </div>
+            )}
+
+            {/* ✏️ 내 매수가(평단가) · 보유 주수 빠른 입력/수정 모달 (어느 위치에서 클릭해도 즉시 화면 중앙 오픈!) */}
+            {editingHolding && (
+                <div
+                    className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+                    onClick={() => !savingHolding && setEditingHolding(null)}
+                >
+                    <div
+                        className="w-full max-w-md rounded-2xl bg-slate-950 border-2 border-fuchsia-400/60 p-4 sm:p-5 space-y-4 shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-3">
+                            <div>
+                                <div className="inline-flex items-center gap-1.5 text-xs font-black text-fuchsia-300">
+                                    <Wallet className="w-4 h-4" />
+                                    <span>내 보유 매수가 · 주수 입력</span>
+                                </div>
+                                <div className="text-base font-black text-white mt-0.5">
+                                    {editingHolding.name}{' '}
+                                    <span className="font-mono text-xs text-cyan-300">({editingHolding.symbol})</span>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setEditingHolding(null)}
+                                className="p-1 rounded-lg bg-white/5 hover:bg-white/15 text-zinc-400 hover:text-white cursor-pointer"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        <div className="space-y-3">
+                            <div>
+                                <label className="block text-xs font-bold text-zinc-200 mb-1">
+                                    내 평균 매수가 ({editingHolding.isUs ? '달러 $' : '원'})
+                                </label>
+                                <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    autoFocus
+                                    value={editAvgInput}
+                                    onChange={(e) => setEditAvgInput(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSaveHolding(true);
+                                    }}
+                                    placeholder={editingHolding.isUs ? '예: 135.50' : '예: 16500'}
+                                    className="w-full rounded-xl bg-slate-900 border border-white/20 focus:border-fuchsia-400 px-3 py-2 text-sm font-mono font-black text-white focus:outline-none"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-zinc-200 mb-1">
+                                    보유 주수 (주)
+                                </label>
+                                <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={editQtyInput}
+                                    onChange={(e) => setEditQtyInput(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSaveHolding(true);
+                                    }}
+                                    placeholder="예: 50"
+                                    className="w-full rounded-xl bg-slate-900 border border-white/20 focus:border-fuchsia-400 px-3 py-2 text-sm font-mono font-black text-white focus:outline-none"
+                                />
+                            </div>
+
+                            {(() => {
+                                const a = Number(String(editAvgInput || '0').replace(/,/g, ''));
+                                const q = Number(String(editQtyInput || '0').replace(/,/g, ''));
+                                if (!Number.isNaN(a) && !Number.isNaN(q) && a > 0 && q > 0) {
+                                    const tot = a * q;
+                                    return (
+                                        <div className="rounded-xl bg-fuchsia-950/30 border border-fuchsia-400/30 px-3 py-2 text-xs font-mono text-fuchsia-200 flex items-center justify-between">
+                                            <span className="font-sans font-bold">총 매입원금 미리보기</span>
+                                            <strong className="text-white">
+                                                {editingHolding.isUs
+                                                    ? `$${tot.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+                                                    : `${Math.round(tot).toLocaleString()}원`}
+                                            </strong>
+                                        </div>
+                                    );
+                                }
+                                return null;
+                            })()}
+
+                            {holdingFeedback && (
+                                <div className="rounded-lg bg-rose-950/50 border border-rose-400/40 px-2.5 py-1.5 text-xs font-bold text-rose-200">
+                                    {holdingFeedback}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                            <button
+                                type="button"
+                                disabled={savingHolding}
+                                onClick={() => handleSaveHolding(false)}
+                                className="py-2.5 px-3 rounded-xl bg-fuchsia-500 hover:bg-fuchsia-400 text-slate-950 font-black text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            >
+                                <Save className="w-3.5 h-3.5" />
+                                <span>{savingHolding ? '저장 중…' : '💾 저장만 하기'}</span>
+                            </button>
+                            <button
+                                type="button"
+                                disabled={savingHolding || loading}
+                                onClick={() => handleSaveHolding(true)}
+                                className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 hover:brightness-110 text-slate-950 font-black text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            >
+                                <Sparkles className="w-3.5 h-3.5" />
+                                <span>🚀 저장 + 13인 분석</span>
+                            </button>
+                        </div>
+
+                        <p className="text-[11px] text-zinc-400 leading-relaxed break-keep">
+                            💡 여기서 저장하면 <strong className="text-zinc-200">스마트 관심종목(/watchlist)</strong> DB와 100% 자동 동기화됩니다. 보유 기록을 지우려면 둘 다 <code className="text-zinc-200">0</code>을 입력해 저장하세요.
+                        </p>
                     </div>
                 </div>
             )}
