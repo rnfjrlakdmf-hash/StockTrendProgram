@@ -2,8 +2,8 @@
 
 export const dynamic = "force-dynamic";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { useRouter } from "next/navigation";
+import React, { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth, isAdminEmail } from "@/context/AuthContext";
 import { API_BASE_URL } from "@/lib/config";
@@ -23,11 +23,18 @@ import {
 
 const ADMIN_KEY = "StockTrendSecretAdmin2026!";
 
-export default function AdminHedgeFundPage() {
+function AdminHedgeFundInner() {
   const { user: currentUser, isLoading: authLoading } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const urlTarget = (searchParams.get("target") || "").trim();
+  const fromSource = (searchParams.get("from") || "").trim();
 
   const [quickCandidates, setQuickCandidates] = useState<
+    { symbol: string; name: string; badge?: string }[]
+  >([]);
+  const [ceoProposals, setCeoProposals] = useState<
     { symbol: string; name: string; badge?: string }[]
   >([]);
   const [autoTraderSummary, setAutoTraderSummary] = useState<{
@@ -66,49 +73,97 @@ export default function AdminHedgeFundPage() {
     }
   }, [currentUser, authLoading, router]);
 
-  // 자동매매 사령부의 보유종목·AI 추천 후보를 불러와 1클릭 빠른 분석 버튼에 연동
+  // 🔗 [1↔2↔3단계 직통 파이프라인] 자동매매 사령부 보유/후보 + 대표이사 집무실 오늘 상정 안건을 병렬로 동기화
   const fetchAutoTraderContext = useCallback(
     async (silent = false) => {
       if (!currentUser) return;
       if (!silent) setRefreshing(true);
       try {
-        const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/status`, {
-          headers: hfAdminHeaders,
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const json = await res.json();
-        const data = json?.data || json || {};
+        const ceoEmail = currentUser.email || "rnfjr@gmail.com";
+        const [botRes, ceoRes] = await Promise.allSettled([
+          fetch(`${API_BASE_URL}/api/system/admin/auto-trader/status`, {
+            headers: hfAdminHeaders,
+            cache: "no-store",
+          }),
+          fetch(
+            `${API_BASE_URL}/api/market/ceo-office?ceo_email=${encodeURIComponent(ceoEmail)}`,
+            {
+              headers: { "X-CEO-Email": ceoEmail },
+              cache: "no-store",
+            }
+          ),
+        ]);
 
-        const seen = new Set<string>();
-        const list: { symbol: string; name: string; badge?: string }[] = [];
-        (data?.positions || []).forEach((p: any) => {
-          const s = String(p?.symbol || "").trim();
-          if (s && !seen.has(s.toUpperCase())) {
-            seen.add(s.toUpperCase());
-            list.push({ symbol: s, name: p?.name || s, badge: "보유" });
-          }
-        });
-        (data?.candidates || []).forEach((c: any) => {
-          const s = String(c?.symbol || "").trim();
-          if (s && !seen.has(s.toUpperCase())) {
-            seen.add(s.toUpperCase());
-            list.push({
-              symbol: s,
-              name: c?.name || s,
-              badge: c?.ai_score ? `${c.ai_score}점` : "후보",
+        // 1) 자동매매 사령부 보유종목·후보
+        if (botRes.status === "fulfilled" && botRes.value.ok) {
+          const json = await botRes.value.json();
+          const data = json?.data || json || {};
+
+          const seen = new Set<string>();
+          const list: { symbol: string; name: string; badge?: string }[] = [];
+          (data?.positions || []).forEach((p: any) => {
+            const s = String(p?.symbol || "").trim();
+            if (s && !seen.has(s.toUpperCase())) {
+              seen.add(s.toUpperCase());
+              list.push({ symbol: s, name: p?.name || s, badge: "보유" });
+            }
+          });
+          (data?.candidates || []).forEach((c: any) => {
+            const s = String(c?.symbol || "").trim();
+            if (s && !seen.has(s.toUpperCase())) {
+              seen.add(s.toUpperCase());
+              list.push({
+                symbol: s,
+                name: c?.name || s,
+                badge: c?.ai_score ? `${c.ai_score}점` : "후보",
+              });
+            }
+          });
+          setQuickCandidates(list.slice(0, 10));
+
+          const cfg = data?.config || {};
+          setAutoTraderSummary({
+            enabled: Boolean(cfg.enabled),
+            mode: cfg.mode || "AI_PAPER",
+            positionsCount: Array.isArray(data?.positions) ? data.positions.length : 0,
+            gateEnabled: Boolean(cfg.hedge_fund_gate_enabled),
+          });
+        }
+
+        // 2) 대표이사 집무실 오늘 상정 종목 자동 연동
+        if (ceoRes.status === "fulfilled" && ceoRes.value.ok) {
+          const cjson = await ceoRes.value.json();
+          const payload = cjson?.data || cjson || {};
+          const docs = Array.isArray(payload?.auto_approvals) ? payload.auto_approvals : [];
+          const excluded = ["전체 시장 시스템", "글로벌 매크로", "한주 경제일정", "오늘의 경제일정", "모닝 글로벌", "주간 복기"];
+          const seenCeo = new Set<string>();
+          const propList: { symbol: string; name: string; badge?: string }[] = [];
+
+          docs.forEach((doc: any) => {
+            const name = String(doc?.stock_name || "").trim();
+            const code = String(doc?.stock_code || "").replace(/\.(KS|KQ)$/i, "").trim();
+            const cat = String(doc?.category_type || "");
+            if (!name || excluded.some((ex) => name.includes(ex))) return;
+            if (cat !== "kr_stock" && cat !== "us_stock" && !code) return;
+
+            const key = (code || name).toUpperCase();
+            if (seenCeo.has(key)) return;
+            seenCeo.add(key);
+
+            const upside = String(doc?.upside_pct || "").trim();
+            const badge = upside && upside.includes("%")
+              ? upside
+              : cat === "us_stock"
+              ? "미국"
+              : "국내";
+            propList.push({
+              symbol: code || name,
+              name,
+              badge,
             });
-          }
-        });
-        setQuickCandidates(list.slice(0, 10));
-
-        const cfg = data?.config || {};
-        setAutoTraderSummary({
-          enabled: Boolean(cfg.enabled),
-          mode: cfg.mode || "AI_PAPER",
-          positionsCount: Array.isArray(data?.positions) ? data.positions.length : 0,
-          gateEnabled: Boolean(cfg.hedge_fund_gate_enabled),
-        });
+          });
+          setCeoProposals(propList.slice(0, 10));
+        }
       } catch {
         // 무시하고 기본 추천 종목 사용
       } finally {
@@ -162,8 +217,8 @@ export default function AdminHedgeFundPage() {
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-5 space-y-5">
-        {/* 상단 관리자 전용 내비게이션 & 사령부 연동 상태 바 */}
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-5 space-y-4">
+        {/* 상단 관리자 전용 내비게이션 & 1↔2↔3단계 직통 파이프라인 상태 바 */}
         <div className="rounded-2xl bg-gradient-to-r from-slate-950 via-indigo-950/40 to-slate-950 border border-indigo-500/30 p-3.5 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xl">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -176,19 +231,19 @@ export default function AdminHedgeFundPage() {
             </button>
 
             <Link
-              href="/admin/auto-trade"
-              className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 text-xs font-black flex items-center gap-1.5 transition-all"
-            >
-              <Zap className="w-3.5 h-3.5" />
-              <span>⚡ AI 자동매매 사령부</span>
-            </Link>
-
-            <Link
               href="/ceo-office"
               className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-300 text-xs font-black flex items-center gap-1.5 transition-all"
             >
               <Crown className="w-3.5 h-3.5" />
-              <span>👑 대표이사 집무실</span>
+              <span>1단계 · 👑 대표이사 집무실</span>
+            </Link>
+
+            <Link
+              href="/admin/auto-trade"
+              className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 text-xs font-black flex items-center gap-1.5 transition-all"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>3단계 · ⚡ 자동매매 사령부</span>
             </Link>
 
             <Link
@@ -201,9 +256,9 @@ export default function AdminHedgeFundPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 font-black">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 font-black">
               <Users className="w-3.5 h-3.5" />
-              <span>관리자 전용 독립 관제실</span>
+              <span>집무실 상정 {ceoProposals.length}건 연동</span>
             </span>
 
             <span
@@ -225,22 +280,60 @@ export default function AdminHedgeFundPage() {
               onClick={() => fetchAutoTraderContext(false)}
               disabled={refreshing}
               className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-              title="자동매매 사령부의 보유·후보 종목 목록 새로고침"
+              title="집무실 상정 종목 및 자동매매 사령부 보유·후보 종목 새로고침"
             >
               <RefreshCw className={`w-3 h-3 ${refreshing ? "animate-spin" : ""}`} />
-              <span>보유종목 동기화</span>
+              <span>집무실·사령부 동기화</span>
             </button>
           </div>
         </div>
+
+        {/* 집무실에서 1클릭 전송으로 도착했을 때 표시되는 직통 파이프라인 알림 바 */}
+        {fromSource === "ceo-office" && urlTarget && (
+          <div className="rounded-xl bg-gradient-to-r from-amber-500/15 via-indigo-500/15 to-cyan-500/15 border border-amber-400/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-black text-amber-200 break-keep">
+              <span>🔗</span>
+              <span>
+                1단계 대표이사 집무실에서 전송된 <strong className="text-white">[{urlTarget}]</strong> 종목을 13인 AI 헤지펀드가 자동으로 정밀심사합니다! (통과 시 아래에서 1클릭 자동매매 투입 가능)
+              </span>
+            </div>
+            <Link
+              href="/ceo-office"
+              className="text-[11px] font-bold text-amber-300 hover:underline shrink-0"
+            >
+              ← 집무실로 돌아가기
+            </Link>
+          </div>
+        )}
 
         {/* 🏛️ [TradingAgents] AI 직원 13인 헤지펀드 관제실 풀사이즈 */}
         <TradingAgentsFloorWidget
           adminHeaders={hfAdminHeaders}
           userId={currentUser?.id || (currentUser as any)?.uid || ""}
+          ceoProposals={ceoProposals}
           quickCandidates={quickCandidates}
+          initialTarget={urlTarget}
+          autoRunInitial={Boolean(urlTarget)}
           onDeployed={handleDeployed}
         />
       </div>
     </div>
+  );
+}
+
+export default function AdminHedgeFundPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#06070a] text-white flex items-center justify-center">
+          <div className="flex items-center gap-3 text-cyan-300 font-bold text-sm">
+            <Loader2 className="w-5 h-5 animate-spin" />
+            <span>13인 AI 헤지펀드 관제실 불러오는 중…</span>
+          </div>
+        </div>
+      }
+    >
+      <AdminHedgeFundInner />
+    </Suspense>
   );
 }

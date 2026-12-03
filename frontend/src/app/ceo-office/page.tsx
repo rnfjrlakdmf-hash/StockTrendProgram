@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic';
 
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { API_BASE_URL } from '@/lib/config';
 import KakaoRevenueAd from '@/components/KakaoRevenueAd';
 import { useAuth, isAdminEmail } from '@/context/AuthContext';
@@ -5161,6 +5162,7 @@ export default function CeoOfficePage() {
     };
 
     const { user, isLoading: authLoading } = useAuth();
+    const router = useRouter();
     const isAdmin = isAdminEmail(user?.email);
 
     const [executives, setExecutives] = useState<Executive[]>(FALLBACK_EXECUTIVES);
@@ -6223,6 +6225,31 @@ export default function CeoOfficePage() {
             auto_execute: autoExecOnDirective,
         });
         fetchOfficeData('', trimmed, true);
+    };
+
+    // 🏛️ [1→2→3단계 직통 파이프라인] 집무실 상정 종목을 13인 AI 헤지펀드 관제실로 1클릭 전송
+    const isHedgeFundEligibleDoc = (doc?: AutoApprovalDoc | null) => {
+        if (!doc) return false;
+        const sName = String(doc.stock_name || '').trim();
+        if (!sName) return false;
+        const excluded = ['전체 시장 시스템', '글로벌 매크로', '한주 경제일정', '오늘의 경제일정', '모닝 글로벌', '주간 복기'];
+        if (excluded.some((ex) => sName.includes(ex))) return false;
+        return doc.category_type === 'kr_stock' || doc.category_type === 'us_stock' || Boolean(doc.stock_code);
+    };
+
+    const handleSendToHedgeFund = (doc: AutoApprovalDoc, e?: React.MouseEvent) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        const rawCode = String(doc.stock_code || '').replace(/\.(KS|KQ)$/i, '').trim();
+        const rawName = String(doc.stock_name || '').trim();
+        const target =
+            rawCode && rawName && rawCode.toUpperCase() !== rawName.toUpperCase()
+                ? `${rawName} (${rawCode})`
+                : rawName || rawCode;
+        if (!target) return;
+        router.push(`/admin/hedge-fund?target=${encodeURIComponent(target)}&from=ceo-office`);
     };
 
     const handleReexamineDoc = (doc: AutoApprovalDoc) => {
@@ -8003,6 +8030,16 @@ export default function CeoOfficePage() {
                                                                                             ⏸️보류
                                                                                         </span>
                                                                                     )}
+                                                                                    {isHedgeFundEligibleDoc(doc) && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={(e) => handleSendToHedgeFund(doc, e)}
+                                                                                            className="px-1.5 py-0.5 rounded-md text-[10px] font-black bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 border border-cyan-400/40 transition-all cursor-pointer"
+                                                                                            title="13인 AI 헤지펀드 관제실로 바로 보내 실시간 속보·50일선·찬반토론 정밀심사 실행"
+                                                                                        >
+                                                                                            🏛️13인
+                                                                                        </button>
+                                                                                    )}
                                                                                     <button
                                                                                         type="button"
                                                                                         onClick={(e) => {
@@ -8232,6 +8269,17 @@ export default function CeoOfficePage() {
                                                                     <span>👥</span>
                                                                     <span>대면보고 소집</span>
                                                                 </button>
+                                                                {isHedgeFundEligibleDoc(activeDoc) && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleSendToHedgeFund(activeDoc)}
+                                                                        className="px-3 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-indigo-500/25 via-cyan-500/25 to-emerald-500/25 hover:from-indigo-500/40 hover:to-emerald-500/40 text-cyan-100 border border-cyan-400/55 transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                                                                        title="13인 AI 헤지펀드 관제실로 바로 보내 최신 기사 본문·50일선·진입/목표/손절가 정밀심사 후 자동매매 투입"
+                                                                    >
+                                                                        <span>🏛️</span>
+                                                                        <span>13인 정밀심사</span>
+                                                                    </button>
+                                                                )}
                                                             </div>
                                                         </div>
                                                     </div>
@@ -9699,6 +9747,17 @@ export default function CeoOfficePage() {
                                                                 <span>👥</span>
                                                                 <span>임원 대면 심층보고 소집</span>
                                                             </button>
+
+                                                            {isHedgeFundEligibleDoc(activeDoc) && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleSendToHedgeFund(activeDoc)}
+                                                                    className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 hover:brightness-110 text-slate-950 transition-all cursor-pointer flex items-center gap-1.5 shadow-md"
+                                                                >
+                                                                    <span>🏛️</span>
+                                                                    <span>13인 AI 정밀심사·자동매매 투입 →</span>
+                                                                </button>
+                                                            )}
                                                         </div>
 
                                                         {activeDoc.detail_url && (
@@ -10083,21 +10142,33 @@ export default function CeoOfficePage() {
                                                                             </div>
                                                                         </td>
 
-                                                                        {/* 8. 원클릭 결재 */}
+                                                                        {/* 8. 원클릭 결재 & 13인 정밀심사 */}
                                                                         <td className="py-2.5 px-2 align-middle text-center whitespace-nowrap">
-                                                                            {isApproved ? (
-                                                                                <span className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
-                                                                                    ✓ 재가완료
-                                                                                </span>
-                                                                            ) : (
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => updateSignature(doc.doc_id, 'approved')}
-                                                                                    className="px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-black transition-all cursor-pointer shadow-sm hover:scale-105 active:scale-95"
-                                                                                >
-                                                                                    🖋️ 즉시 승인
-                                                                                </button>
-                                                                            )}
+                                                                            <div className="inline-flex items-center gap-1">
+                                                                                {isHedgeFundEligibleDoc(doc) && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={(e) => handleSendToHedgeFund(doc, e)}
+                                                                                        className="px-2 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 text-[11px] font-black transition-all cursor-pointer"
+                                                                                        title="13인 AI 헤지펀드 관제실로 바로 보내 정밀심사"
+                                                                                    >
+                                                                                        🏛️ 13인
+                                                                                    </button>
+                                                                                )}
+                                                                                {isApproved ? (
+                                                                                    <span className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
+                                                                                        ✓ 재가완료
+                                                                                    </span>
+                                                                                ) : (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => updateSignature(doc.doc_id, 'approved')}
+                                                                                        className="px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-black transition-all cursor-pointer shadow-sm hover:scale-105 active:scale-95"
+                                                                                    >
+                                                                                        🖋️ 즉시 승인
+                                                                                    </button>
+                                                                                )}
+                                                                            </div>
                                                                         </td>
                                                                     </tr>
                                                                 );
@@ -10174,20 +10245,31 @@ export default function CeoOfficePage() {
                                                                 </div>
                                                             </div>
 
-                                                            <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs">
+                                                            <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
                                                                 <span className="text-emerald-300 font-black">
                                                                     💰 실전 매수 · 수익: {doc.profit_10m || '수익 기대'}
                                                                 </span>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        setSelectedDocId(doc.doc_id);
-                                                                        setActiveTab('electronic_sign');
-                                                                    }}
-                                                                    className="text-gray-400 hover:text-amber-300 font-bold text-[11px] cursor-pointer"
-                                                                >
-                                                                    기안서 원문 →
-                                                                </button>
+                                                                <div className="flex items-center gap-2">
+                                                                    {isHedgeFundEligibleDoc(doc) && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={(e) => handleSendToHedgeFund(doc, e)}
+                                                                            className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 font-black text-[11px] cursor-pointer"
+                                                                        >
+                                                                            🏛️ 13인 정밀심사
+                                                                        </button>
+                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setSelectedDocId(doc.doc_id);
+                                                                            setActiveTab('electronic_sign');
+                                                                        }}
+                                                                        className="text-gray-400 hover:text-amber-300 font-bold text-[11px] cursor-pointer"
+                                                                    >
+                                                                        기안서 원문 →
+                                                                    </button>
+                                                                </div>
                                                             </div>
                                                         </div>
                                                     );

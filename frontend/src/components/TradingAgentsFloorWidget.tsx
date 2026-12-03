@@ -162,7 +162,10 @@ interface GateLogItem {
 interface TradingAgentsFloorWidgetProps {
     adminHeaders: Record<string, string>;
     userId?: string;
+    ceoProposals?: { symbol: string; name: string; badge?: string }[];
     quickCandidates?: { symbol: string; name: string; badge?: string }[];
+    initialTarget?: string;
+    autoRunInitial?: boolean;
     onDeployed?: () => void;
 }
 
@@ -879,7 +882,10 @@ function PriceOverlayCandleChart({
 export default function TradingAgentsFloorWidget({
     adminHeaders,
     userId = '',
+    ceoProposals = [],
     quickCandidates = [],
+    initialTarget = '',
+    autoRunInitial = false,
     onDeployed,
 }: TradingAgentsFloorWidgetProps) {
     const [query, setQuery] = useState<string>('');
@@ -925,6 +931,7 @@ export default function TradingAgentsFloorWidget({
     const loadingRef = useRef<boolean>(false);
     const basePriceRef = useRef<number>(0);
     const tickBusyRef = useRef<boolean>(false);
+    const didAutoRunTargetRef = useRef<string>('');
     const runAnalysisRef = useRef<(targetOverride?: string, forceRefresh?: boolean) => Promise<void>>(async () => {});
 
     useEffect(() => {
@@ -964,7 +971,7 @@ export default function TradingAgentsFloorWidget({
                     if (Array.isArray(json.gate_logs)) setGateLogs(json.gate_logs);
                     if (Array.isArray(json.history)) {
                         setHistoryList(json.history);
-                        if (!result && json.history.length > 0) {
+                        if (!result && !autoRunInitial && !initialTarget && json.history.length > 0) {
                             setResult(json.history[0]);
                         }
                     }
@@ -1102,6 +1109,19 @@ export default function TradingAgentsFloorWidget({
     };
 
     runAnalysisRef.current = runAnalysis;
+
+    // 🔗 대표이사 집무실 등 외부 링크(?target=...)에서 1클릭 전송으로 도착하면 즉시 13인 정밀심사 자동 실행
+    useEffect(() => {
+        const cleanTarget = (initialTarget || '').trim();
+        if (!autoRunInitial || !cleanTarget) return;
+        if (didAutoRunTargetRef.current === cleanTarget) return;
+        didAutoRunTargetRef.current = cleanTarget;
+        setQuery(cleanTarget);
+        const timer = setTimeout(() => {
+            runAnalysisRef.current(cleanTarget, false);
+        }, 150);
+        return () => clearTimeout(timer);
+    }, [initialTarget, autoRunInitial]);
 
     // 📡 완전 0원 실시간 주가 틱 & 똑똑한 5분 조건부 재회의 감지기
     const performLiveTick = useCallback(
@@ -1473,8 +1493,31 @@ export default function TradingAgentsFloorWidget({
                     </button>
                 </div>
 
-                {/* 원클릭 퀵 칩 (내 관심종목 + 자동매매 사령부 후보/보유) */}
+                {/* 원클릭 퀵 칩 (집무실 오늘 상정 안건 + 내 관심종목 + 자동매매 사령부 후보/보유) */}
                 <div className="space-y-1.5">
+                    {ceoProposals.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10.5px] font-black text-indigo-300 shrink-0">📋 오늘 집무실 상정 안건:</span>
+                            {ceoProposals.map((p, idx) => {
+                                const targetArg =
+                                    p.symbol && p.name && p.symbol.toUpperCase() !== p.name.toUpperCase()
+                                        ? `${p.name} (${p.symbol})`
+                                        : p.name || p.symbol;
+                                return (
+                                    <button
+                                        key={`ceo-${p.symbol}-${idx}`}
+                                        type="button"
+                                        disabled={loading}
+                                        onClick={() => runAnalysis(targetArg)}
+                                        className="px-2 py-0.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/45 text-indigo-100 text-[11px] font-bold cursor-pointer transition-colors"
+                                    >
+                                        👑 {p.name} {p.badge ? `(${p.badge})` : ''}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+
                     {watchlistChips.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-[10.5px] font-black text-amber-300 shrink-0">⭐ 내 관심종목:</span>
@@ -1509,7 +1552,7 @@ export default function TradingAgentsFloorWidget({
                         </div>
                     )}
 
-                    {watchlistChips.length === 0 && quickCandidates.length === 0 && (
+                    {ceoProposals.length === 0 && watchlistChips.length === 0 && quickCandidates.length === 0 && (
                         <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-[10.5px] font-black text-zinc-400">🔥 인기 종목 바로 맡기기:</span>
                             {['클래시스 (214150)', '두산에너빌리티 (034020)', '삼성중공업 (010140)', '파라다이스 (034230)', '엔비디아 (NVDA)', '테슬라 (TSLA)'].map((s) => (
