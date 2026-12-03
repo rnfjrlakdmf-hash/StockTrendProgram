@@ -8075,13 +8075,13 @@ def get_ceo_office_boardroom(
 
 
 @router.get("/ceo-office/proposals-quick")
-def get_ceo_office_proposals_quick(
+async def get_ceo_office_proposals_quick(
     ceo_email: Optional[str] = Query(None),
     x_ceo_email: Optional[str] = Header(None),
 ):
     """
-    [0.01초 초고속] 대표이사 집무실에 오늘 상정된 유망 종목 리스트만 메모리/디스크 캐시에서 즉시 반환합니다.
-    (13인 AI 헤지펀드 관제실 퀵 칩 자동 연동 전용 — 45초 재수집 없이 즉시 응답!)
+    [0.01초 비동기 초고속] 대표이사 집무실에 오늘 상정된 유망 종목 리스트만 메모리/디스크 캐시에서 즉시 반환합니다.
+    (async def로 실행되어 동기 스레드풀 대기와 무관하게 즉시 응답!)
     """
     _verify_ceo_clearance(x_ceo_email, ceo_email)
     global _CEO_OFFICE_CACHE
@@ -8127,21 +8127,9 @@ def get_ceo_office_proposals_quick(
     except Exception:
         pass
 
-    # 3) 최후 fallback: 백그라운드로 집무실 워밍업 트리거 + 대표 엄선 종목 반환 (절대 지연 없음)
-    try:
-        import threading
-        def _warm_bg():
-            try:
-                get_ceo_office_boardroom(topic="", message="", ceo_email=ceo_email or "rnfjr@gmail.com", x_ceo_email=x_ceo_email or "rnfjr@gmail.com")
-            except Exception:
-                pass
-        threading.Thread(target=_warm_bg, daemon=True).start()
-    except Exception:
-        pass
-
     return {
         "status": "success",
-        "source": "warming",
+        "source": "default",
         "proposals": [
             {"symbol": "034020", "name": "두산에너빌리티", "badge": "국내"},
             {"symbol": "214150", "name": "클래시스", "badge": "국내"},
