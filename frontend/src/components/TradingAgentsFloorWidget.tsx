@@ -121,6 +121,7 @@ interface WatchlistPnlItem {
     raw_symbol: string;
     name: string;
     is_us: boolean;
+    market_session?: string;
     fx_rate: number;
     avg_price: number;
     quantity: number;
@@ -967,6 +968,8 @@ export default function TradingAgentsFloorWidget({
     const [watchlistPnlSummary, setWatchlistPnlSummary] = useState<WatchlistPnlSummary | null>(null);
     const [watchlistPnlLoading, setWatchlistPnlLoading] = useState<boolean>(false);
     const [watchlistPnlError, setWatchlistPnlError] = useState<string>('');
+    const [watchlistAutoLive, setWatchlistAutoLive] = useState<boolean>(true);
+    const [watchlistCountdownSec, setWatchlistCountdownSec] = useState<number>(30);
     const [holdingBoardCollapsed, setHoldingBoardCollapsed] = useState<boolean>(false);
     const [editingHolding, setEditingHolding] = useState<{
         symbol: string;
@@ -1017,6 +1020,9 @@ export default function TradingAgentsFloorWidget({
     const loadingRef = useRef<boolean>(false);
     const basePriceRef = useRef<number>(0);
     const tickBusyRef = useRef<boolean>(false);
+    const watchlistChipsRef = useRef<WatchlistChipItem[]>([]);
+    const watchlistPnlBusyRef = useRef<boolean>(false);
+    const editingHoldingOpenRef = useRef<boolean>(false);
     const didAutoRunTargetRef = useRef<string>('');
     const runAnalysisRef = useRef<(targetOverride?: string, forceRefresh?: boolean) => Promise<void>>(async () => {});
 
@@ -1026,6 +1032,15 @@ export default function TradingAgentsFloorWidget({
     useEffect(() => {
         loadingRef.current = loading;
     }, [loading]);
+    useEffect(() => {
+        watchlistChipsRef.current = watchlistChips;
+    }, [watchlistChips]);
+    useEffect(() => {
+        watchlistPnlBusyRef.current = watchlistPnlLoading;
+    }, [watchlistPnlLoading]);
+    useEffect(() => {
+        editingHoldingOpenRef.current = !!editingHolding;
+    }, [editingHolding]);
 
     // 종목이 바뀔 때만 이전 종목의 라이브 활동 로그 초기화 (같은 종목 재회의 시에는 발동 로그 유지!)
     useEffect(() => {
@@ -1198,6 +1213,26 @@ export default function TradingAgentsFloorWidget({
         };
         loadWatch();
     }, [userId, loadHistoryAndGate, fetchWatchlistPnl]);
+
+    // 📡 내 관심종목 손익 보드 30초 0원 자동 실시간 갱신 (장중·애프터마켓 내내 자동 업데이트 · 탭 숨김/편집 중 자동 일시정지)
+    useEffect(() => {
+        if (!watchlistAutoLive || watchlistChips.length === 0) return;
+        const iv = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            if (watchlistPnlBusyRef.current || editingHoldingOpenRef.current) return;
+            setWatchlistCountdownSec((prev) => {
+                if (prev <= 1) {
+                    const curChips = watchlistChipsRef.current;
+                    if (curChips.length > 0) {
+                        fetchWatchlistPnl(curChips, 0);
+                    }
+                    return 30;
+                }
+                return prev - 1;
+            });
+        }, 1000);
+        return () => clearInterval(iv);
+    }, [watchlistAutoLive, watchlistChips.length, fetchWatchlistPnl]);
 
     // 대상 문자열에서 보유 평단가·수량 자동 매칭 (관심종목 우선 -> 사령부 보유 종목 fallback)
     const resolveHoldingForTarget = useCallback(
@@ -2220,15 +2255,45 @@ export default function TradingAgentsFloorWidget({
                             )}
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const next = !watchlistAutoLive;
+                                    setWatchlistAutoLive(next);
+                                    if (next) {
+                                        setWatchlistCountdownSec(30);
+                                        fetchWatchlistPnl(watchlistChips, 0);
+                                    }
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border font-black text-[11px] cursor-pointer transition-all ${
+                                    watchlistAutoLive
+                                        ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                                        : 'bg-zinc-900 border-white/15 text-zinc-400'
+                                }`}
+                                title="AI 비용 0원으로 30초마다 내 관심종목 주가·오늘 손익·총 누적 손익을 자동 갱신합니다 (탭 숨기면 자동 일시정지)"
+                            >
+                                <span className="relative flex h-2 w-2">
+                                    {watchlistAutoLive && (
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                                    )}
+                                    <span className={`relative inline-flex rounded-full h-2 w-2 ${watchlistAutoLive ? 'bg-emerald-400' : 'bg-zinc-500'}`} />
+                                </span>
+                                <span>
+                                    30초 자동 {watchlistAutoLive ? `ON (${watchlistCountdownSec}초)` : 'OFF'}
+                                </span>
+                            </button>
                             <button
                                 type="button"
                                 disabled={watchlistPnlLoading}
-                                onClick={() => fetchWatchlistPnl(watchlistChips)}
+                                onClick={() => {
+                                    setWatchlistCountdownSec(30);
+                                    fetchWatchlistPnl(watchlistChips, 0);
+                                }}
                                 className="px-2.5 py-1 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/40 text-fuchsia-200 font-black text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                             >
                                 <RefreshCw className={`w-3 h-3 ${watchlistPnlLoading ? 'animate-spin' : ''}`} />
-                                <span>{watchlistPnlLoading ? '계산 중…' : '손익 갱신'}</span>
+                                <span>{watchlistPnlLoading ? '갱신 중…' : '지금 갱신'}</span>
                             </button>
                             <button
                                 type="button"
@@ -2278,6 +2343,16 @@ export default function TradingAgentsFloorWidget({
                                                 <div className="flex items-center gap-1.5 min-w-0">
                                                     <span className="text-sm font-black text-white truncate">{w.name}</span>
                                                     <span className="font-mono text-[10px] text-zinc-400 shrink-0">{w.symbol}</span>
+                                                    {pnl?.market_session === 'AFTER_MARKET' && (
+                                                        <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[9px] font-black shrink-0">
+                                                            🌙 애프터
+                                                        </span>
+                                                    )}
+                                                    {pnl?.market_session === 'PRE_MARKET' && (
+                                                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[9px] font-black shrink-0">
+                                                            🌅 프리
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 {pnl && pnl.current_price > 0 ? (
                                                     <span className={`font-mono text-xs font-black shrink-0 ${pnl.change_pct >= 0 ? 'text-rose-300' : 'text-sky-300'}`}>

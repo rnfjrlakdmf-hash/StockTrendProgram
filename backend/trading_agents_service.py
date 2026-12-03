@@ -1585,9 +1585,10 @@ def _norm_news_fingerprint(title: str) -> str:
     return re.sub(r"[^0-9a-zA-Z가-힣]", "", str(title or "").lower())[:26]
 
 
-def _fetch_realtime_quote_fast(sym: str, is_us: bool) -> Tuple[float, Optional[float], float, float]:
+def _fetch_realtime_quote_fast(sym: str, is_us: bool) -> Tuple[float, Optional[float], float, float, str]:
     """
-    [0원 초고속 실시간 시세] (live_price, change_pct, prev_close, day_change_amt) 반환
+    [0원 초고속 실시간 시세] (live_price, change_pct, prev_close, day_change_amt, market_session) 반환
+    - 한국주식 애프터마켓/프리마켓(넥스트레이드) 개장 중에는 초 단위 최신 체결가(overPrice)를 최우선 반영합니다!
     """
     clean_sym = str(sym or "").strip().upper().split(".")[0]
     if not is_us and re.match(r"^\d{6}$", clean_sym):
@@ -1599,10 +1600,27 @@ def _fetch_realtime_quote_fast(sym: str, is_us: bool) -> Tuple[float, Optional[f
             )
             if r.status_code == 200:
                 j = r.json() or {}
-                p_str = str(j.get("closePrice") or "").replace(",", "").strip()
-                r_str = str(j.get("fluctuationsRatio") or "").replace(",", "").strip()
-                d_str = str(j.get("compareToPreviousClosePrice") or "").replace(",", "").strip()
-                cmp_code = str((j.get("compareToPreviousPrice") or {}).get("code") or "").strip()
+                over = j.get("overMarketPriceInfo") if isinstance(j.get("overMarketPriceInfo"), dict) else None
+                use_over = bool(
+                    over
+                    and str(over.get("overMarketStatus") or "").upper() == "OPEN"
+                    and str(over.get("overPrice") or "").replace(",", "").strip()
+                )
+
+                if use_over and over:
+                    p_str = str(over.get("overPrice") or "").replace(",", "").strip()
+                    r_str = str(over.get("fluctuationsRatio") or "").replace(",", "").strip()
+                    d_str = str(over.get("compareToPreviousClosePrice") or "").replace(",", "").strip()
+                    cmp_code = str((over.get("compareToPreviousPrice") or {}).get("code") or "").strip()
+                    sess_raw = str(over.get("tradingSessionType") or "AFTER_MARKET").upper()
+                    market_session = "PRE_MARKET" if "PRE" in sess_raw else "AFTER_MARKET"
+                else:
+                    p_str = str(j.get("closePrice") or "").replace(",", "").strip()
+                    r_str = str(j.get("fluctuationsRatio") or "").replace(",", "").strip()
+                    d_str = str(j.get("compareToPreviousClosePrice") or "").replace(",", "").strip()
+                    cmp_code = str((j.get("compareToPreviousPrice") or {}).get("code") or "").strip()
+                    m_stat = str(j.get("marketStatus") or "").upper()
+                    market_session = "REGULAR" if m_stat == "OPEN" else "CLOSED"
 
                 p_val = float(p_str) if p_str else 0.0
                 c_val = float(r_str) if r_str else None
@@ -1624,7 +1642,7 @@ def _fetch_realtime_quote_fast(sym: str, is_us: bool) -> Tuple[float, Optional[f
                         day_amt = p_val - est_pc
 
                     prev_c = max(0.0, p_val - day_amt)
-                    return round(p_val, 0), (round(c_val, 2) if c_val is not None else None), round(prev_c, 0), round(day_amt, 0)
+                    return round(p_val, 0), (round(c_val, 2) if c_val is not None else None), round(prev_c, 0), round(day_amt, 0), market_session
         except Exception as e:
             print(f"[TradingAgents] live KR quote note ({clean_sym}): {e}")
     else:
@@ -1645,10 +1663,10 @@ def _fetch_realtime_quote_fast(sym: str, is_us: bool) -> Tuple[float, Optional[f
                     pc = lp
                 day_amt = lp - pc
                 chg = round((day_amt / pc) * 100.0, 2) if pc > 0 else None
-                return round(lp, 2), chg, round(pc, 2), round(day_amt, 2)
+                return round(lp, 2), chg, round(pc, 2), round(day_amt, 2), "US_LIVE"
         except Exception as e:
             print(f"[TradingAgents] live US quote note ({clean_sym}): {e}")
-    return 0.0, None, 0.0, 0.0
+    return 0.0, None, 0.0, 0.0, "CLOSED"
 
 
 def fetch_live_tick_and_trigger_check(
@@ -1677,8 +1695,9 @@ def fetch_live_tick_and_trigger_check(
     change_pct: Optional[float] = None
     prev_close: float = 0.0
     day_change_amt: float = 0.0
+    market_session: str = "REGULAR"
 
-    def _get_live_price() -> Tuple[float, Optional[float], float, float]:
+    def _get_live_price() -> Tuple[float, Optional[float], float, float, str]:
         return _fetch_realtime_quote_fast(sym, is_us)
 
     def _get_latest_headlines() -> List[str]:
@@ -1716,9 +1735,9 @@ def fetch_live_tick_and_trigger_check(
         f_p = ex.submit(_get_live_price)
         f_n = ex.submit(_get_latest_headlines)
         try:
-            live_price, change_pct, prev_close, day_change_amt = f_p.result(timeout=4.5)
+            live_price, change_pct, prev_close, day_change_amt, market_session = f_p.result(timeout=4.5)
         except Exception:
-            live_price, change_pct, prev_close, day_change_amt = 0.0, None, 0.0, 0.0
+            live_price, change_pct, prev_close, day_change_amt, market_session = 0.0, None, 0.0, 0.0, "CLOSED"
         try:
             latest_titles = f_n.result(timeout=4.0) or []
         except Exception:
@@ -1726,7 +1745,7 @@ def fetch_live_tick_and_trigger_check(
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
     else:
-        live_price, change_pct, prev_close, day_change_amt = _get_live_price()
+        live_price, change_pct, prev_close, day_change_amt, market_session = _get_live_price()
 
     if live_price <= 0:
         live_price = float(last_price or 0.0)
@@ -1784,6 +1803,7 @@ def fetch_live_tick_and_trigger_check(
         "prev_close": prev_close,
         "day_change_amt": day_change_amt,
         "change_pct": change_pct,
+        "market_session": market_session,
         "move_from_analysis_pct": move_pct,
         "zone_alert": zone_alert,
         "zone_level": zone_level,
@@ -1839,7 +1859,7 @@ def compute_watchlist_live_pnl(items: List[Dict[str, Any]]) -> Dict[str, Any]:
         }
 
     def _quote_one(it: Dict[str, Any]) -> Dict[str, Any]:
-        lp, chg, pc, day_amt = _fetch_realtime_quote_fast(it["symbol"], it["is_us"])
+        lp, chg, pc, day_amt, market_session = _fetch_realtime_quote_fast(it["symbol"], it["is_us"])
         fx = 1350.0 if it["is_us"] else 1.0
         rnd = 2 if it["is_us"] else 0
         avg_p = it["avg_price"]
@@ -1858,6 +1878,7 @@ def compute_watchlist_live_pnl(items: List[Dict[str, Any]]) -> Dict[str, Any]:
             "raw_symbol": it["raw_symbol"],
             "name": it["name"],
             "is_us": it["is_us"],
+            "market_session": market_session,
             "fx_rate": fx,
             "avg_price": round(avg_p, rnd),
             "quantity": round(qty, 4) if qty % 1 != 0 else int(qty),
