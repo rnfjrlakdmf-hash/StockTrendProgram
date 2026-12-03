@@ -966,6 +966,7 @@ export default function TradingAgentsFloorWidget({
     const [watchlistPnlMap, setWatchlistPnlMap] = useState<Record<string, WatchlistPnlItem>>({});
     const [watchlistPnlSummary, setWatchlistPnlSummary] = useState<WatchlistPnlSummary | null>(null);
     const [watchlistPnlLoading, setWatchlistPnlLoading] = useState<boolean>(false);
+    const [watchlistPnlError, setWatchlistPnlError] = useState<string>('');
     const [holdingBoardCollapsed, setHoldingBoardCollapsed] = useState<boolean>(false);
     const [editingHolding, setEditingHolding] = useState<{
         symbol: string;
@@ -1067,15 +1068,17 @@ export default function TradingAgentsFloorWidget({
         }
     }, [adminHeaders]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // 💼 내 관심종목 전체 실시간 손익(오늘 손익 · 누적 손익) 0원 병렬 계산
+    // 💼 내 관심종목 전체 실시간 손익(오늘 손익 · 누적 손익) 0원 병렬 계산 (일시 지연 시 1회 자동 재시도)
     const fetchWatchlistPnl = useCallback(
-        async (chips: WatchlistChipItem[]) => {
+        async (chips: WatchlistChipItem[], attempt = 0) => {
             if (!chips || chips.length === 0) {
                 setWatchlistPnlMap({});
                 setWatchlistPnlSummary(null);
+                setWatchlistPnlError('');
                 return;
             }
             setWatchlistPnlLoading(true);
+            if (attempt === 0) setWatchlistPnlError('');
             try {
                 const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/watchlist-pnl`, {
                     method: 'POST',
@@ -1105,13 +1108,28 @@ export default function TradingAgentsFloorWidget({
                                 checked_at: json.checked_at,
                             });
                         }
+                        setWatchlistPnlError('');
+                        setWatchlistPnlLoading(false);
+                        return;
                     }
                 }
+                if (attempt < 1) {
+                    setTimeout(() => {
+                        fetchWatchlistPnl(chips, attempt + 1);
+                    }, 1500);
+                    return;
+                }
+                setWatchlistPnlError('일시적으로 시세 조회가 지연되었습니다. 우측 [손익 갱신] 버튼을 눌러주세요.');
             } catch {
-                // ignore
-            } finally {
-                setWatchlistPnlLoading(false);
+                if (attempt < 1) {
+                    setTimeout(() => {
+                        fetchWatchlistPnl(chips, attempt + 1);
+                    }, 1500);
+                    return;
+                }
+                setWatchlistPnlError('일시적으로 시세 조회가 지연되었습니다. 우측 [손익 갱신] 버튼을 눌러주세요.');
             }
+            setWatchlistPnlLoading(false);
         },
         [adminHeaders]
     );
@@ -1740,7 +1758,30 @@ export default function TradingAgentsFloorWidget({
                     setTop3Error('TOP 3 추천 종목을 산출하지 못했습니다.');
                 }
             } catch (err: any) {
-                setTop3Error(`TOP 3 스캔 지연: ${err?.message || '잠시 후 다시 시도해 주세요.'}`);
+                // 스캔 지연 시 최신 캐시 TOP 3라도 먼저 불러와 빈 화면·503 노출 최소화
+                try {
+                    const fb = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/top3`, {
+                        headers: adminHeaders,
+                        cache: 'no-store',
+                    });
+                    if (fb.ok) {
+                        const fbJson = await fb.json();
+                        if (fbJson?.status === 'success' && Array.isArray(fbJson.items) && fbJson.items.length > 0) {
+                            setTop3Items(fbJson.items);
+                            setTop3Meta({
+                                generatedAt: fbJson.generated_at || '',
+                                scannedCount: Number(fbJson.scanned_count || 0),
+                                elapsedSec: Number(fbJson.elapsed_sec || 0),
+                                fromCache: true,
+                            });
+                            setTop3Error('');
+                            return;
+                        }
+                    }
+                } catch {
+                    // ignore
+                }
+                setTop3Error('서버가 잠시 혼잡해 스캔이 지연되었습니다. 우측 [🔍 TOP 3 새로 발굴]을 다시 눌러주세요.');
             } finally {
                 setTop3Loading(false);
             }
@@ -1748,11 +1789,11 @@ export default function TradingAgentsFloorWidget({
         [adminHeaders, capitalKrw, watchlistChips]
     );
 
-    // 페이지 진입 시 0.01초 캐시 TOP 3 즉시 로드 (캐시 없으면 1회 자동 스캔)
+    // 페이지 진입 시 0.01초 캐시 TOP 3 즉시 로드 (일시 지연 시 가벼운 캐시 1회 재시도, 진짜 캐시 없을 때만 자동 스캔)
     useEffect(() => {
         if (didInitTop3Ref.current) return;
         didInitTop3Ref.current = true;
-        const loadCachedTop3 = async () => {
+        const loadCachedTop3 = async (attempt = 0) => {
             try {
                 const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/top3`, {
                     headers: adminHeaders,
@@ -1768,12 +1809,20 @@ export default function TradingAgentsFloorWidget({
                             elapsedSec: Number(json.elapsed_sec || 0),
                             fromCache: true,
                         });
+                        setTop3Error('');
                         return;
                     }
+                    // 서버가 정상 응답했는데 캐시가 아예 비어 있을 때만 1회 스캔
+                    scanTop3(false);
+                    return;
                 }
-                scanTop3(false);
+                if (attempt < 1) {
+                    setTimeout(() => loadCachedTop3(attempt + 1), 1500);
+                }
             } catch {
-                // ignore
+                if (attempt < 1) {
+                    setTimeout(() => loadCachedTop3(attempt + 1), 1500);
+                }
             }
         };
         loadCachedTop3();
@@ -2275,7 +2324,9 @@ export default function TradingAgentsFloorWidget({
                                                             </div>
                                                         </div>
                                                     ) : (
-                                                        <div className="text-[11px] text-zinc-400">실시간 손익 계산 중…</div>
+                                                        <div className="text-[11px] text-zinc-400">
+                                                            {watchlistPnlError ? '일시 지연 · 상단 [손익 갱신] 클릭' : '실시간 손익 계산 중…'}
+                                                        </div>
                                                     )}
                                                 </div>
                                             ) : (
