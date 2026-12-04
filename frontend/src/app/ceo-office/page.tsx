@@ -927,6 +927,141 @@ function parseChangePct(changePctVal: any, priceStrVal?: any): number {
     return 0;
 }
 
+/**
+ * 종목별 실제 현재가 · 변동성(등락률/위험도/50일선) · KRX 호가단위 손절 가격 · 1순위 경계 리스크를
+ * 결합하여 최서연 CRO의 종목 맞춤형 방어 지침 문구를 자동 생성합니다.
+ */
+function buildStockCustomCroGuideline(opts: {
+    stockName?: string;
+    stockCode?: string;
+    currentPriceRaw?: any;
+    changePct?: number;
+    primaryRiskTrigger?: string;
+    explicitStopLossStr?: string;
+    explicitSafeEntryStr?: string;
+    ma50?: number | null;
+    riskScore?: number;
+    isKrHint?: boolean;
+}) {
+    const name = String(opts.stockName || '해당 종목').trim();
+    const code = String(opts.stockCode || '').replace(/\.(KS|KQ)$/i, '').trim();
+    const rawStr = String(opts.currentPriceRaw ?? '').trim();
+    const isUs =
+        opts.isKrHint === false ||
+        rawStr.includes('$') ||
+        (!!code && /^[A-Za-z.\-]+$/.test(code));
+
+    // 괄호(등락률) 앞의 순수 현재가 숫자 파싱
+    const priceHead = rawStr.split('(')[0].replace(/,/g, '');
+    const mNum = priceHead.match(/(\d+(?:\.\d+)?)/);
+    const currNum = typeof opts.currentPriceRaw === 'number'
+        ? opts.currentPriceRaw
+        : (mNum ? parseFloat(mNum[1]) : 0);
+
+    const roundKrx = (p: number) => {
+        const v = Math.max(100, p);
+        const tick =
+            v < 2000 ? 1 :
+            v < 5000 ? 5 :
+            v < 20000 ? 10 :
+            v < 50000 ? 50 :
+            v < 200000 ? 100 :
+            v < 500000 ? 500 : 1000;
+        return Math.round(v / tick) * tick;
+    };
+    const fmtPrice = (p: number) =>
+        isUs
+            ? `$${p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : `${roundKrx(p).toLocaleString()}원`;
+
+    const chg = typeof opts.changePct === 'number' && !isNaN(opts.changePct) ? opts.changePct : 0;
+    const riskScore = typeof opts.riskScore === 'number' ? opts.riskScore : 3;
+
+    // 종목 변동성·시장·위험도에 맞춘 동적 손절 폭 산출
+    let slPct = isUs ? -4.5 : -3.5;
+    if (!isUs) {
+        if (chg >= 4.0 || riskScore >= 4) slPct = -3.0;
+        else if (chg <= -3.0) slPct = -3.8;
+        else if (Math.abs(chg) >= 2.0) slPct = -3.5;
+        else slPct = -3.5;
+    } else if (chg >= 4.0) {
+        slPct = -4.0;
+    }
+
+    const explicitStopClean = String(opts.explicitStopLossStr || '').split(' ')[0].trim();
+    const hasExplicitStop = !!explicitStopClean && /\d/.test(explicitStopClean) && explicitStopClean !== '-';
+    const stopPriceStr = hasExplicitStop
+        ? explicitStopClean
+        : (currNum > 0 ? fmtPrice(currNum * (1 + slPct / 100)) : `${slPct}% 방어선`);
+
+    const explicitEntryClean = String(opts.explicitSafeEntryStr || '').split(' ')[0].trim();
+    const hasExplicitEntry = !!explicitEntryClean && /\d/.test(explicitEntryClean) && explicitEntryClean !== '-';
+    const pullbackStr = hasExplicitEntry
+        ? explicitEntryClean
+        : (currNum > 0 ? fmtPrice(currNum * 0.98) : '');
+
+    const currStr = currNum > 0 ? fmtPrice(currNum) : '';
+
+    // 1순위 경계 리스크 트리거에서 앞 이모지·접두 기호를 걷어내고 핵심 키워드 추출
+    const cleanTrigger = String(opts.primaryRiskTrigger || '')
+        .replace(/^[^\w가-힣]+/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const riskCore = cleanTrigger.length > 26 ? `${cleanTrigger.slice(0, 26)}…` : cleanTrigger;
+
+    const ma50Val = typeof opts.ma50 === 'number' && opts.ma50 > 0 ? opts.ma50 : 0;
+    const belowMa50 = ma50Val > 0 && currNum > 0 && currNum < ma50Val;
+
+    const nameTag = currStr ? `${name}(현재가 ${currStr})` : name;
+    const topicParticle = (() => {
+        if (currStr) return '은'; // '원' 또는 숫자 끝
+        const lastChar = name.charAt(name.length - 1);
+        const codePt = lastChar.charCodeAt(0);
+        if (codePt >= 0xac00 && codePt <= 0xd7a3) {
+            return (codePt - 0xac00) % 28 !== 0 ? '은' : '는';
+        }
+        return '은';
+    })();
+    const riskClause = riskCore ? `‘${riskCore}’` : '돌발 대외 리스크';
+
+    let lead = '';
+    let entryRule = '';
+    let stopRule = hasExplicitStop || currNum > 0
+        ? `${stopPriceStr}(${slPct}%) 이탈 시 기계적 손절`
+        : `${slPct}% 손절 방어선을 엄수`;
+
+    if (chg >= 3.5) {
+        lead = `${nameTag}${topicParticle} 오늘 +${chg.toFixed(1)}% 단기 급등 구간이며 ${riskClause} 돌발 시 차익 매물이 쏟아질 수 있습니다.`;
+        entryRule = pullbackStr ? `고점 추격 금지 · ${pullbackStr} 부근 눌림 대기` : '시초가·고점 추격매수 금지';
+        stopRule = `${stopPriceStr}(${slPct}%) 이탈 시 즉시 손절`;
+    } else if (chg <= -2.0) {
+        lead = `${nameTag}${topicParticle} 오늘 ${chg.toFixed(1)}% 조정 흐름이며 ${riskClause} 악재 전이 여부를 반드시 점검해야 합니다.`;
+        entryRule = '성급한 물타기 금지 · 저점 지지 확인 후 소액 분할';
+        stopRule = `${stopPriceStr}(${slPct}%) 이탈 시 칼손절`;
+    } else if (belowMa50) {
+        lead = `${nameTag}${topicParticle} 중기 50일선(${fmtPrice(ma50Val)}) 아래 구간이라 ${riskClause} 경계가 우선입니다.`;
+        entryRule = pullbackStr ? `예산 절반 이하 ${pullbackStr} 부근 분할 접근` : '예산 절반 이하 소액 분할 접근';
+        stopRule = `${stopPriceStr}(${slPct}%) 방어선을 엄수`;
+    } else if (chg >= 0.5) {
+        lead = `${nameTag}${topicParticle} 흐름이 양호하나 ${riskClause} 변수 돌발 시 흔들릴 수 있으므로,`;
+        entryRule = pullbackStr ? `${pullbackStr} 부근 2~3회 분할 진입` : '2~3회 분할 진입 원칙';
+        stopRule = `${stopPriceStr}(${slPct}%) 이탈 시 손절`;
+    } else {
+        lead = `${nameTag}${topicParticle} 방향성 탐색 구간입니다. ${riskClause} 부각 여부를 확인하며,`;
+        entryRule = pullbackStr ? `${pullbackStr} 지지 확인 후 분할 매수` : '바닥 지지 확인 후 분할 매수';
+        stopRule = `${stopPriceStr}(${slPct}%) 이탈 시 손절`;
+    }
+
+    return {
+        lead,
+        entryRule,
+        stopRule,
+        stopPriceStr,
+        slPct,
+        shortStopBadge: currNum > 0 || hasExplicitStop ? `${stopPriceStr}(${slPct}%) 손절` : `${slPct}% 손절선`,
+    };
+}
+
 function detectSectorType(stockName: string, title: string = "", categoryBadge: string = ""): string {
     const s = `${stockName} ${title} ${categoryBadge}`.toLowerCase();
     const nameLower = (stockName || '').toLowerCase();
@@ -4529,15 +4664,37 @@ export default function CeoOfficePage() {
                         </div>
                     </div>
 
-                    <div className="bg-gradient-to-r from-purple-950/40 via-slate-900/90 to-purple-950/40 border border-purple-500/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-md">
-                        <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/40 font-black text-[10px]">🛡️ CRO 리스크 방어 결론</span>
-                            <span className="text-zinc-200 text-[11px] font-bold break-keep">
-                                상승 동력이 유효하더라도 위 경계 리스크가 돌발할 수 있으므로, <strong className="text-amber-300">시초가 추격매수 금지</strong> 및 <strong className="text-purple-300 font-mono">-3.5% 손절 방어선</strong>을 엄수하십시오.
-                            </span>
-                        </div>
-                        <span className="text-[10px] font-mono text-purple-300 font-bold shrink-0">기안: 최서연 상무 (CRO)</span>
-                    </div>
+                    {(() => {
+                        const croGuide = buildStockCustomCroGuideline({
+                            stockName: r.stock_name,
+                            stockCode: r.stock_code,
+                            currentPriceRaw: r.current_price,
+                            changePct: rawChg,
+                            primaryRiskTrigger: riskList?.[0]?.trigger,
+                            explicitStopLossStr: effAudit?.stopLossStr,
+                            explicitSafeEntryStr: effAudit?.safeEntryStr,
+                            ma50: tech?.ma50,
+                            riskScore: effAudit?.riskScore,
+                            isKrHint: isKr,
+                        });
+                        return (
+                            <div className="bg-gradient-to-r from-purple-950/40 via-slate-900/90 to-purple-950/40 border border-purple-500/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-md">
+                                <div className="flex items-start sm:items-center gap-2 flex-1 min-w-0">
+                                    <span className="px-2 py-0.5 rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/40 font-black text-[10px] shrink-0">
+                                        🛡️ CRO 맞춤 방어 결론
+                                    </span>
+                                    <span className="text-zinc-200 text-[11px] font-bold break-keep leading-relaxed">
+                                        {croGuide.lead}{' '}
+                                        <strong className="text-amber-300">{croGuide.entryRule}</strong> 및{' '}
+                                        <strong className="text-purple-300 font-mono">{croGuide.stopRule}</strong>하십시오.
+                                    </span>
+                                </div>
+                                <span className="text-[10px] font-mono text-purple-300 font-bold shrink-0">
+                                    기안: 최서연 상무 (CRO) · {croGuide.shortStopBadge}
+                                </span>
+                            </div>
+                        );
+                    })()}
 
                     {deepReport && (
                         <div className="bg-black/70 border border-indigo-500/40 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xl">
@@ -9191,7 +9348,15 @@ export default function CeoOfficePage() {
                                                                                 </div>
                                                                                 <div className="mt-2 pt-1.5 border-t border-white/5 flex items-center justify-between text-[10px] text-zinc-400">
                                                                                     <span>기안: 최서연 상무</span>
-                                                                                    <span className="text-purple-300 font-bold">-3.5% 손절선 엄수</span>
+                                                                                    <span className="text-purple-300 font-bold font-mono">
+                                                                                        {buildStockCustomCroGuideline({
+                                                                                            stockName: activeDoc.stock_name,
+                                                                                            stockCode: activeDoc.stock_code,
+                                                                                            currentPriceRaw: (activeDoc as any).current_price,
+                                                                                            changePct: parseChangePct((activeDoc as any).change_pct, (activeDoc as any).current_price),
+                                                                                            explicitStopLossStr: riskData?.defenseRules?.find((x: any) => String(x?.title || '').includes('손절'))?.target,
+                                                                                        }).shortStopBadge}
+                                                                                    </span>
                                                                                 </div>
                                                                             </div>
                                                                         </div>
@@ -9390,20 +9555,37 @@ export default function CeoOfficePage() {
                                                                                         </div>
                                                                                     </div>
 
-                                                                                    {/* 🛡️ 하단: 최서연 CRO 리스크 방어 가이드 & 손절선 */}
-                                                                                    <div className="bg-gradient-to-r from-purple-950/40 via-slate-900/90 to-purple-950/40 border border-purple-500/35 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                                                                        <div className="flex items-center gap-2">
-                                                                                            <span className="px-2 py-0.5 rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/40 font-black text-[10px]">
-                                                                                                🛡️ CRO 리스크 방어 지침
-                                                                                            </span>
-                                                                                            <span className="text-zinc-200 text-[11px] font-bold">
-                                                                                                호재(상승 동력)가 뚜렷하더라도 위 경계 리스크가 돌발할 수 있으므로, <strong className="text-amber-300">시초가 추격매수 금지</strong> 및 <strong className="text-purple-300 font-mono">-3.5% 손절 방어선</strong>을 엄수하십시오.
-                                                                                            </span>
-                                                                                        </div>
-                                                                                        <span className="text-[10px] font-mono text-purple-300 font-bold shrink-0">
-                                                                                            기안: 최서연 상무 (CRO)
-                                                                                        </span>
-                                                                                    </div>
+                                                                                    {/* 🛡️ 하단: 최서연 CRO 종목별 맞춤 리스크 방어 지침 & 실제 계산 손절가 */}
+                                                                                    {(() => {
+                                                                                        const stopRuleTarget = riskData?.defenseRules?.find((x: any) => String(x?.title || '').includes('손절'))?.target;
+                                                                                        const entryRuleTarget = riskData?.defenseRules?.find((x: any) => String(x?.title || '').includes('진입') || String(x?.title || '').includes('매수'))?.target;
+                                                                                        const croGuide = buildStockCustomCroGuideline({
+                                                                                            stockName: activeDoc.stock_name,
+                                                                                            stockCode: activeDoc.stock_code,
+                                                                                            currentPriceRaw: (activeDoc as any).current_price,
+                                                                                            changePct: rawChg,
+                                                                                            primaryRiskTrigger: riskList?.[0]?.trigger,
+                                                                                            explicitStopLossStr: stopRuleTarget,
+                                                                                            explicitSafeEntryStr: entryRuleTarget,
+                                                                                        });
+                                                                                        return (
+                                                                                            <div className="bg-gradient-to-r from-purple-950/40 via-slate-900/90 to-purple-950/40 border border-purple-500/35 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                                                                <div className="flex items-start sm:items-center gap-2 flex-1 min-w-0">
+                                                                                                    <span className="px-2 py-0.5 rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/40 font-black text-[10px] shrink-0">
+                                                                                                        🛡️ CRO 맞춤 방어 지침
+                                                                                                    </span>
+                                                                                                    <span className="text-zinc-200 text-[11px] font-bold break-keep leading-relaxed">
+                                                                                                        {croGuide.lead}{' '}
+                                                                                                        <strong className="text-amber-300">{croGuide.entryRule}</strong> 및{' '}
+                                                                                                        <strong className="text-purple-300 font-mono">{croGuide.stopRule}</strong>하십시오.
+                                                                                                    </span>
+                                                                                                </div>
+                                                                                                <span className="text-[10px] font-mono text-purple-300 font-bold shrink-0">
+                                                                                                    기안: 최서연 상무 (CRO) · {croGuide.shortStopBadge}
+                                                                                                </span>
+                                                                                            </div>
+                                                                                        );
+                                                                                    })()}
                                                                                 </div>
                                                                             );
                                                                         })()}
