@@ -167,7 +167,7 @@ export default function BlogListClient({ initialPosts, totalPages, currentPage }
             </div>
 
             {/* 결과 카운트 안내 */}
-            <div className="flex items-center justify-between mb-6 px-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-6 px-1">
                 <div className="text-xs md:text-sm font-bold text-gray-400 flex items-center gap-2">
                     <BarChart2 className="w-4 h-4 text-blue-400" />
                     <span>총 <strong className="text-blue-400">{filteredPosts.length}</strong>개의 전문가 마켓 리포트</span>

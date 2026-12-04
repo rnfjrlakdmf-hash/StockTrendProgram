@@ -7375,7 +7375,7 @@ export default function CeoOfficePage() {
                         </div>
 
                         {/* 우측 상단 전자결재 현황판 & 일괄 서명 버튼 (하이엔드 데스크 허브) */}
-                        <div className="bg-gradient-to-b from-[#0d172e] via-[#091022] to-[#0a1329] border-2 border-amber-500/40 rounded-2xl p-5 min-w-[300px] lg:w-[335px] backdrop-blur-xl shadow-[0_10px_35px_rgba(245,158,11,0.15)] shrink-0 space-y-4">
+                        <div className="bg-gradient-to-b from-[#0d172e] via-[#091022] to-[#0a1329] border-2 border-amber-500/40 rounded-2xl p-4 sm:p-5 w-full lg:w-[335px] lg:min-w-[300px] backdrop-blur-xl shadow-[0_10px_35px_rgba(245,158,11,0.15)] shrink-0 space-y-4">
                             <div className="flex items-center justify-between text-xs text-gray-400">
                                 <span className="font-extrabold text-amber-300 flex items-center gap-1.5">
                                     <span className="text-sm">📋</span>

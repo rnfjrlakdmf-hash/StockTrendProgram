@@ -225,39 +225,39 @@ export default function MarketIndicators({ limit }: MarketIndicatorsProps) {
     return (
         <div className="space-y-4">
             {/* Top Bar: Data Sync Status */}
-            <div className="flex justify-between items-center px-1">
+            <div className="flex flex-wrap justify-between items-center gap-2 px-1">
                 <div className="flex items-center gap-2">
                     <h2 className="text-sm font-bold text-gray-300 tracking-tight flex items-center gap-2">
-                        <Globe className="w-4 h-4 text-cyan-400" />
-                        글로벌 매크로 & 실시간 지표 분석
+                        <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
+                        글로벌 매크로 &amp; 실시간 지표 분석
                     </h2>
                 </div>
-                <div className="bg-zinc-900/90 border border-white/10 px-3.5 py-1.5 rounded-full flex items-center gap-2 shadow-md">
-                    <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span className="text-[11px] font-mono font-bold text-emerald-400 tracking-tight flex items-center gap-1.5">
-                        <Activity className="w-3.5 h-3.5" /> 데이터 실시간 동기화: {lastUpdated || 'SYNCING...'}
+                <div className="bg-zinc-900/90 border border-white/10 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-md">
+                    <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                    <span className="text-[10.5px] sm:text-[11px] font-mono font-bold text-emerald-400 tracking-tight flex items-center gap-1 whitespace-nowrap">
+                        <Activity className="w-3 h-3 shrink-0" /> 동기화: {lastUpdated || 'SYNCING...'}
                     </span>
                 </div>
             </div>
 
             {/* 2-Column Balanced Dashboard Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-10 items-stretch">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 mb-10 items-stretch">
                 {/* 1. Left Card: 글로벌 지수 실시간 차트 (TradingView) */}
-                <div className="flex flex-col h-full min-h-[560px]">
+                <div className="flex flex-col h-full min-h-[420px] lg:min-h-[560px]">
                     <TradingViewIndicesWidget />
                 </div>
 
                 {/* 2. Right Card: 글로벌 거시경제 & 원자재 통합 허브 (환율 · 원자재 · 채권 · 기준금리) */}
-                <div className="bg-gradient-to-b from-zinc-900/90 via-zinc-900/90 to-zinc-950 border border-white/10 rounded-3xl overflow-hidden shadow-2xl backdrop-blur-md flex flex-col h-full min-h-[560px]">
+                <div className="bg-gradient-to-b from-zinc-900/90 via-zinc-900/90 to-zinc-950 border border-white/10 rounded-3xl overflow-hidden shadow-2xl backdrop-blur-md flex flex-col h-full min-h-[420px] lg:min-h-[560px]">
                     {/* Header */}
-                    <div className="bg-zinc-950/80 border-b border-white/10 px-5 py-3.5 flex justify-between items-center">
-                        <div className="flex items-center gap-2.5">
-                            <div className="p-1.5 bg-emerald-500/10 border border-emerald-500/20 rounded-xl">
+                    <div className="bg-zinc-950/80 border-b border-white/10 px-4 sm:px-5 py-3.5 flex justify-between items-center gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="p-1.5 bg-emerald-500/10 border border-emerald-500/20 rounded-xl shrink-0">
                                 <DollarSign className="w-4 h-4 text-emerald-400" />
                             </div>
-                            <div>
-                                <span className="font-black text-white text-sm tracking-tight block">
-                                    글로벌 거시경제 & 자산 지표
+                            <div className="min-w-0">
+                                <span className="font-black text-white text-sm tracking-tight block truncate">
+                                    글로벌 거시경제 &amp; 자산 지표
                                 </span>
                                 <span className="text-[10px] text-gray-400 font-medium hidden sm:inline">
                                     환율 · 원자재 · 국채 수익률 · 주요국 기준금리 통합
@@ -266,7 +266,7 @@ export default function MarketIndicators({ limit }: MarketIndicatorsProps) {
                         </div>
                         <button
                             onClick={() => setSelectedModalCategory({ title: currentTab.label, items: currentTab.items, icon: currentTab.icon })}
-                            className="p-1.5 rounded-xl hover:bg-white/10 text-gray-400 hover:text-white transition-colors flex items-center gap-1 text-xs"
+                            className="p-1.5 rounded-xl hover:bg-white/10 text-gray-400 hover:text-white transition-colors flex items-center gap-1 text-xs shrink-0"
                             title="전체보기"
                         >
                             <span className="text-[11px] text-gray-400 font-medium hidden md:inline">전체보기</span>
@@ -274,15 +274,15 @@ export default function MarketIndicators({ limit }: MarketIndicatorsProps) {
                         </button>
                     </div>
 
-                    {/* 4 Unified Category Tabs */}
-                    <div className="bg-black/30 border-b border-white/5 p-2 px-3 flex gap-1.5 overflow-x-auto scrollbar-none">
+                    {/* 4 Unified Category Tabs (모바일 가로 스크롤 글자 겹침 완전 방지) */}
+                    <div className="bg-black/30 border-b border-white/5 p-2 px-3 flex gap-1.5 overflow-x-auto no-scrollbar">
                         {macroTabs.map(tab => {
                             const isActive = activeTab === tab.id;
                             return (
                                 <button
                                     key={tab.id}
                                     onClick={() => setActiveTab(tab.id)}
-                                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap border ${
+                                    className={`shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap border ${
                                         isActive 
                                             ? tab.activeClass 
                                             : `text-gray-400 border-transparent ${tab.hoverClass}`
@@ -322,7 +322,7 @@ export default function MarketIndicators({ limit }: MarketIndicatorsProps) {
                             const subPrice = priceParts[1] ? `(${priceParts[1]}` : "";
 
                             return (
-                                <div key={idx} className="group flex items-center justify-between px-5 py-3 hover:bg-zinc-800/80 transition-colors relative">
+                                <div key={idx} className="group flex items-center justify-between px-3.5 sm:px-5 py-3 hover:bg-zinc-800/80 transition-colors relative">
                                     <div className="flex flex-col max-w-[55%] min-w-0">
                                         <div className="flex items-center gap-1.5">
                                             <span className="text-xs md:text-sm font-bold text-white truncate group-hover:text-amber-300 transition-colors">

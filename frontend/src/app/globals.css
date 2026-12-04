@@ -42,9 +42,46 @@ body {
   overflow-wrap: break-word;
 }
 
-/* Flex 및 Grid 자식 요소가 부모 너비를 강제로 뚫지 못하도록 자동 조절 */
-.flex > *, .grid > * {
+/* Flex 및 Grid 자식 요소가 부모 너비를 강제로 뚫지 못하도록 자동 조절
+   (단, 가로 스크롤 탭바 overflow-x-auto/scroll 내부 버튼은 찌그러져 글자가 겹치지 않도록 제외!) */
+.flex:not(.overflow-x-auto):not(.overflow-x-scroll):not(.ticker-track-stream) > *,
+.grid > * {
   min-width: 0;
+}
+
+/* 가로 스크롤 바 내부 탭·칩은 모바일에서 절대 찌그러지거나 글자가 겹치지 않도록 강제 보호 */
+.overflow-x-auto > button,
+.overflow-x-auto > a,
+.overflow-x-scroll > button,
+.overflow-x-scroll > a {
+  flex-shrink: 0;
+  min-width: max-content;
+}
+
+/* 모바일 본문 표·코드 블록이 화면 밖으로 삐져나가지 않도록 보호 */
+@media (max-width: 640px) {
+  .theory-content h2 {
+    font-size: 1.35rem !important;
+    margin-top: 2rem !important;
+    margin-bottom: 1.25rem !important;
+  }
+  .theory-content h3 {
+    font-size: 1.12rem !important;
+    margin-top: 1.75rem !important;
+    margin-bottom: 0.9rem !important;
+  }
+  .theory-content p,
+  .theory-content li {
+    font-size: 0.95rem !important;
+    line-height: 1.75 !important;
+  }
+  article table,
+  .prose table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 
 /* 모든 미디어 요소(이미지, 영상, SVG) 자동 반응형 축소 */

@@ -178,57 +178,57 @@ export default function LiveMarketHub() {
           </div>
         </div>
 
-        {/* 3대 통합 탭 셀렉터 */}
-        <div className="flex bg-zinc-900/90 rounded-2xl p-1 border border-white/10 w-full sm:w-auto justify-between sm:justify-end">
+        {/* 3대 통합 탭 셀렉터 (모바일 줄바꿈·글자 겹침 방지) */}
+        <div className="flex bg-zinc-900/90 rounded-2xl p-1 border border-white/10 w-full sm:w-auto gap-0.5 justify-between sm:justify-end">
           <button
             onClick={() => handleTabChange("ranking")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
+            className={`flex-1 sm:flex-initial flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-black whitespace-nowrap transition-all ${
               activeTab === "ranking"
                 ? "bg-indigo-600 text-white shadow-lg shadow-indigo-600/30"
                 : "text-gray-400 hover:text-white"
             }`}
           >
-            <Flame className="w-3.5 h-3.5 text-amber-400" />
+            <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
             <span>마켓 랭킹</span>
           </button>
 
           <button
             onClick={() => handleTabChange("search")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
+            className={`flex-1 sm:flex-initial flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-black whitespace-nowrap transition-all ${
               activeTab === "search"
                 ? "bg-rose-600 text-white shadow-lg shadow-rose-600/30"
                 : "text-gray-400 hover:text-white"
             }`}
           >
-            <TrendingUp className="w-3.5 h-3.5 text-rose-300" />
-            <span>급상승 검색어</span>
+            <TrendingUp className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-rose-300 shrink-0" />
+            <span>급상승 검색</span>
           </button>
 
           <button
             onClick={() => handleTabChange("crypto")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
+            className={`flex-1 sm:flex-initial flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-black whitespace-nowrap transition-all ${
               activeTab === "crypto"
                 ? "bg-amber-600 text-white shadow-lg shadow-amber-600/30"
                 : "text-gray-400 hover:text-white"
             }`}
           >
-            <Coins className="w-3.5 h-3.5 text-amber-300" />
-            <span>가상자산 24H</span>
+            <Coins className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300 shrink-0" />
+            <span>가상자산</span>
           </button>
         </div>
 
       </div>
 
-      {/* 2. 서브 컨트롤 바 (세부 옵션 + 1~5위 / 6~10위 페이징) */}
-      <div className="px-4 sm:px-5 py-2.5 bg-zinc-900/40 border-b border-white/5 flex items-center justify-between gap-2">
+      {/* 2. 서브 컨트롤 바 (모바일 자동 줄바꿈으로 버튼 충돌 방지) */}
+      <div className="px-3 sm:px-5 py-2.5 bg-zinc-900/40 border-b border-white/5 flex flex-wrap items-center justify-between gap-2">
         
         {/* 좌측 서브 카테고리 필터 */}
         {activeTab === "ranking" && (
-          <div className="flex items-center gap-1">
-            <div className="flex bg-zinc-950/80 rounded-xl p-0.5 border border-white/5">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
+            <div className="flex bg-zinc-950/80 rounded-xl p-0.5 border border-white/5 shrink-0">
               <button
                 onClick={() => { setRankingMarket("KR"); setRankingCategory("amount"); }}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                className={`px-2 py-1 rounded-lg text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap transition-all ${
                   rankingMarket === "KR" && rankingCategory === "amount" ? "bg-indigo-600 text-white" : "text-gray-400 hover:text-white"
                 }`}
               >
@@ -236,7 +236,7 @@ export default function LiveMarketHub() {
               </button>
               <button
                 onClick={() => { setRankingMarket("KR"); setRankingCategory("volume"); }}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                className={`px-2 py-1 rounded-lg text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap transition-all ${
                   rankingMarket === "KR" && rankingCategory === "volume" ? "bg-indigo-600 text-white" : "text-gray-400 hover:text-white"
                 }`}
               >
@@ -245,7 +245,7 @@ export default function LiveMarketHub() {
               <div className="w-px bg-white/10 mx-0.5 my-1" />
               <button
                 onClick={() => { setRankingMarket("US"); setRankingCategory("amount"); }}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                className={`px-2 py-1 rounded-lg text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap transition-all ${
                   rankingMarket === "US" && rankingCategory === "amount" ? "bg-indigo-600 text-white" : "text-gray-400 hover:text-white"
                 }`}
               >
@@ -253,7 +253,7 @@ export default function LiveMarketHub() {
               </button>
               <button
                 onClick={() => { setRankingMarket("US"); setRankingCategory("volume"); }}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                className={`px-2 py-1 rounded-lg text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap transition-all ${
                   rankingMarket === "US" && rankingCategory === "volume" ? "bg-indigo-600 text-white" : "text-gray-400 hover:text-white"
                 }`}
               >
@@ -279,10 +279,10 @@ export default function LiveMarketHub() {
 
         {/* 우측 페이지 토글 (마켓 랭킹, 검색어에서 1~5위 / 6~10위 전환) */}
         {(activeTab === "ranking" || activeTab === "search") && (
-          <div className="flex bg-zinc-950/80 rounded-xl p-0.5 border border-white/5 items-center">
+          <div className="flex bg-zinc-950/80 rounded-xl p-0.5 border border-white/5 items-center shrink-0">
             <button
               onClick={() => setPage(1)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+              className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap transition-all ${
                 page === 1 ? "bg-white/20 text-white shadow-sm" : "text-gray-500 hover:text-gray-300"
               }`}
             >
@@ -290,7 +290,7 @@ export default function LiveMarketHub() {
             </button>
             <button
               onClick={() => setPage(2)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+              className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap transition-all ${
                 page === 2 ? "bg-white/20 text-white shadow-sm" : "text-gray-500 hover:text-gray-300"
               }`}
             >
@@ -348,8 +348,8 @@ export default function LiveMarketHub() {
                     key={item.symbol || idx}
                     className="flex items-center justify-between p-2.5 sm:p-3 rounded-2xl bg-zinc-950/60 hover:bg-zinc-800/80 border border-white/5 hover:border-indigo-500/30 transition-all group cursor-pointer"
                   >
-                    {/* 좌측: 순위 뱃지 + 종목명 (넓은 공간으로 종목명 100% 온전하게 표시) */}
-                    <div className="flex items-center gap-3 min-w-0 pr-2">
+                    {/* 좌측: 순위 뱃지 + 종목명 (모바일에서 긴 종목명이 가격과 겹치지 않도록 truncate + 2단 정리) */}
+                    <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 pr-2">
                       <div className={`w-6 h-6 sm:w-7 sm:h-7 flex-shrink-0 flex items-center justify-center rounded-xl font-black text-xs ${
                         actualRank === 1 ? "bg-gradient-to-br from-amber-300 to-amber-500 text-black shadow-md shadow-amber-500/20" :
                         actualRank === 2 ? "bg-gradient-to-br from-slate-200 to-slate-400 text-black shadow-md" :
@@ -359,11 +359,11 @@ export default function LiveMarketHub() {
                         {actualRank}
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-xs sm:text-sm md:text-base text-white group-hover:text-indigo-300 transition-colors whitespace-nowrap">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 min-w-0 flex-1">
+                        <span className="font-bold text-xs sm:text-sm md:text-base text-white group-hover:text-indigo-300 transition-colors truncate">
                           {item.name}
                         </span>
-                        <span className="text-[10px] text-gray-500 font-mono font-bold bg-white/5 border border-white/10 px-1.5 py-0.2 rounded whitespace-nowrap">
+                        <span className="text-[9.5px] sm:text-[10px] text-gray-500 font-mono font-bold bg-white/5 border border-white/10 px-1.5 py-0.2 rounded whitespace-nowrap w-fit shrink-0">
                           {item.symbol}
                         </span>
                       </div>
@@ -420,8 +420,8 @@ export default function LiveMarketHub() {
                     key={idx}
                     className="flex items-center justify-between p-2.5 sm:p-3 rounded-2xl bg-zinc-950/60 hover:bg-zinc-800/80 border border-white/5 hover:border-rose-500/30 transition-all group cursor-pointer"
                   >
-                    {/* 좌측: 순위 뱃지 + 종목명 (넓은 공간으로 종목명 100% 온전하게 표시) */}
-                    <div className="flex items-center gap-3 min-w-0 pr-2">
+                    {/* 좌측: 순위 뱃지 + 종목명 (모바일에서 가격과 겹치지 않도록 truncate 적용) */}
+                    <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 pr-2">
                       <div className={`w-6 h-6 sm:w-7 sm:h-7 flex-shrink-0 flex items-center justify-center rounded-xl font-black text-xs ${
                         actualRank === 1 ? "bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-md shadow-rose-500/20" :
                         actualRank === 2 ? "bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-md" :
@@ -431,12 +431,12 @@ export default function LiveMarketHub() {
                         {actualRank}
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-xs sm:text-sm md:text-base text-white group-hover:text-rose-300 transition-colors whitespace-nowrap">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 min-w-0 flex-1">
+                        <span className="font-bold text-xs sm:text-sm md:text-base text-white group-hover:text-rose-300 transition-colors truncate">
                           {item.name}
                         </span>
                         {item.symbol && (
-                          <span className="text-[10px] text-gray-500 font-mono font-bold bg-white/5 border border-white/10 px-1.5 py-0.2 rounded whitespace-nowrap">
+                          <span className="text-[9.5px] sm:text-[10px] text-gray-500 font-mono font-bold bg-white/5 border border-white/10 px-1.5 py-0.2 rounded whitespace-nowrap w-fit shrink-0">
                             {item.symbol}
                           </span>
                         )}
@@ -484,15 +484,15 @@ export default function LiveMarketHub() {
                     className="flex items-center justify-between p-2 sm:p-2.5 rounded-2xl bg-zinc-950/60 hover:bg-zinc-800/80 border border-white/5 hover:border-amber-500/30 transition-all group cursor-default"
                   >
                     {/* 좌측: 코인 한글명 + 심볼 */}
-                    <div className="flex items-center gap-3 min-w-0 pr-2">
+                    <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 pr-2">
                       <div className="w-6 h-6 sm:w-7 sm:h-7 flex-shrink-0 flex items-center justify-center rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 font-black text-[11px]">
                         🪙
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-xs sm:text-sm md:text-base text-white group-hover:text-amber-300 transition-colors whitespace-nowrap">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 min-w-0 flex-1">
+                        <span className="font-bold text-xs sm:text-sm md:text-base text-white group-hover:text-amber-300 transition-colors truncate">
                           {coin.korean_name}
                         </span>
-                        <span className="text-[10px] text-gray-400 font-mono font-bold bg-white/5 border border-white/10 px-1.5 py-0.2 rounded whitespace-nowrap">
+                        <span className="text-[9.5px] sm:text-[10px] text-gray-400 font-mono font-bold bg-white/5 border border-white/10 px-1.5 py-0.2 rounded whitespace-nowrap w-fit shrink-0">
                           {symbol}
                         </span>
                       </div>

@@ -515,7 +515,7 @@ export default function EconomicsListClient({
                             <button
                                 type="button"
                                 onClick={() => setActiveCategory("all")}
-                                className={`shrink-0 px-3.5 py-2 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${
+                                className={`shrink-0 whitespace-nowrap px-3.5 py-2 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${
                                     activeCategory === "all"
                                         ? "bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black shadow-md"
                                         : "bg-white/5 border border-white/10 text-gray-300 hover:bg-white/10"
@@ -530,7 +530,7 @@ export default function EconomicsListClient({
                                         key={cat.id}
                                         type="button"
                                         onClick={() => setActiveCategory(cat.id)}
-                                        className={`shrink-0 px-3.5 py-2 rounded-xl text-xs md:text-sm font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                                        className={`shrink-0 whitespace-nowrap px-3.5 py-2 rounded-xl text-xs md:text-sm font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                                             isActive
                                                 ? "bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black shadow-md"
                                                 : "bg-white/5 border border-white/10 text-gray-300 hover:bg-white/10"

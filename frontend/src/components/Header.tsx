@@ -327,22 +327,22 @@ export default function Header({ title = "대시보드", subtitle = "환영합�
         <>
         <header className="sticky top-0 z-[100] border-b border-white/10 bg-[#07080d]/90 backdrop-blur-2xl transition-all duration-300 shadow-2xl">
             {/* Top Navigation Row */}
-            <div className="flex flex-row items-center justify-between px-4 py-2.5 md:px-6 md:py-3 gap-3 min-w-0">
-                {/* 1. Left: Title & Subtitle */}
-                <div className="flex items-center gap-2 shrink-0 z-10">
+            <div className="flex flex-row items-center justify-between px-2.5 sm:px-4 py-2 md:px-6 md:py-3 gap-1.5 sm:gap-3 min-w-0">
+                {/* 1. Left: Title & Subtitle (모바일에서 우측 검색·프로필 아이콘을 밀어내지 않도록 flex-1 min-w-0 적용) */}
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 lg:flex-initial z-10">
                     <button
                         onClick={() => window.dispatchEvent(new Event('open-mobile-sidebar'))}
-                        className="md:hidden p-2 rounded-xl bg-white/5 hover:bg-white/10 text-orange-400 active:scale-95 transition-all cursor-pointer border border-white/10"
+                        className="md:hidden p-1.5 sm:p-2 rounded-xl bg-white/5 hover:bg-white/10 text-orange-400 active:scale-95 transition-all cursor-pointer border border-white/10 shrink-0"
                         aria-label="메뉴 열기"
                     >
-                        <Menu className="h-5 w-5" />
+                        <Menu className="h-4 w-4 sm:h-5 sm:w-5" />
                     </button>
-                    <div className="flex flex-col min-w-0 max-w-[180px] sm:max-w-[240px] md:max-w-[280px] lg:max-w-[320px]">
-                        <h2 className="text-base sm:text-lg md:text-xl font-black text-white tracking-tight flex items-center gap-2 whitespace-nowrap truncate">
+                    <div className="flex flex-col min-w-0 flex-1 lg:max-w-[300px]">
+                        <h2 className="text-sm sm:text-lg md:text-xl font-black text-white tracking-tight block truncate">
                             {title}
                         </h2>
                         {subtitle && (
-                            <p className="text-[10px] md:text-xs text-gray-400 font-medium hidden md:block whitespace-nowrap truncate tracking-tight">
+                            <p className="text-[10px] md:text-xs text-gray-400 font-medium hidden md:block truncate tracking-tight">
                                 {subtitle}
                             </p>
                         )}
@@ -399,10 +399,10 @@ export default function Header({ title = "대시보드", subtitle = "환영합�
                 </nav>
 
                 {/* 3. Right: Search & Actions */}
-                <div className="flex items-center gap-2 md:gap-3 justify-end shrink-0 z-10">
+                <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3 justify-end shrink-0 z-10">
                     {/* Global Search Bar */}
-                    <div className="relative w-32 sm:w-40 md:w-48 group transition-all duration-300 shrink-0">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <div className="relative w-24 sm:w-40 md:w-48 group transition-all duration-300 shrink-0">
+                        <div className="absolute inset-y-0 left-0 pl-2.5 sm:pl-3 flex items-center pointer-events-none">
                             <Search className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-gray-400 group-hover:text-gray-200 group-focus-within:text-blue-400 transition-colors" />
                         </div>
                         <input
@@ -410,15 +410,15 @@ export default function Header({ title = "대시보드", subtitle = "환영합�
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             onKeyDown={handleKeyDown}
-                            placeholder="종목/테마 검색"
-                            className="block w-full pl-9 pr-3 py-1.5 md:py-2 border border-white/10 rounded-full bg-white/5 text-xs placeholder-gray-500 text-white focus:outline-none focus:ring-1 focus:ring-blue-500/50 focus:border-blue-500/50 focus:bg-white/10 transition-all shadow-glass hover:bg-white/10"
+                            placeholder="종목 검색"
+                            className="block w-full pl-7 sm:pl-9 pr-2 sm:pr-3 py-1.5 md:py-2 border border-white/10 rounded-full bg-white/5 text-[11px] sm:text-xs placeholder-gray-500 text-white focus:outline-none focus:ring-1 focus:ring-blue-500/50 focus:border-blue-500/50 focus:bg-white/10 transition-all shadow-glass hover:bg-white/10"
                         />
                     </div>
 
-                <div className="flex items-center justify-end gap-3" ref={dropdownRef}>
+                <div className="flex items-center justify-end gap-1.5 sm:gap-2.5" ref={dropdownRef}>
                     {user && !user.is_guest && (
-                        <Link href="/alerts" className="relative p-2 rounded-xl bg-white/5 border border-white/5 hover:bg-white/10 transition-all hover:shadow-glass group">
-                            <Bell className="w-5 h-5 text-gray-300 group-hover:text-white transition-colors" />
+                        <Link href="/alerts" className="relative p-1.5 sm:p-2 rounded-xl bg-white/5 border border-white/5 hover:bg-white/10 transition-all hover:shadow-glass group shrink-0">
+                            <Bell className="w-4 h-4 sm:w-5 sm:h-5 text-gray-300 group-hover:text-white transition-colors" />
                             {unreadAlertsCount > 0 && (
                                 <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[18px] flex items-center justify-center border border-[#0a0a0c] z-10 shadow-lg animate-pulse">
                                     {unreadAlertsCount > 99 ? '99+' : unreadAlertsCount}
@@ -426,10 +426,10 @@ export default function Header({ title = "대시보드", subtitle = "환영합�
                             )}
                         </Link>
                     )}
-                    <div className="relative">
+                    <div className="relative shrink-0">
                         <button 
                             onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
-                            className="rounded-xl border border-white/5 bg-white/5 p-1 flex items-center gap-2 pr-3 hover:bg-white/10 transition-all shrink-0 relative hover:shadow-glass group"
+                            className="rounded-xl border border-white/5 bg-white/5 p-1 md:pr-3 flex items-center gap-2 hover:bg-white/10 transition-all shrink-0 relative hover:shadow-glass group"
                         >
                             
                             {user && !user.is_guest ? (
@@ -459,7 +459,7 @@ export default function Header({ title = "대시보드", subtitle = "환영합�
 
                         {/* Dropdown Menu - Executive Profile Hub */}
                         {isProfileMenuOpen && (
-                            <div className="absolute right-0 mt-3 w-[calc(100vw-2rem)] max-w-[340px] bg-zinc-950/95 backdrop-blur-2xl border border-blue-500/30 rounded-3xl p-4 sm:p-5 flex flex-col gap-3 z-50 animate-in slide-in-from-top-2 duration-200 shadow-[0_20px_50px_rgba(0,0,0,0.85),0_0_30px_rgba(59,130,246,0.2)]">
+                            <div className="absolute right-0 mt-3 w-[calc(100vw-1.5rem)] max-w-[340px] max-h-[82vh] overflow-y-auto bg-zinc-950/95 backdrop-blur-2xl border border-blue-500/30 rounded-3xl p-4 sm:p-5 flex flex-col gap-3 z-50 animate-in slide-in-from-top-2 duration-200 shadow-[0_20px_50px_rgba(0,0,0,0.85),0_0_30px_rgba(59,130,246,0.2)]">
                                 
                                 {/* 1. 회원 프로필 헤더 & 회원 등급 */}
                                 <div className="flex items-center justify-between pb-3 border-b border-white/10">

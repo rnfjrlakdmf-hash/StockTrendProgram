@@ -48,19 +48,19 @@ export default function HomeClient({
             </span>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0 flex-wrap text-[11px]">
+          <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto sm:overflow-visible no-scrollbar sm:flex-wrap text-[11px] pb-0.5 sm:pb-0">
             {isAdmin && (
               <>
                 <Link
                   href="/ceo-office"
-                  className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black transition-all shadow-xs hover:brightness-110 flex items-center gap-1"
+                  className="shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black transition-all shadow-xs hover:brightness-110 flex items-center gap-1"
                 >
                   <span>🏛️</span>
                   <span>대표이사 집무실</span>
                 </Link>
                 <Link
                   href="/research"
-                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-bold transition-all"
+                  className="shrink-0 whitespace-nowrap px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-bold transition-all"
                 >
                   📑 리서치
                 </Link>
@@ -68,31 +68,31 @@ export default function HomeClient({
             )}
             <Link
               href="/economics"
-              className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 font-bold transition-all"
+              className="shrink-0 whitespace-nowrap px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 font-bold transition-all"
             >
               🎓 1일 1경제학
             </Link>
             <Link
               href="/blog"
-              className="px-2 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 font-bold transition-all"
+              className="shrink-0 whitespace-nowrap px-2 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 font-bold transition-all"
             >
               📰 칼럼
             </Link>
             <Link
               href="/theory"
-              className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-bold transition-all"
+              className="shrink-0 whitespace-nowrap px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-bold transition-all"
             >
               📘 차트
             </Link>
             <Link
               href="/guide"
-              className="px-2 py-1 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-300 font-bold transition-all"
+              className="shrink-0 whitespace-nowrap px-2 py-1 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-300 font-bold transition-all"
             >
               📚 백과 (46선)
             </Link>
             <Link
               href="/calculator"
-              className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-bold transition-all"
+              className="shrink-0 whitespace-nowrap px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-bold transition-all"
             >
               🧮 계산기
             </Link>

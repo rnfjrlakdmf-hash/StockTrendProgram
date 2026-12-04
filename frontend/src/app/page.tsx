@@ -167,9 +167,9 @@ export default async function Home() {
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/30 text-blue-300 text-[10.5px] font-bold shrink-0">
+                  <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2.5 py-1 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-300 text-[10.5px] font-bold max-w-full leading-snug">
                     <span>🏛️ 금융 리서치 · 재무 교육 미디어</span>
-                    <span className="text-white/25">|</span>
+                    <span className="text-white/25 hidden sm:inline">|</span>
                     <span className="text-gray-300">KRX · DART · SEC 공식 공공데이터</span>
                   </span>
                   <h1 className="text-base sm:text-lg md:text-xl font-black text-white tracking-tight leading-snug break-keep">

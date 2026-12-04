@@ -31,92 +31,92 @@ export default function EditorialArchiveHub({
     <div className="space-y-10">
       {/* 1. 에디토리얼 상단 헤더 & 필터 칩 */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-5">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-lg bg-blue-500/20 text-blue-300 border border-blue-500/30 text-[11px] font-black">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <span className="px-2.5 py-0.5 rounded-lg bg-blue-500/20 text-blue-300 border border-blue-500/30 text-[10.5px] sm:text-[11px] font-black shrink-0">
               RESEARCH JOURNAL &amp; KNOWLEDGE HUB
             </span>
-            <span className="text-xs text-gray-400">
+            <span className="text-[11px] sm:text-xs text-gray-400 break-keep">
               편집책임자 윤희원 · 공공데이터 검증 금융 교육 아카이브
             </span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+          <h2 className="text-lg sm:text-2xl font-black text-white tracking-tight break-keep">
             금융 리서치 &amp; 주식 투자 지식 아카이브
           </h2>
         </div>
 
-        {/* 섹션 필터 버튼 */}
-        <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-zinc-900 border border-white/10 overflow-x-auto max-w-full">
+        {/* 섹션 필터 버튼 (모바일 가로 스크롤 글자 겹침 완전 방지) */}
+        <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-zinc-900 border border-white/10 overflow-x-auto no-scrollbar max-w-full w-full lg:w-auto">
           <button
             type="button"
             onClick={() => setActiveTab('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'all'
                 ? 'bg-white text-slate-950 shadow-md'
                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <LayoutGrid className="w-3.5 h-3.5" />
+            <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
             <span>전체 보기</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('columns')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'columns'
                 ? 'bg-blue-600 text-white shadow-md'
                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <Newspaper className="w-3.5 h-3.5" />
+            <Newspaper className="w-3.5 h-3.5 shrink-0" />
             <span>심층 칼럼 ({featuredBlogPosts.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('economics')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'economics'
                 ? 'bg-amber-500 text-slate-950 shadow-md'
                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <GraduationCap className="w-3.5 h-3.5" />
+            <GraduationCap className="w-3.5 h-3.5 shrink-0" />
             <span>1일 1경제학</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('guides')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'guides'
                 ? 'bg-purple-600 text-white shadow-md'
                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <BookOpen className="w-3.5 h-3.5" />
+            <BookOpen className="w-3.5 h-3.5 shrink-0" />
             <span>용어 백과 (46선)</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('academy')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'academy'
                 ? 'bg-emerald-600 text-white shadow-md'
                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
+            <Layers className="w-3.5 h-3.5 shrink-0" />
             <span>차트·밸류체인</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('faq')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'faq'
                 ? 'bg-sky-600 text-white shadow-md'
                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <ShieldCheck className="w-3.5 h-3.5" />
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             <span>리서치 FAQ</span>
           </button>
         </div>
@@ -126,7 +126,7 @@ export default function EditorialArchiveHub({
         {/* [섹션 1] 심층 금융 리서치 칼럼 */}
         {show('columns') && (
           <section className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
               <div>
                 <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
                   <span className="text-blue-400">📰</span>
@@ -188,7 +188,7 @@ export default function EditorialArchiveHub({
         {/* [섹션 2] 매일 1일 1경제학 공부방 */}
         {show('economics') && latestEconomicsPosts.length > 0 && (
           <section className="space-y-4 pt-6 border-t border-white/10">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
               <div>
                 <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
                   <span className="text-amber-400">🎓</span>
@@ -243,7 +243,7 @@ export default function EditorialArchiveHub({
         {/* [섹션 3] 46대 필수 주식 용어 백과사전 */}
         {show('guides') && (
           <section className="space-y-4 pt-6 border-t border-white/10">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
               <div>
                 <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
                   <span className="text-purple-400">📚</span>
@@ -285,7 +285,7 @@ export default function EditorialArchiveHub({
         {show('academy') && (
           <section className="space-y-6 pt-6 border-t border-white/10">
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
                 <h3 className="text-base font-black text-white flex items-center gap-1.5">
                   <span className="text-emerald-400">📘</span>
                   <span>차트·보조지표 &amp; 재무 분석 실전 아카데미</span>

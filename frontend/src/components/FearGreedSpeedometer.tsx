@@ -248,16 +248,16 @@ export default function FearGreedSpeedometer() {
     <div className="w-full bg-gradient-to-b from-zinc-900/90 via-zinc-900/90 to-zinc-950 border border-white/10 rounded-3xl overflow-hidden shadow-2xl backdrop-blur-md flex flex-col justify-between h-full group hover:border-white/20 transition-all duration-300">
       
       {/* 1. Header with Unified FinTech Style */}
-      <div className="bg-zinc-950/80 border-b border-white/10 px-5 py-4 flex justify-between items-center gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="p-1.5 bg-orange-500/10 border border-orange-500/20 rounded-xl relative">
+      <div className="bg-zinc-950/80 border-b border-white/10 px-4 sm:px-5 py-3.5 sm:py-4 flex justify-between items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="p-1.5 bg-orange-500/10 border border-orange-500/20 rounded-xl relative shrink-0">
             <Gauge className="w-4 h-4 text-orange-400" />
             <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-orange-500 rounded-full animate-ping"></span>
             <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-orange-500 rounded-full"></span>
           </div>
-          <div className="flex items-center gap-2">
-            <h2 className="font-black text-white text-sm tracking-tight">한국 증시 공포·탐욕 지수</h2>
-            <span className="text-[10px] font-black text-emerald-400 border border-emerald-500/40 px-1.5 py-0.2 rounded-md bg-emerald-500/10 tracking-wider">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h2 className="font-black text-white text-xs sm:text-sm tracking-tight truncate">한국 증시 공포·탐욕 지수</h2>
+            <span className="text-[10px] font-black text-emerald-400 border border-emerald-500/40 px-1.5 py-0.2 rounded-md bg-emerald-500/10 tracking-wider shrink-0">
               LIVE
             </span>
           </div>
@@ -364,12 +364,12 @@ export default function FearGreedSpeedometer() {
         </div>
       </div>
 
-      {/* 3. Four Sub-Indicators (모멘텀 · 변동성 · 등락비율 · VIX 지수) + VIX 상세 바 */}
+      {/* 3. Four Sub-Indicators (모바일 2x2 / 데스크탑 4열 — 글자 겹침·줄바꿈 완벽 방지) */}
       <div className="px-4 sm:px-5 py-2 space-y-2">
-        <div className="grid grid-cols-4 gap-1.5 sm:gap-2 bg-zinc-950/60 border border-white/5 rounded-2xl p-2.5">
-          <div className="text-center">
-            <div className="text-[11px] text-gray-400 font-medium flex items-center justify-center gap-1 mb-1">
-              <TrendingUp className="w-3 h-3 text-orange-400" /> 모멘텀
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-zinc-950/60 border border-white/5 rounded-2xl p-2.5">
+          <div className="text-center bg-white/[0.02] sm:bg-transparent rounded-xl p-1.5 sm:p-0">
+            <div className="text-[11px] text-gray-400 font-medium flex items-center justify-center gap-1 mb-1 whitespace-nowrap">
+              <TrendingUp className="w-3 h-3 text-orange-400 shrink-0" /> 모멘텀
             </div>
             <div className="text-sm font-black text-white font-mono">{data.factors?.momentum ?? 100}%</div>
             <div className="w-full bg-zinc-800/80 h-1.5 rounded-full overflow-hidden mt-1">
@@ -380,9 +380,9 @@ export default function FearGreedSpeedometer() {
             </div>
           </div>
 
-          <div className="text-center border-l border-white/5 pl-1">
-            <div className="text-[11px] text-gray-400 font-medium flex items-center justify-center gap-1 mb-1">
-              <Activity className="w-3 h-3 text-cyan-400" /> 변동성
+          <div className="text-center bg-white/[0.02] sm:bg-transparent rounded-xl p-1.5 sm:p-0 sm:border-l sm:border-white/5 sm:pl-1.5 sm:rounded-none">
+            <div className="text-[11px] text-gray-400 font-medium flex items-center justify-center gap-1 mb-1 whitespace-nowrap">
+              <Activity className="w-3 h-3 text-cyan-400 shrink-0" /> 변동성
             </div>
             <div className="text-sm font-black text-white font-mono">{data.factors?.volatility ?? 73}%</div>
             <div className="w-full bg-zinc-800/80 h-1.5 rounded-full overflow-hidden mt-1">
@@ -393,9 +393,9 @@ export default function FearGreedSpeedometer() {
             </div>
           </div>
 
-          <div className="text-center border-x border-white/5 px-1">
-            <div className="text-[11px] text-gray-400 font-medium flex items-center justify-center gap-1 mb-1">
-              <Scale className="w-3 h-3 text-emerald-400" /> 등락비율
+          <div className="text-center bg-white/[0.02] sm:bg-transparent rounded-xl p-1.5 sm:p-0 sm:border-x sm:border-white/5 sm:px-1.5 sm:rounded-none">
+            <div className="text-[11px] text-gray-400 font-medium flex items-center justify-center gap-1 mb-1 whitespace-nowrap">
+              <Scale className="w-3 h-3 text-emerald-400 shrink-0" /> 등락비율
             </div>
             <div className="text-sm font-black text-white font-mono">{data.factors?.ad_ratio ?? 44}%</div>
             <div className="w-full bg-zinc-800/80 h-1.5 rounded-full overflow-hidden mt-1">
@@ -406,9 +406,9 @@ export default function FearGreedSpeedometer() {
             </div>
           </div>
 
-          <div className="text-center">
-            <div className="text-[11px] text-gray-300 font-bold flex items-center justify-center gap-1 mb-1">
-              <ShieldAlert className={`w-3 h-3 ${vixStyle.text}`} /> VIX 지수
+          <div className="text-center bg-white/[0.02] sm:bg-transparent rounded-xl p-1.5 sm:p-0">
+            <div className="text-[11px] text-gray-300 font-bold flex items-center justify-center gap-1 mb-1 whitespace-nowrap">
+              <ShieldAlert className={`w-3 h-3 shrink-0 ${vixStyle.text}`} /> VIX 지수
             </div>
             <div className={`text-sm font-black font-mono ${vixStyle.text}`}>
               {vixVal.toFixed(2)}
@@ -460,7 +460,7 @@ export default function FearGreedSpeedometer() {
           </div>
         </div>
 
-        <div className="mt-2.5 flex items-center justify-between text-[11px] text-gray-500 px-1">
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-gray-500 px-1">
           <span>코스피·코스닥 2,500종목 팩트 데이터 기반</span>
           <Link 
             href="/guide/technical-analysis" 

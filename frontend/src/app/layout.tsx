@@ -209,7 +209,7 @@ export default async function RootLayout({
               {children}
 
               {/* Site Footer - AdSense 및 YMYL 정책 준수 푸터 */}
-              <footer className="border-t border-white/10 mt-16 bg-black/80 px-6 py-12 text-center relative z-10">
+              <footer className="border-t border-white/10 mt-12 sm:mt-16 bg-black/80 px-4 sm:px-6 pt-8 sm:pt-12 pb-24 md:pb-12 text-center relative z-10">
                 <div className="max-w-4xl mx-auto">
                   <div className="bg-gray-900/60 border border-white/10 rounded-2xl p-6 mb-8 text-left text-xs md:text-sm text-gray-400 leading-relaxed shadow-lg">
                     <strong className="text-gray-200 flex items-center gap-2 mb-2 font-bold">
