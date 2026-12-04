@@ -1601,9 +1601,12 @@ def _fetch_realtime_quote_fast(sym: str, is_us: bool) -> Tuple[float, Optional[f
             if r.status_code == 200:
                 j = r.json() or {}
                 over = j.get("overMarketPriceInfo") if isinstance(j.get("overMarketPriceInfo"), dict) else None
+                sess_raw = str((over or {}).get("tradingSessionType") or "").upper()
+                is_ext_session = ("PRE" in sess_raw) or ("AFTER" in sess_raw)
                 use_over = bool(
                     over
                     and str(over.get("overMarketStatus") or "").upper() == "OPEN"
+                    and is_ext_session
                     and str(over.get("overPrice") or "").replace(",", "").strip()
                 )
 
@@ -1612,7 +1615,6 @@ def _fetch_realtime_quote_fast(sym: str, is_us: bool) -> Tuple[float, Optional[f
                     r_str = str(over.get("fluctuationsRatio") or "").replace(",", "").strip()
                     d_str = str(over.get("compareToPreviousClosePrice") or "").replace(",", "").strip()
                     cmp_code = str((over.get("compareToPreviousPrice") or {}).get("code") or "").strip()
-                    sess_raw = str(over.get("tradingSessionType") or "AFTER_MARKET").upper()
                     market_session = "PRE_MARKET" if "PRE" in sess_raw else "AFTER_MARKET"
                 else:
                     p_str = str(j.get("closePrice") or "").replace(",", "").strip()
