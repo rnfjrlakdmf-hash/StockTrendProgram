@@ -8338,6 +8338,39 @@ def get_watchlist_stock_risk_triggers(
     return {"status": "success", "count": len(result), "data": result}
 
 
+_CEO_PULSE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix="ceo_live_pulse"
+)
+
+
+@router.get("/ceo-office/stock-live-pulse")
+async def get_ceo_stock_live_pulse(
+    code: str = Query(..., description="종목코드 (예: 317400 또는 NVDA)"),
+    name: str = Query("", description="종목명"),
+    change_pct: Optional[float] = Query(None),
+    force: bool = Query(False),
+    ceo_email: Optional[str] = Query(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    """
+    품의서 '기회 vs 리스크 균형 분석' 카드에 오늘 실시간 수급(외인·기관)·최신 뉴스·금감원 DART 공시를
+    즉시 통합 요약해 제공하기 위한 초경량 전용 비동기 엔드포인트 (3분 TTL 캐시).
+    """
+    _verify_ceo_clearance(x_ceo_email, ceo_email)
+    import asyncio
+    from watchlist_research_service import get_stock_live_pulse
+
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        _CEO_PULSE_EXECUTOR,
+        get_stock_live_pulse,
+        code,
+        name,
+        change_pct,
+        force,
+    )
+
+
 @router.post("/ceo-office/watchlist-research")
 def post_watchlist_research(
     payload: Dict[str, Any] = Body(default={}),

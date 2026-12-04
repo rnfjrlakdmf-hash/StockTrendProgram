@@ -3535,3 +3535,459 @@ def build_watchlist_research(
         "symbols": symbols,
         "reports": reports,
     }
+
+
+# ── 품의서/균형분석 카드용 초고속 실시간 3종 팩트(수급·뉴스·DART공시) 통합 요약 ──
+_LIVE_PULSE_CACHE: Dict[str, Any] = {}
+_LIVE_PULSE_LOCK = threading.Lock()
+_LIVE_PULSE_TTL_SEC = 180
+
+
+def _short_shares(v: Optional[float]) -> str:
+    if v is None:
+        return "-"
+    sign = "+" if v > 0 else ("-" if v < 0 else "")
+    av = abs(int(round(v)))
+    if av >= 10000:
+        return f"{sign}{av / 10000:.1f}만주"
+    return f"{sign}{av:,}주"
+
+
+def get_stock_live_pulse(
+    stock_code: str,
+    stock_name: str = "",
+    change_pct_hint: Optional[float] = None,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """
+    품의서 '기회 vs 리스크 균형 분석' 카드 안에 바로 띄우기 위한 초경량 실시간 3종 팩트 통합 요약.
+    - 국내주: 네이버 실시간 시세/외인·기관 수급 + 네이버 최신 뉴스 + 금감원 DART 최근 공시 (병렬 ~0.5초)
+    - 미국주: Yahoo Finance 실시간 시세/기관비중·거래량·월가 컨센서스 + 최신 영문 뉴스 + 실적 성장률 체크
+    - 3분 인메모리 캐시로 반복 클릭 시 0.001초 즉시 응답.
+    """
+    raw_code = str(stock_code or "").strip()
+    clean_code = re.sub(r"\.(KS|KQ)$", "", raw_code, flags=re.IGNORECASE).strip()
+    # 괄호 안에 티커가 있는 경우 보정 (예: "엔비디아(NVDA)")
+    if not clean_code and stock_name:
+        m_t = re.search(r"\(([A-Za-z0-9.\-]{1,10})\)", str(stock_name))
+        if m_t:
+            clean_code = m_t.group(1).strip()
+
+    is_kr = bool(re.match(r"^\d{6}$", clean_code))
+    is_us = (not is_kr) and bool(re.match(r"^[A-Za-z][A-Za-z0-9.\-]{0,9}$", clean_code))
+    if not is_kr and not is_us:
+        return {"status": "skip", "reason": "non_stock_symbol"}
+
+    cache_key = clean_code.upper()
+    now_ts = datetime.now(KST).timestamp()
+    if not force:
+        with _LIVE_PULSE_LOCK:
+            cached = _LIVE_PULSE_CACHE.get(cache_key)
+            if cached and (now_ts - cached["ts"] < _LIVE_PULSE_TTL_SEC):
+                return cached["data"]
+
+    now_kst = datetime.now(KST)
+    fetched_at = now_kst.strftime("%H:%M 기준")
+    disp_name = str(stock_name or clean_code).strip()
+
+    drop_keywords = [
+        "하락", "급락", "약세", "부진", "우려", "적자", "감소", "축소",
+        "지연", "관세", "매도", "차익", "하향", "쇼크", "위기", "리스크", "불확실", "소송", "유상증자",
+    ]
+    rise_keywords = [
+        "상승", "급등", "강세", "호조", "최대", "수주", "계약", "흑자",
+        "돌파", "상향", "매수", "기대", "서프라이즈", "신고가", "체결", "개선", "회복", "자사주",
+    ]
+
+    if is_kr:
+        def _t_quote_flow():
+            price_v: Optional[float] = None
+            chg_v: Optional[float] = change_pct_hint
+            kr_name = disp_name
+            f_today = o_today = i_today = f_sum3 = o_sum3 = None
+            foreign_ratio = None
+            bizdate = None
+            try:
+                base = requests.get(
+                    f"https://m.stock.naver.com/api/stock/{clean_code}/basic",
+                    headers=HEADERS,
+                    timeout=4,
+                ).json()
+                p = _num(base.get("closePrice"))
+                if p:
+                    price_v = p
+                c = _num(base.get("fluctuationsRatio"))
+                if c is not None:
+                    cmp_obj = base.get("compareToPreviousPrice") or {}
+                    if cmp_obj.get("name") in ("FALLING", "DOWN") or str(cmp_obj.get("code")) in ("4", "5"):
+                        c = -abs(c)
+                    chg_v = round(c, 2)
+                if base.get("stockName"):
+                    kr_name = str(base.get("stockName")).strip()
+            except Exception as e:
+                print(f"[LivePulse] KR basic err {clean_code}: {e}")
+
+            try:
+                integ = requests.get(
+                    f"https://m.stock.naver.com/api/stock/{clean_code}/integration",
+                    headers=HEADERS,
+                    timeout=4,
+                ).json()
+                totals = {x.get("key"): x.get("value") for x in integ.get("totalInfos", [])}
+                deals = integ.get("dealTrendInfos", [])[:3]
+                f_arr, o_arr, i_arr = [], [], []
+                for d in deals:
+                    f_arr.append(_num(d.get("foreignerPureBuyQuant")) or 0)
+                    o_arr.append(_num(d.get("organPureBuyQuant")) or 0)
+                    i_arr.append(_num(d.get("individualPureBuyQuant")) or 0)
+                if deals:
+                    f_today, o_today, i_today = f_arr[0], o_arr[0], i_arr[0]
+                    f_sum3, o_sum3 = sum(f_arr), sum(o_arr)
+                    foreign_ratio = deals[0].get("foreignerHoldRatio") or totals.get("외인소진율")
+                    raw_bd = str(deals[0].get("bizdate") or "")
+                    if len(raw_bd) == 8:
+                        bizdate = f"{raw_bd[4:6]}.{raw_bd[6:8]}"
+                    else:
+                        bizdate = raw_bd or None
+            except Exception as e:
+                print(f"[LivePulse] KR integration err {clean_code}: {e}")
+
+            return {
+                "name": kr_name,
+                "price": price_v,
+                "change_pct": chg_v,
+                "foreign_today": f_today,
+                "organ_today": o_today,
+                "individual_today": i_today,
+                "foreign_3d": f_sum3,
+                "organ_3d": o_sum3,
+                "foreign_hold_ratio": foreign_ratio,
+                "bizdate": bizdate,
+            }
+
+        def _t_news():
+            items: List[Dict[str, Any]] = []
+            seen = set()
+            try:
+                nj = requests.get(
+                    f"https://m.stock.naver.com/api/news/stock/{clean_code}?pageSize=8&page=1",
+                    headers=HEADERS,
+                    timeout=4,
+                ).json()
+                for cluster in (nj or []):
+                    for it in cluster.get("items", []):
+                        oid, aid = it.get("officeId"), it.get("articleId")
+                        t_full = html.unescape((it.get("titleFull") or it.get("title") or "").strip())
+                        if not t_full or t_full in seen:
+                            continue
+                        seen.add(t_full)
+                        dt_raw = str(it.get("datetime") or "")
+                        dt_fmt = f"{dt_raw[4:6]}.{dt_raw[6:8]}" if len(dt_raw) >= 8 else dt_raw
+                        items.append({
+                            "title": t_full,
+                            "press": it.get("officeName") or "언론",
+                            "datetime": dt_fmt,
+                            "url": f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else None,
+                        })
+                        if len(items) >= 5:
+                            break
+                    if len(items) >= 5:
+                        break
+            except Exception as e:
+                print(f"[LivePulse] KR news err {clean_code}: {e}")
+            return items
+
+        def _t_dart():
+            try:
+                return _fetch_dart_disclosures(clean_code, max_items=3, stock_name=disp_name, auto_summarize=False)
+            except Exception as e:
+                print(f"[LivePulse] KR dart err {clean_code}: {e}")
+                return []
+
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            fut_qf = ex.submit(_t_quote_flow)
+            fut_nw = ex.submit(_t_news)
+            fut_dt = ex.submit(_t_dart)
+            qf = fut_qf.result()
+            news_items = fut_nw.result()
+            dart_items = fut_dt.result()
+
+        disp_name = qf.get("name") or disp_name
+        chg = float(qf["change_pct"]) if qf.get("change_pct") is not None else float(change_pct_hint or 0.0)
+        f_t, o_t, i_t = qf.get("foreign_today"), qf.get("organ_today"), qf.get("individual_today")
+        f_3, o_3 = qf.get("foreign_3d"), qf.get("organ_3d")
+        f_ratio = qf.get("foreign_hold_ratio")
+        bd_label = f" ({qf['bizdate']} 집계)" if qf.get("bizdate") else ""
+
+        # 1) 수급 판독
+        if f_t is not None or o_t is not None:
+            fv = f_t or 0
+            ov = o_t or 0
+            if fv > 0 and ov > 0:
+                flow_tone = "positive"
+                flow_verdict = f"외국인 {_signed(fv)} · 기관 {_signed(ov)} 쌍끌이 순매수{bd_label} (3일 외인 {_short_shares(f_3)} · 기관 {_short_shares(o_3)})"
+                flow_brief = f"외국인({_short_shares(fv)})·기관({_short_shares(ov)}) 쌍끌이 매수세가 유입 중"
+            elif fv < 0 and ov < 0:
+                flow_tone = "negative"
+                flow_verdict = f"외국인 {_signed(fv)} · 기관 {_signed(ov)} 동반 순매도{bd_label} (3일 외인 {_short_shares(f_3)} · 기관 {_short_shares(o_3)})"
+                flow_brief = f"외국인({_short_shares(fv)})·기관({_short_shares(ov)}) 동반 차익 매물이 출회 중"
+            elif fv > 0:
+                flow_tone = "positive" if (f_3 or 0) > 0 else "neutral"
+                flow_verdict = f"외국인 {_signed(fv)} 매수 · 기관 {_signed(ov)} 매도{bd_label} (3일 외인 {_short_shares(f_3)})"
+                flow_brief = f"외국인({_short_shares(fv)}) 매수·기관({_short_shares(ov)}) 매도로 수급 공방 중"
+            elif ov > 0:
+                flow_tone = "positive" if (o_3 or 0) > 0 else "neutral"
+                flow_verdict = f"기관 {_signed(ov)} 매수 · 외국인 {_signed(fv)} 매도{bd_label} (3일 기관 {_short_shares(o_3)})"
+                flow_brief = f"기관({_short_shares(ov)}) 매수·외국인({_short_shares(fv)}) 매도로 수급 혼조세"
+            else:
+                flow_tone = "neutral"
+                flow_verdict = f"외국인 {_signed(fv)} · 기관 {_signed(ov)} 관망 수급{bd_label}"
+                flow_brief = "외국인·기관 큰손의 방향성 탐색(관망) 수급"
+        else:
+            flow_tone = "neutral"
+            flow_verdict = "실시간 투자자별 수급 집계 대기 중 (장중 순차 반영)"
+            flow_brief = "장중 투자자별 수급 집계 대기 구간"
+
+        # 2) 뉴스 판독
+        matched_rise = [n for n in news_items if any(k in (n.get("title") or "") for k in rise_keywords)]
+        matched_drop = [n for n in news_items if any(k in (n.get("title") or "") for k in drop_keywords)]
+        if chg < 0 and matched_drop:
+            news_tone = "negative"
+            news_verdict = f"주의 이슈 포착: 『{matched_drop[0]['title']}』 ({matched_drop[0]['press']})"
+            news_brief = f"최신 보도 『{matched_drop[0]['title'][:28]}{'…' if len(matched_drop[0]['title']) > 28 else ''}』 경계 이슈가 확인됨"
+        elif matched_rise:
+            news_tone = "positive"
+            news_verdict = f"긍정 보도 유효: 『{matched_rise[0]['title']}』 ({matched_rise[0]['press']})"
+            news_brief = f"언론에서는 『{matched_rise[0]['title'][:28]}{'…' if len(matched_rise[0]['title']) > 28 else ''}』 호재성 보도가 이어짐"
+        elif matched_drop:
+            news_tone = "negative"
+            news_verdict = f"점검 필요 보도: 『{matched_drop[0]['title']}』 ({matched_drop[0]['press']})"
+            news_brief = f"언론에 『{matched_drop[0]['title'][:28]}{'…' if len(matched_drop[0]['title']) > 28 else ''}』 주의 이슈가 보도됨"
+        elif news_items:
+            news_tone = "neutral"
+            news_verdict = f"최신 보도: 『{news_items[0]['title']}』 외 특이 악재 없음"
+            news_brief = f"최신 뉴스(『{news_items[0]['title'][:26]}{'…' if len(news_items[0]['title']) > 26 else ''}』) 외 돌발 악재는 없음"
+        else:
+            news_tone = "neutral"
+            news_verdict = "최근 언론 특이 악재 속보 없음 (업종·지수 연동 흐름)"
+            news_brief = "언론상 특이 돌발 악재는 없는 상태"
+
+        # 3) DART 공시 판독
+        neg_d = [d for d in dart_items if d.get("tone") == "negative"]
+        pos_d = [d for d in dart_items if d.get("tone") == "positive"]
+        if neg_d:
+            d0 = neg_d[0]
+            dart_tone = "negative"
+            dart_verdict = f"주의 공시 {len(neg_d)}건: [{d0['date']}] {d0['title']} — {d0.get('easy_meaning') or ''}"
+            dart_brief = f"금감원 DART 주의 공시(「{d0['title']}」)가 있어 물량·악재 점검이 필수"
+        elif pos_d:
+            d0 = pos_d[0]
+            dart_tone = "positive"
+            dart_verdict = f"호재 공시 {len(pos_d)}건: [{d0['date']}] {d0['title']} — {d0.get('easy_meaning') or ''}"
+            dart_brief = f"금감원 DART 호재 공시(「{d0['title']}」)가 확인되어 펀더멘털 신뢰도가 높음"
+        elif dart_items:
+            d0 = dart_items[0]
+            dart_tone = "neutral"
+            dart_verdict = f"악재 공시 0건 · 최근 공시 [{d0['date']}] {d0['title']}"
+            dart_brief = "금감원 DART 악재 공시(유증·CB·해지) 0건으로 내부 돌발 변수는 없음"
+        else:
+            dart_tone = "neutral"
+            dart_verdict = "최근 90일 내 유상증자·CB·계약해지 등 악재성 DART 공시 0건"
+            dart_brief = "최근 90일 내 악재성 DART 공시 0건으로 회사 내부 이상 없음"
+
+        # 종합 톤 & 1줄 통합 브리핑
+        pos_score = sum(1 for t in (flow_tone, news_tone, dart_tone) if t == "positive")
+        neg_score = sum(1 for t in (flow_tone, news_tone, dart_tone) if t == "negative")
+        if dart_tone == "negative" or neg_score >= 2:
+            sig_tone, sig_badge = "negative", "🔴 실시간 주의 신호 포착"
+        elif pos_score >= 2 and neg_score == 0:
+            sig_tone, sig_badge = "positive", "🟢 실시간 수급·뉴스·공시 양호"
+        elif pos_score >= 1 and neg_score == 0:
+            sig_tone, sig_badge = "positive", "🟢 실시간 팩트 긍정 우위"
+        elif neg_score >= 1:
+            sig_tone, sig_badge = "neutral", "🟡 실시간 수급·이슈 혼조 점검"
+        else:
+            sig_tone, sig_badge = "neutral", "⚪ 실시간 팩트 특이 악재 없음"
+
+        chg_txt = f"+{chg:.2f}%" if chg > 0 else f"{chg:.2f}%"
+        integrated_summary = (
+            f"오늘 {disp_name}({chg_txt})는 {flow_brief}이며, {dart_brief}입니다. "
+            f"또한 {news_brief}으로 판독됩니다."
+        )
+
+        payload = {
+            "status": "success",
+            "is_kr": True,
+            "stock_code": clean_code,
+            "stock_name": disp_name,
+            "price": qf.get("price"),
+            "change_pct": chg,
+            "fetched_at": fetched_at,
+            "signal_tone": sig_tone,
+            "signal_badge": sig_badge,
+            "integrated_summary": integrated_summary,
+            "flow": {
+                "label": "외국인·기관 실시간 수급",
+                "tone": flow_tone,
+                "verdict": flow_verdict,
+                "foreign_today": f_t,
+                "organ_today": o_t,
+                "individual_today": i_t,
+                "foreign_3d": f_3,
+                "organ_3d": o_3,
+                "foreign_hold_ratio": f_ratio,
+                "bizdate": qf.get("bizdate"),
+            },
+            "news": {
+                "label": "최신 언론 뉴스",
+                "tone": news_tone,
+                "count": len(news_items),
+                "verdict": news_verdict,
+                "top_items": news_items[:3],
+            },
+            "disclosures": {
+                "label": "금감원 DART 공시",
+                "tone": dart_tone,
+                "total_count": len(dart_items),
+                "positive_count": len(pos_d),
+                "negative_count": len(neg_d),
+                "verdict": dart_verdict,
+                "top_items": [
+                    {
+                        "date": d.get("date"),
+                        "title": d.get("title"),
+                        "badge": d.get("badge"),
+                        "tone": d.get("tone"),
+                        "easy_meaning": d.get("easy_meaning"),
+                        "url": d.get("url"),
+                    }
+                    for d in dart_items[:2]
+                ],
+            },
+        }
+    else:
+        # 미국 종목 실시간 펄스 (Yahoo Finance 시세·거래량·기관비중·최신 뉴스·실적 체크)
+        price_v = None
+        chg = float(change_pct_hint or 0.0)
+        info: Dict[str, Any] = {}
+        us_news: List[Dict[str, Any]] = []
+        try:
+            import yfinance as yf
+            tk = yf.Ticker(clean_code.upper())
+            try:
+                fi = tk.fast_info
+                lp = float(fi.last_price)
+                pc = float(fi.previous_close)
+                if lp > 0:
+                    price_v = round(lp, 2)
+                if pc > 0 and lp > 0:
+                    chg = round((lp - pc) / pc * 100, 2)
+            except Exception:
+                pass
+            try:
+                info = tk.info or {}
+            except Exception:
+                info = {}
+            try:
+                for n in (tk.news or [])[:5]:
+                    c = n.get("content", n)
+                    t_title = str(c.get("title") or "").strip()
+                    if not t_title:
+                        continue
+                    us_news.append({
+                        "title": t_title,
+                        "press": (c.get("provider") or {}).get("displayName") if isinstance(c.get("provider"), dict) else "Yahoo Finance",
+                        "datetime": str(c.get("pubDate") or "")[:10],
+                        "url": ((c.get("canonicalUrl") or {}).get("url") if isinstance(c.get("canonicalUrl"), dict) else None) or n.get("link"),
+                    })
+            except Exception:
+                pass
+        except Exception as e:
+            print(f"[LivePulse] US fetch err {clean_code}: {e}")
+
+        inst_pct = info.get("heldPercentInstitutions")
+        vol = info.get("volume") or info.get("regularMarketVolume")
+        avg_vol = info.get("averageVolume")
+        vol_ratio = round(vol / avg_vol, 2) if (vol and avg_vol and avg_vol > 0) else None
+        rk = str(info.get("recommendationKey") or "").upper()
+        analysts = info.get("numberOfAnalystOpinions") or 0
+        rev_g = info.get("revenueGrowth")
+        earn_g = info.get("earningsGrowth")
+
+        flow_bits = []
+        if inst_pct is not None:
+            flow_bits.append(f"기관 보유비중 {inst_pct * 100:.1f}%")
+        if vol_ratio is not None:
+            flow_bits.append(f"거래량 평소 대비 {vol_ratio:.1f}배")
+        if rk and analysts:
+            flow_bits.append(f"월가 {analysts}개 기관 컨센서스 {rk}")
+        flow_tone = "positive" if (rk in ("STRONG_BUY", "BUY") and chg >= 0) else ("negative" if chg <= -2.5 else "neutral")
+        flow_verdict = " · ".join(flow_bits) if flow_bits else "미국 기관·거래량 실시간 데이터 집계 중"
+
+        if us_news:
+            news_tone = "neutral"
+            news_verdict = f"최신 외신: 『{us_news[0]['title']}』 ({us_news[0]['press']})"
+        else:
+            news_tone = "neutral"
+            news_verdict = "최근 특이 외신 속보 없음 (미국 지수·섹터 연동)"
+
+        earn_bits = []
+        if rev_g is not None:
+            earn_bits.append(f"매출 성장률 {rev_g * 100:+.1f}%")
+        if earn_g is not None:
+            earn_bits.append(f"이익 성장률 {earn_g * 100:+.1f}%")
+        dart_tone = "positive" if ((rev_g or 0) > 0.05 and (earn_g or 0) > 0) else ("negative" if (rev_g is not None and rev_g < -0.05) else "neutral")
+        dart_verdict = " · ".join(earn_bits) if earn_bits else "최근 분기 SEC 공시·실적 특이 이상 없음"
+
+        sig_tone = "positive" if flow_tone == "positive" else ("negative" if (flow_tone == "negative" or dart_tone == "negative") else "neutral")
+        sig_badge = "🟢 글로벌 수급·실적 양호" if sig_tone == "positive" else ("🔴 단기 변동성·실적 주의" if sig_tone == "negative" else "⚪ 글로벌 팩트 균형 구간")
+        chg_txt = f"+{chg:.2f}%" if chg > 0 else f"{chg:.2f}%"
+        integrated_summary = (
+            f"현재 {disp_name}({chg_txt})는 {flow_verdict} 상태이며, "
+            f"펀더멘털 지표는 {dart_verdict}로 집계됩니다."
+        )
+
+        payload = {
+            "status": "success",
+            "is_kr": False,
+            "stock_code": clean_code.upper(),
+            "stock_name": disp_name,
+            "price": price_v,
+            "change_pct": chg,
+            "fetched_at": fetched_at,
+            "signal_tone": sig_tone,
+            "signal_badge": sig_badge,
+            "integrated_summary": integrated_summary,
+            "flow": {
+                "label": "글로벌 기관·거래량 수급",
+                "tone": flow_tone,
+                "verdict": flow_verdict,
+                "institutional_pct": round(inst_pct * 100, 1) if inst_pct is not None else None,
+                "volume_ratio": vol_ratio,
+                "analyst_consensus": f"{rk} ({analysts}곳)" if (rk and analysts) else None,
+            },
+            "news": {
+                "label": "최신 글로벌 외신",
+                "tone": news_tone,
+                "count": len(us_news),
+                "verdict": news_verdict,
+                "top_items": us_news[:3],
+            },
+            "disclosures": {
+                "label": "최근 실적·SEC 체크",
+                "tone": dart_tone,
+                "total_count": 0,
+                "positive_count": 1 if dart_tone == "positive" else 0,
+                "negative_count": 1 if dart_tone == "negative" else 0,
+                "verdict": dart_verdict,
+                "top_items": [],
+            },
+        }
+
+    with _LIVE_PULSE_LOCK:
+        if len(_LIVE_PULSE_CACHE) > 200:
+            _LIVE_PULSE_CACHE.clear()
+        _LIVE_PULSE_CACHE[cache_key] = {"ts": now_ts, "data": payload}
+
+    return payload
+

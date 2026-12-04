@@ -937,6 +937,7 @@ function buildStockCustomCroGuideline(opts: {
     currentPriceRaw?: any;
     changePct?: number;
     primaryRiskTrigger?: string;
+    liveDartAlert?: string;
     explicitStopLossStr?: string;
     explicitSafeEntryStr?: string;
     ma50?: number | null;
@@ -1008,6 +1009,8 @@ function buildStockCustomCroGuideline(opts: {
         .replace(/\s+/g, ' ')
         .trim();
     const riskCore = cleanTrigger.length > 26 ? `${cleanTrigger.slice(0, 26)}…` : cleanTrigger;
+    const dartAlertClean = String(opts.liveDartAlert || '').trim();
+    const dartCore = dartAlertClean.length > 24 ? `${dartAlertClean.slice(0, 24)}…` : dartAlertClean;
 
     const ma50Val = typeof opts.ma50 === 'number' && opts.ma50 > 0 ? opts.ma50 : 0;
     const belowMa50 = ma50Val > 0 && currNum > 0 && currNum < ma50Val;
@@ -1022,7 +1025,9 @@ function buildStockCustomCroGuideline(opts: {
         }
         return '은';
     })();
-    const riskClause = riskCore ? `‘${riskCore}’` : '돌발 대외 리스크';
+    const riskClause = dartCore
+        ? `DART 주의 공시 ‘${dartCore}’`
+        : (riskCore ? `‘${riskCore}’` : '돌발 대외 리스크');
 
     let lead = '';
     let entryRule = '';
@@ -4577,6 +4582,85 @@ export default function CeoOfficePage() {
                         </span>
                     </div>
 
+                    {/* 📡 오늘 실시간 3종 팩트 통합 요약 (외인·기관 수급 + 최신 뉴스 + 금감원 DART 공시) */}
+                    {(r.flow || (r.news && r.news.length > 0) || (r.disclosures && r.disclosures.length > 0) || liveDiag) && (() => {
+                        const negDisc = (r.disclosures || []).filter((d: any) => d?.tone === 'negative');
+                        const posDisc = (r.disclosures || []).filter((d: any) => d?.tone === 'positive');
+                        const latestNews = (r.news || [])[0];
+                        const latestDisc = negDisc[0] || posDisc[0] || (r.disclosures || [])[0];
+                        return (
+                            <div className="bg-gradient-to-r from-cyan-950/35 via-slate-900/90 to-indigo-950/35 border border-cyan-500/35 rounded-xl p-3 space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 text-[10px] font-black">
+                                            📡 오늘 실시간 3종 팩트 통합
+                                        </span>
+                                        <span className="text-[11px] font-black text-white">
+                                            실제 수급 · 최신 뉴스 · 금감원 DART 공시 교차 요약
+                                        </span>
+                                    </div>
+                                    {liveDiag?.status_badge && (
+                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-cyan-200 border border-white/15">
+                                            {liveDiag.status_badge}
+                                        </span>
+                                    )}
+                                </div>
+                                {liveDiag?.primary_cause_title && (
+                                    <p className="text-[11px] font-bold text-cyan-50 bg-black/45 border border-white/10 rounded-lg px-2.5 py-2 leading-relaxed break-keep">
+                                        {liveDiag.primary_cause_title}
+                                    </p>
+                                )}
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-[10.5px]">
+                                    <div className="bg-black/40 border border-white/10 rounded-lg p-2 space-y-1">
+                                        <div className="font-black text-emerald-300 flex items-center justify-between">
+                                            <span>💰 외인·기관 수급</span>
+                                            {r.flow?.foreign_hold_ratio && (
+                                                <span className="text-[9.5px] text-zinc-400 font-normal">외인 {r.flow.foreign_hold_ratio}</span>
+                                            )}
+                                        </div>
+                                        {r.flow ? (
+                                            <div className="flex flex-wrap gap-1.5 font-mono text-[10px] font-bold">
+                                                <span className={flowColor(r.flow.foreign_today)}>외인 {fmtFlow(r.flow.foreign_today)}</span>
+                                                <span className="text-zinc-600">·</span>
+                                                <span className={flowColor(r.flow.organ_today)}>기관 {fmtFlow(r.flow.organ_today)}</span>
+                                            </div>
+                                        ) : null}
+                                        <p className="text-zinc-300 leading-snug break-keep">
+                                            {liveDiag?.flow_verdict || '투자자별 수급 및 거래량 흐름 점검 중'}
+                                        </p>
+                                    </div>
+                                    <div className="bg-black/40 border border-white/10 rounded-lg p-2 space-y-1">
+                                        <div className="font-black text-sky-300">📰 최신 언론 뉴스</div>
+                                        <p className="text-zinc-300 leading-snug break-keep">
+                                            {liveDiag?.news_verdict ? decodeHtmlText(liveDiag.news_verdict) : (latestNews ? decodeHtmlText(latestNews.title) : '특이 돌발 악재 보도 없음')}
+                                        </p>
+                                        {latestNews?.url && (
+                                            <a href={latestNews.url} target="_blank" rel="noopener noreferrer" className="inline-block text-[9.5px] text-sky-400 hover:text-sky-300 underline truncate max-w-full">
+                                                원문: {decodeHtmlText(latestNews.title)} ↗
+                                            </a>
+                                        )}
+                                    </div>
+                                    <div className="bg-black/40 border border-white/10 rounded-lg p-2 space-y-1">
+                                        <div className="font-black text-amber-300 flex items-center justify-between">
+                                            <span>📢 금감원 DART 공시</span>
+                                            <span className={`text-[9.5px] font-bold ${negDisc.length > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                                                {negDisc.length > 0 ? `주의 ${negDisc.length}건` : '악재 0건'}
+                                            </span>
+                                        </div>
+                                        <p className="text-zinc-300 leading-snug break-keep">
+                                            {liveDiag?.disc_verdict || (latestDisc ? `[${latestDisc.date}] ${latestDisc.title}` : '최근 90일 악재성 공시 0건')}
+                                        </p>
+                                        {latestDisc?.url && (
+                                            <a href={latestDisc.url} target="_blank" rel="noopener noreferrer" className="inline-block text-[9.5px] text-amber-400 hover:text-amber-300 underline truncate max-w-full">
+                                                DART 원문: {latestDisc.title} ↗
+                                            </a>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
+
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
                         <div className="bg-emerald-950/30 border border-emerald-500/35 rounded-xl p-3 space-y-1">
                             <div className="text-[11px] font-black text-emerald-300 flex items-center gap-1"><span>🟢</span><span>대표님 1초 기회 요약 (상승 모멘텀)</span></div>
@@ -6119,6 +6203,50 @@ export default function CeoOfficePage() {
     const [mobileDetailOpen, setMobileDetailOpen] = useState<boolean>(false);
     const [toastMessage, setToastMessage] = useState<{ title: string; desc: string } | null>(null);
 
+    // 📡 품의서 '기회 vs 리스크 균형 분석' 카드용 실시간 3종 팩트(수급·최신 뉴스·금감원 DART 공시) 상태
+    const [stockLivePulseMap, setStockLivePulseMap] = useState<Record<string, any>>({});
+    const [stockLivePulseLoading, setStockLivePulseLoading] = useState<Record<string, boolean>>({});
+    const stockLivePulseReqRef = useRef<Record<string, boolean>>({});
+
+    const fetchStockLivePulse = useCallback(async (
+        rawCode: string,
+        stockName: string,
+        changePct?: number,
+        force: boolean = false
+    ) => {
+        const key = String(rawCode || '').replace(/\.(KS|KQ)$/i, '').trim().toUpperCase();
+        if (!key) return;
+        if (!force && stockLivePulseReqRef.current[key]) return;
+        stockLivePulseReqRef.current[key] = true;
+        setStockLivePulseLoading(prev => ({ ...prev, [key]: true }));
+        try {
+            const params = new URLSearchParams({
+                code: key,
+                name: stockName || key,
+                ceo_email: getCeoEmail(),
+            });
+            if (typeof changePct === 'number' && !isNaN(changePct)) {
+                params.set('change_pct', String(changePct));
+            }
+            if (force) params.set('force', 'true');
+            const res = await fetch(`${API_BASE_URL}/api/market/ceo-office/stock-live-pulse?${params.toString()}`, {
+                headers: { 'X-CEO-Email': getCeoEmail() },
+                cache: 'no-store',
+            });
+            if (res.ok) {
+                const json = await res.json();
+                if (json?.status === 'success') {
+                    setStockLivePulseMap(prev => ({ ...prev, [key]: json }));
+                }
+            }
+        } catch (e) {
+            console.error('Failed to load stock live pulse:', e);
+        } finally {
+            stockLivePulseReqRef.current[key] = false;
+            setStockLivePulseLoading(prev => ({ ...prev, [key]: false }));
+        }
+    }, [user]);
+
     const mainSectionRef = useRef<HTMLDivElement>(null);
     const boardroomDebateRef = useRef<HTMLDivElement>(null);
     const detailReaderRef = useRef<HTMLDivElement>(null);
@@ -6713,6 +6841,33 @@ export default function CeoOfficePage() {
 
     // 현재 열람 중인 상세 기안서
     const activeDoc = autoApprovals.find(d => d.doc_id === selectedDocId) || filteredDocs[0] || autoApprovals[0] || null;
+
+    // 개별 종목 품의서를 열람할 때마다 오늘 실시간 수급·최신 뉴스·금감원 DART 공시를 자동 조회 (캐시 재사용)
+    useEffect(() => {
+        if (!isAdmin || !activeDoc) return;
+        const isMacro =
+            activeDoc.category_type === 'global_futures' ||
+            activeDoc.category_type === 'world_news' ||
+            activeDoc.category_type === 'macro' ||
+            activeDoc.category_badge?.includes('지표') ||
+            activeDoc.category_badge?.includes('뉴스') ||
+            activeDoc.category_badge?.includes('특보') ||
+            activeDoc.stock_name?.includes('VIX') ||
+            activeDoc.stock_name?.includes('환율') ||
+            activeDoc.stock_name?.includes('금리') ||
+            activeDoc.stock_name?.includes('시스템') ||
+            activeDoc.stock_name?.includes('선물') ||
+            activeDoc.stock_name?.includes('경제일정') ||
+            activeDoc.doc_id?.includes('WKREV');
+        if (isMacro) return;
+
+        const codeKey = String(activeDoc.stock_code || '').replace(/\.(KS|KQ)$/i, '').trim().toUpperCase();
+        if (!codeKey) return;
+        if (stockLivePulseMap[codeKey]) return;
+
+        const chgVal = parseChangePct((activeDoc as any).change_pct, (activeDoc as any).current_price);
+        fetchStockLivePulse(codeKey, activeDoc.stock_name || codeKey, chgVal, false);
+    }, [isAdmin, activeDoc?.doc_id, activeDoc?.stock_code, stockLivePulseMap, fetchStockLivePulse]);
 
     if (authLoading) {
         return (
@@ -9361,14 +9516,27 @@ export default function CeoOfficePage() {
                                                                             </div>
                                                                         </div>
 
-                                                                        {/* ⚖️ [개별 종목 전용] 기회(상승 동력 2선) vs 위험(경계 리스크 2선) 균형 분석 (호재와 악재를 동시에 객관적으로 점검) */}
+                                                                        {/* ⚖️ [개별 종목 전용] 기회(상승 동력 2선) vs 위험(경계 리스크 2선) + 오늘 실시간 수급·뉴스·DART 공시 통합 균형 분석 */}
                                                                         {!isMacroDoc && (() => {
                                                                             const dropIntel = (activeDoc as any).drop_impact_intel;
                                                                             const fallbackHit = getStockOverseasDirectHitSummary(activeDoc.stock_name, activeDoc.stock_code, activeDoc.title);
-                                                                            const liveDiag = dropIntel?.live_diagnosis;
+                                                                            const pulseKey = String(activeDoc.stock_code || '').replace(/\.(KS|KQ)$/i, '').trim().toUpperCase();
+                                                                            const livePulse = pulseKey ? stockLivePulseMap[pulseKey] : null;
+                                                                            const isPulseLoading = pulseKey ? !!stockLivePulseLoading[pulseKey] : false;
 
-                                                                            // 실시간 등락률 정밀 파싱 (가격 문자열 속 퍼센트만 안전하게 추출)
-                                                                            const rawChg = parseChangePct((activeDoc as any).change_pct, (activeDoc as any).current_price);
+                                                                            // 실시간 등락률 정밀 파싱 (실시간 펄스가 도착하면 더 최신 값 우선 반영)
+                                                                            const baseChg = parseChangePct((activeDoc as any).change_pct, (activeDoc as any).current_price);
+                                                                            const rawChg = (typeof livePulse?.change_pct === 'number' && !isNaN(livePulse.change_pct))
+                                                                                ? livePulse.change_pct
+                                                                                : baseChg;
+
+                                                                            const fmtPulseShares = (v: number | null | undefined) => {
+                                                                                if (v === null || v === undefined || isNaN(v)) return '-';
+                                                                                const sign = v > 0 ? '+' : '';
+                                                                                return `${sign}${Math.round(v).toLocaleString()}주`;
+                                                                            };
+                                                                            const pulseShareColor = (v: number | null | undefined) =>
+                                                                                v === null || v === undefined || v === 0 ? 'text-zinc-300' : v > 0 ? 'text-emerald-300' : 'text-rose-300';
 
                                                                             const riseList = (dropIntel?.rise_triggers || fallbackHit?.riseTriggers || [
                                                                                 { icon: '🚀', trigger: `🔥 ${activeDoc.stock_name} 전방 산업 수요 회복 및 실적 턴어라운드`, chain: '핵심 고객사 발주 확대 ➔ 신규 수주 모멘텀 가시화 ➔ 실적 개선 기대감으로 주가 견인', impact_degree: '🔥 1순위 상승 동력', detailed_explanation: '전방 수요 회복 및 신규 수주 가시화로 공장 가동률이 상승하고 실적 개선 기대감이 주가를 견인합니다.' },
@@ -9415,6 +9583,147 @@ export default function CeoOfficePage() {
                                                                                             <span>공시·수급·리스크 리서치팀 정밀판독 →</span>
                                                                                         </button>
                                                                                     </div>
+
+                                                                                    {/* 📡 오늘 실시간 3종 팩트 통합 브리핑 (외국인·기관 수급 + 최신 뉴스 + 금감원 DART 공시) */}
+                                                                                    {pulseKey && (
+                                                                                        <div className="bg-gradient-to-r from-cyan-950/35 via-slate-900/90 to-indigo-950/35 border border-cyan-500/35 rounded-xl p-2.5 sm:p-3 space-y-2">
+                                                                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                                                    <span className="px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 text-[10px] font-black flex items-center gap-1">
+                                                                                                        <span>📡</span>
+                                                                                                        <span>오늘 실시간 3종 팩트 통합</span>
+                                                                                                    </span>
+                                                                                                    <span className="text-[11px] font-black text-white">
+                                                                                                        {livePulse?.is_kr === false ? '글로벌 수급 · 최신 외신 · 실적 요약' : '외인·기관 수급 · 최신 뉴스 · 금감원 DART 공시 요약'}
+                                                                                                    </span>
+                                                                                                    {livePulse?.signal_badge && (
+                                                                                                        <span className={`text-[9.5px] font-black px-2 py-0.5 rounded-full border ${
+                                                                                                            livePulse.signal_tone === 'positive'
+                                                                                                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                                                                                                : livePulse.signal_tone === 'negative'
+                                                                                                                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                                                                                                : 'bg-slate-500/20 text-slate-200 border-slate-400/30'
+                                                                                                        }`}>
+                                                                                                            {livePulse.signal_badge}
+                                                                                                        </span>
+                                                                                                    )}
+                                                                                                </div>
+                                                                                                <div className="flex items-center gap-2 text-[10px]">
+                                                                                                    {livePulse?.fetched_at && (
+                                                                                                        <span className="text-zinc-400 font-mono">{livePulse.fetched_at}</span>
+                                                                                                    )}
+                                                                                                    <button
+                                                                                                        type="button"
+                                                                                                        onClick={() => fetchStockLivePulse(pulseKey, activeDoc.stock_name || pulseKey, rawChg, true)}
+                                                                                                        disabled={isPulseLoading}
+                                                                                                        className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-white/15 border border-white/15 text-cyan-200 font-bold cursor-pointer disabled:opacity-50 transition-colors"
+                                                                                                    >
+                                                                                                        {isPulseLoading ? '조회 중…' : '🔄 실시간 갱신'}
+                                                                                                    </button>
+                                                                                                </div>
+                                                                                            </div>
+
+                                                                                            {isPulseLoading && !livePulse ? (
+                                                                                                <div className="text-[11px] text-cyan-200/80 font-medium py-1.5 flex items-center gap-2">
+                                                                                                    <span className="inline-block w-3 h-3 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
+                                                                                                    <span>네이버 실시간 수급 · 최신 뉴스 · 금감원 DART 공시 데이터를 통합 요약하고 있습니다...</span>
+                                                                                                </div>
+                                                                                            ) : livePulse ? (
+                                                                                                <>
+                                                                                                    <div className="bg-black/45 border border-white/10 rounded-lg px-2.5 py-2 text-[11px] font-bold text-cyan-50 leading-relaxed break-keep">
+                                                                                                        {decodeHtmlText(livePulse.integrated_summary)}
+                                                                                                    </div>
+                                                                                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-[10.5px]">
+                                                                                                        {/* 1. 수급 */}
+                                                                                                        <div className="bg-black/40 border border-white/10 rounded-lg p-2 space-y-1">
+                                                                                                            <div className="flex items-center justify-between gap-1 font-black text-emerald-300">
+                                                                                                                <span>💰 {livePulse.flow?.label || '외인·기관 수급'}</span>
+                                                                                                                {livePulse.flow?.foreign_hold_ratio && (
+                                                                                                                    <span className="text-[9.5px] text-zinc-400 font-normal">외인 {livePulse.flow.foreign_hold_ratio}</span>
+                                                                                                                )}
+                                                                                                            </div>
+                                                                                                            {livePulse.is_kr && (livePulse.flow?.foreign_today !== null || livePulse.flow?.organ_today !== null) && (
+                                                                                                                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-bold">
+                                                                                                                    <span className={pulseShareColor(livePulse.flow?.foreign_today)}>외인 {fmtPulseShares(livePulse.flow?.foreign_today)}</span>
+                                                                                                                    <span className="text-zinc-600">·</span>
+                                                                                                                    <span className={pulseShareColor(livePulse.flow?.organ_today)}>기관 {fmtPulseShares(livePulse.flow?.organ_today)}</span>
+                                                                                                                </div>
+                                                                                                            )}
+                                                                                                            <p className="text-zinc-300 leading-snug break-keep">
+                                                                                                                {livePulse.flow?.verdict}
+                                                                                                            </p>
+                                                                                                        </div>
+
+                                                                                                        {/* 2. 최신 뉴스 */}
+                                                                                                        <div className="bg-black/40 border border-white/10 rounded-lg p-2 space-y-1">
+                                                                                                            <div className="flex items-center justify-between gap-1 font-black text-sky-300">
+                                                                                                                <span>📰 {livePulse.news?.label || '최신 언론 뉴스'}</span>
+                                                                                                                {livePulse.news?.count > 0 && (
+                                                                                                                    <span className="text-[9.5px] text-zinc-400 font-normal">{livePulse.news.count}건 스캔</span>
+                                                                                                                )}
+                                                                                                            </div>
+                                                                                                            <p className="text-zinc-300 leading-snug break-keep">
+                                                                                                                {decodeHtmlText(livePulse.news?.verdict)}
+                                                                                                            </p>
+                                                                                                            {Array.isArray(livePulse.news?.top_items) && livePulse.news.top_items.slice(0, 2).map((ni: any, nIdx: number) => (
+                                                                                                                ni?.url ? (
+                                                                                                                    <a
+                                                                                                                        key={nIdx}
+                                                                                                                        href={ni.url}
+                                                                                                                        target="_blank"
+                                                                                                                        rel="noopener noreferrer"
+                                                                                                                        className="block text-[9.5px] text-sky-400 hover:text-sky-300 underline truncate"
+                                                                                                                        title={decodeHtmlText(ni.title)}
+                                                                                                                    >
+                                                                                                                        [{ni.press}{ni.datetime ? `·${ni.datetime}` : ''}] {decodeHtmlText(ni.title)} ↗
+                                                                                                                    </a>
+                                                                                                                ) : null
+                                                                                                            ))}
+                                                                                                        </div>
+
+                                                                                                        {/* 3. 금감원 DART 공시 */}
+                                                                                                        <div className="bg-black/40 border border-white/10 rounded-lg p-2 space-y-1">
+                                                                                                            <div className="flex items-center justify-between gap-1 font-black text-amber-300">
+                                                                                                                <span>📢 {livePulse.disclosures?.label || '금감원 DART 공시'}</span>
+                                                                                                                {livePulse.is_kr && (
+                                                                                                                    <span className={`text-[9.5px] font-bold ${
+                                                                                                                        (livePulse.disclosures?.negative_count || 0) > 0
+                                                                                                                            ? 'text-rose-300'
+                                                                                                                            : (livePulse.disclosures?.positive_count || 0) > 0
+                                                                                                                            ? 'text-emerald-300'
+                                                                                                                            : 'text-emerald-300'
+                                                                                                                    }`}>
+                                                                                                                        {(livePulse.disclosures?.negative_count || 0) > 0
+                                                                                                                            ? `주의 ${livePulse.disclosures.negative_count}건`
+                                                                                                                            : (livePulse.disclosures?.positive_count || 0) > 0
+                                                                                                                            ? `호재 ${livePulse.disclosures.positive_count}건`
+                                                                                                                            : '악재 0건'}
+                                                                                                                    </span>
+                                                                                                                )}
+                                                                                                            </div>
+                                                                                                            <p className="text-zinc-300 leading-snug break-keep">
+                                                                                                                {livePulse.disclosures?.verdict}
+                                                                                                            </p>
+                                                                                                            {Array.isArray(livePulse.disclosures?.top_items) && livePulse.disclosures.top_items.slice(0, 2).map((di: any, dIdx: number) => (
+                                                                                                                di?.url ? (
+                                                                                                                    <a
+                                                                                                                        key={dIdx}
+                                                                                                                        href={di.url}
+                                                                                                                        target="_blank"
+                                                                                                                        rel="noopener noreferrer"
+                                                                                                                        className="block text-[9.5px] text-amber-400 hover:text-amber-300 underline truncate"
+                                                                                                                        title={di.title}
+                                                                                                                    >
+                                                                                                                        [{di.date}] {di.title} ↗
+                                                                                                                    </a>
+                                                                                                                ) : null
+                                                                                                            ))}
+                                                                                                        </div>
+                                                                                                    </div>
+                                                                                                </>
+                                                                                            ) : null}
+                                                                                        </div>
+                                                                                    )}
 
                                                                                     {/* 1초 대표님 균형 브리핑 (기회 요약 + 위험 요약) */}
                                                                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
@@ -9559,12 +9868,16 @@ export default function CeoOfficePage() {
                                                                                     {(() => {
                                                                                         const stopRuleTarget = riskData?.defenseRules?.find((x: any) => String(x?.title || '').includes('손절'))?.target;
                                                                                         const entryRuleTarget = riskData?.defenseRules?.find((x: any) => String(x?.title || '').includes('진입') || String(x?.title || '').includes('매수'))?.target;
+                                                                                        const liveNegDart = (livePulse?.disclosures?.negative_count || 0) > 0
+                                                                                            ? (livePulse?.disclosures?.top_items?.find((d: any) => d?.tone === 'negative')?.title || livePulse?.disclosures?.top_items?.[0]?.title)
+                                                                                            : undefined;
                                                                                         const croGuide = buildStockCustomCroGuideline({
                                                                                             stockName: activeDoc.stock_name,
                                                                                             stockCode: activeDoc.stock_code,
-                                                                                            currentPriceRaw: (activeDoc as any).current_price,
+                                                                                            currentPriceRaw: livePulse?.price || (activeDoc as any).current_price,
                                                                                             changePct: rawChg,
                                                                                             primaryRiskTrigger: riskList?.[0]?.trigger,
+                                                                                            liveDartAlert: liveNegDart,
                                                                                             explicitStopLossStr: stopRuleTarget,
                                                                                             explicitSafeEntryStr: entryRuleTarget,
                                                                                         });
