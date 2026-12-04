@@ -288,7 +288,7 @@ function PriceOverlayCandleChart({
     isUs: boolean;
     userPosition?: UserPositionAnalysis | null;
 }) {
-    type GuideTarget = 'target' | 'target1' | 'entry' | 'stop' | 'myavg' | 'ma20' | 'ma50' | null;
+    type GuideTarget = 'target' | 'target1' | 'entry' | 'stop' | 'myavg' | 'ma20' | 'ma50' | 'gc' | 'dc' | null;
     const [hoverIdx, setHoverIdx] = useState<number | null>(null);
     const [hoveredTarget, setHoveredTarget] = useState<GuideTarget>(null);
     const [pinnedTarget, setPinnedTarget] = useState<GuideTarget>(null);
@@ -360,7 +360,81 @@ function PriceOverlayCandleChart({
             .filter(Boolean)
             .join(' ');
 
-        return { W, H, padL, padR, padT, padB, plotW, plotH, minP, maxP, yOf, stepX, candleW, maxVol, avgVol, ma20Pts, ma50Pts };
+        // 20일 단기선 × 50일 큰손선 실제 교차점 (⭐골든크로스 / 🔻데드크로스) 정밀 검출
+        type CrossEvent = {
+            type: 'golden' | 'dead';
+            barIdx: number;
+            date: string;
+            shortDate: string;
+            price: number;
+            x: number;
+            y: number;
+            pillX: number;
+            pillY: number;
+        };
+        const rawCrosses: CrossEvent[] = [];
+        for (let i = 1; i < bars.length; i++) {
+            const p20 = bars[i - 1]?.ma20;
+            const p50 = bars[i - 1]?.ma50 ?? bars[i - 1]?.ma60;
+            const c20 = bars[i]?.ma20;
+            const c50 = bars[i]?.ma50 ?? bars[i]?.ma60;
+            if (!p20 || !p50 || !c20 || !c50) continue;
+            const prevDiff = p20 - p50;
+            const currDiff = c20 - c50;
+            let cType: 'golden' | 'dead' | null = null;
+            if (prevDiff <= 0 && currDiff > 0) cType = 'golden';
+            else if (prevDiff >= 0 && currDiff < 0) cType = 'dead';
+            if (!cType) continue;
+
+            const denom = Math.abs(prevDiff) + Math.abs(currDiff);
+            const t = denom > 0 ? Math.max(0, Math.min(1, Math.abs(prevDiff) / denom)) : 0.5;
+            const cx = padL + (i - 1 + t) * stepX + stepX / 2;
+            const cPrice = p20 + t * (c20 - p20);
+            const cy = yOf(cPrice);
+            const dt = String(bars[i].date || '');
+            const shortDate = dt.length >= 10 ? dt.slice(5, 10) : dt;
+            rawCrosses.push({
+                type: cType,
+                barIdx: i,
+                date: dt,
+                shortDate,
+                price: cPrice,
+                x: cx,
+                y: cy,
+                pillX: Math.max(padL + 42, Math.min(padL + plotW - 42, cx)),
+                pillY: cy,
+            });
+        }
+
+        // 초단기 노이즈(2봉 이내 잦은 교차) 정리 & 라벨 겹침 방지 배치
+        const crossEvents: CrossEvent[] = [];
+        for (const ev of rawCrosses) {
+            const prev = crossEvents[crossEvents.length - 1];
+            if (prev && ev.barIdx - prev.barIdx <= 2) {
+                crossEvents[crossEvents.length - 1] = ev; // 더 최근의 확실한 교차만 유지
+            } else {
+                crossEvents.push(ev);
+            }
+        }
+        crossEvents.forEach((ev, idx) => {
+            const preferAbove = ev.type === 'golden';
+            let py = preferAbove ? ev.y - 26 : ev.y + 26;
+            if (py < padT + 12) py = ev.y + 26;
+            if (py > padT + plotH - 12) py = ev.y - 26;
+            // 이전 라벨과 X·Y가 가까우면 반대 방향으로 살짝 비켜서 겹침 0% 보장
+            if (idx > 0) {
+                const prevEv = crossEvents[idx - 1];
+                if (Math.abs(ev.pillX - prevEv.pillX) < 82 && Math.abs(py - prevEv.pillY) < 20) {
+                    const altY = py < ev.y ? ev.y + 26 : ev.y - 26;
+                    if (altY >= padT + 12 && altY <= padT + plotH - 12) {
+                        py = altY;
+                    }
+                }
+            }
+            ev.pillY = Math.max(padT + 12, Math.min(padT + plotH - 12, py));
+        });
+
+        return { W, H, padL, padR, padT, padB, plotW, plotH, minP, maxP, yOf, stepX, candleW, maxVol, avgVol, ma20Pts, ma50Pts, crossEvents };
     }, [bars, plan, userPosition?.has_position, userPosition?.avg_price]);
 
     if (!chartData || bars.length === 0) {
@@ -371,7 +445,9 @@ function PriceOverlayCandleChart({
         );
     }
 
-    const { W, H, padL, padT, plotW, plotH, yOf, stepX, candleW, maxVol, avgVol, ma20Pts, ma50Pts } = chartData;
+    const { W, H, padL, padT, plotW, plotH, yOf, stepX, candleW, maxVol, avgVol, ma20Pts, ma50Pts, crossEvents } = chartData;
+    const latestGoldenCross = [...crossEvents].reverse().find((c) => c.type === 'golden') || null;
+    const latestDeadCross = [...crossEvents].reverse().find((c) => c.type === 'dead') || null;
     const hovered = hoverIdx !== null ? bars[hoverIdx] : bars[bars.length - 1];
     const latestBar = bars[bars.length - 1];
     const latestMa20 = latestBar?.ma20;
@@ -484,6 +560,20 @@ function PriceOverlayCandleChart({
                 titleClass: 'text-rose-300',
                 title: `🔴 빨간 점선 · 손절 안전벨트 (${plan.stop_loss_str} / ${plan.sl_pct}%)`,
                 body: `예상이 빗나가 이 선 아래로 무너지면, 더 큰 손실로 번지기 전에 빠져나오는 원금 보호 방어선입니다.`,
+            };
+        }
+        if (activeTarget === 'gc' && latestGoldenCross) {
+            return {
+                titleClass: 'text-amber-300',
+                title: `⭐ 골든크로스 포착 (${latestGoldenCross.date} · 약 ${fmt(latestGoldenCross.price)} 부근)`,
+                body: `노란 20일 단기선이 보라 50일 큰손선을 아래에서 위로 뚫고 올라간 대표적인 상승 추세 전환(골든크로스) 지점입니다!`,
+            };
+        }
+        if (activeTarget === 'dc' && latestDeadCross) {
+            return {
+                titleClass: 'text-rose-300',
+                title: `🔻 데드크로스 경계 (${latestDeadCross.date} · 약 ${fmt(latestDeadCross.price)} 부근)`,
+                body: `노란 20일 단기선이 보라 50일 큰손선 아래로 꺾여 내려간 하락 경계 신호입니다. 추격매수 금지·손절 방어선 엄수가 중요합니다!`,
             };
         }
         if (activeTarget === 'ma20') {
@@ -728,8 +818,8 @@ function PriceOverlayCandleChart({
                         <polyline
                             fill="none"
                             stroke="#c084fc"
-                            strokeWidth={activeTarget === 'ma50' ? 2.8 : 1.6}
-                            strokeOpacity={activeTarget === 'ma50' ? 1 : 0.85}
+                            strokeWidth={activeTarget === 'ma50' || activeTarget === 'gc' || activeTarget === 'dc' ? 2.8 : 1.6}
+                            strokeOpacity={activeTarget === 'ma50' || activeTarget === 'gc' || activeTarget === 'dc' ? 1 : 0.85}
                             points={ma50Pts}
                             pointerEvents="none"
                         />
@@ -740,12 +830,86 @@ function PriceOverlayCandleChart({
                         <polyline
                             fill="none"
                             stroke="#facc15"
-                            strokeWidth={activeTarget === 'ma20' ? 2.8 : 1.6}
-                            strokeOpacity={activeTarget === 'ma20' ? 1 : 0.85}
+                            strokeWidth={activeTarget === 'ma20' || activeTarget === 'gc' || activeTarget === 'dc' ? 2.8 : 1.6}
+                            strokeOpacity={activeTarget === 'ma20' || activeTarget === 'gc' || activeTarget === 'dc' ? 1 : 0.85}
                             points={ma20Pts}
                             pointerEvents="none"
                         />
                     )}
+
+                    {/* ⭐골든크로스 / 🔻데드크로스 실제 교차점 강조 마커 (육안으로 1초 만에 식별!) */}
+                    {crossEvents.map((ev, cIdx) => {
+                        const isGolden = ev.type === 'golden';
+                        const targetKey = isGolden ? 'gc' : 'dc';
+                        const isFocused = activeTarget === targetKey;
+                        const accent = isGolden ? '#facc15' : '#fb7185';
+                        const bgFill = isGolden ? '#713f12' : '#4c0519';
+                        const txtFill = isGolden ? '#fef08a' : '#fecdd3';
+                        const pillW = 78;
+                        const pillH = 18;
+                        const labelText = `${isGolden ? '⭐골든' : '🔻데드'} ${ev.shortDate}`;
+                        return (
+                            <g
+                                key={`cross-${ev.type}-${cIdx}`}
+                                className="cursor-pointer"
+                                onMouseEnter={() => setHoveredTarget(targetKey)}
+                                onMouseLeave={() => setHoveredTarget((prev) => (prev === targetKey ? null : prev))}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    togglePin(targetKey);
+                                }}
+                            >
+                                {/* 교차점 발광 링 + 선명한 중심 점 */}
+                                <circle
+                                    cx={ev.x}
+                                    cy={ev.y}
+                                    r={isFocused ? 12 : 9.5}
+                                    fill={accent}
+                                    fillOpacity={isFocused ? 0.34 : 0.22}
+                                />
+                                <circle
+                                    cx={ev.x}
+                                    cy={ev.y}
+                                    r={isFocused ? 5.2 : 4.2}
+                                    fill={accent}
+                                    stroke="#ffffff"
+                                    strokeWidth={1.6}
+                                />
+                                {/* 교차점 ↔ 라벨 연결선 */}
+                                <line
+                                    x1={ev.x}
+                                    y1={ev.y}
+                                    x2={ev.pillX}
+                                    y2={ev.pillY > ev.y ? ev.pillY - pillH / 2 : ev.pillY + pillH / 2}
+                                    stroke={accent}
+                                    strokeWidth={isFocused ? 1.8 : 1.2}
+                                    strokeDasharray="2 2"
+                                />
+                                {/* ⭐골든 / 🔻데드 고대비 배지 */}
+                                <rect
+                                    x={ev.pillX - pillW / 2}
+                                    y={ev.pillY - pillH / 2}
+                                    width={pillW}
+                                    height={pillH}
+                                    rx={9}
+                                    fill={bgFill}
+                                    fillOpacity={0.95}
+                                    stroke={accent}
+                                    strokeWidth={isFocused ? 2 : 1.2}
+                                />
+                                <text
+                                    x={ev.pillX}
+                                    y={ev.pillY + 3.5}
+                                    textAnchor="middle"
+                                    fill={txtFill}
+                                    fontSize={9.2}
+                                    fontWeight={800}
+                                >
+                                    {labelText}
+                                </text>
+                            </g>
+                        );
+                    })}
 
                     {/* 진입가 · 1차익절 · 최종목표 · 손절선 오버레이 (우측 가격표 배지에 마우스/터치 시 부드럽게 강조 · 깜빡임 없음) */}
                     {positionedLevels.map((lv) => {
@@ -919,6 +1083,36 @@ function PriceOverlayCandleChart({
                             </button>
                         );
                     })}
+                    {latestGoldenCross && (
+                        <button
+                            type="button"
+                            onMouseEnter={() => setHoveredTarget('gc')}
+                            onMouseLeave={() => setHoveredTarget((prev) => (prev === 'gc' ? null : prev))}
+                            onClick={() => togglePin('gc')}
+                            className={`whitespace-nowrap px-2 py-0.5 rounded-md border text-[10px] font-black transition-all cursor-pointer ${
+                                activeTarget === 'gc'
+                                    ? 'bg-amber-500/35 border-amber-300 text-amber-100'
+                                    : 'bg-amber-500/15 border-amber-400/45 text-amber-200 hover:bg-amber-500/25'
+                            }`}
+                        >
+                            ⭐ 골든 {latestGoldenCross.shortDate}
+                        </button>
+                    )}
+                    {latestDeadCross && (
+                        <button
+                            type="button"
+                            onMouseEnter={() => setHoveredTarget('dc')}
+                            onMouseLeave={() => setHoveredTarget((prev) => (prev === 'dc' ? null : prev))}
+                            onClick={() => togglePin('dc')}
+                            className={`whitespace-nowrap px-2 py-0.5 rounded-md border text-[10px] font-black transition-all cursor-pointer ${
+                                activeTarget === 'dc'
+                                    ? 'bg-rose-500/35 border-rose-300 text-rose-100'
+                                    : 'bg-rose-500/15 border-rose-400/45 text-rose-200 hover:bg-rose-500/25'
+                            }`}
+                        >
+                            🔻 데드 {latestDeadCross.shortDate}
+                        </button>
+                    )}
                     {ma50Diagnosis && (
                         <button
                             type="button"
