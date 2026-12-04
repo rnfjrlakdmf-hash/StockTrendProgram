@@ -8642,16 +8642,21 @@ export default function CeoOfficePage() {
                                                             .replace(/^👩‍💼\s*정유진 비서실장\s*\[[^\]]+\]:\s*/g, '')
                                                             .trim();
 
-                                                        // 카드별 1초 한줄 결론 헤드라인 도출 (적당한 12~13px)
+                                                        // 카드별 1초 한줄 결론 헤드라인 도출 (거시지표는 백엔드 실시간 구간 판독 결과 최우선 반영)
                                                         const isCalendarDoc = activeDoc.doc_id.includes('CAL');
+                                                        const macroLiveDiag = (activeDoc as any).macro_live_diag || null;
+                                                        const isMacroDanger = macroLiveDiag?.tone === 'danger';
+                                                        const isMacroCaution = macroLiveDiag?.tone === 'caution';
                                                         const isStockDown = /하향|중립|적자|부진|둔화|쇼크|하회|우려|부담|보수적/.test(activeDoc.easy_headline || '') || (activeDoc.upside_pct && activeDoc.upside_pct.includes('-'));
 
                                                         const card1Headline = isWeeklyReviewDoc
                                                             ? `🏆 10만원 이하 알짜 추천주 성적표 복기 & 최우선 Top 3(${activeDoc.target_price || '목표가'} · ${activeDoc.upside_pct || '강세'}) 엄선`
                                                             : isCalendarDoc
                                                             ? `🗓️ 오늘 핵심 지표 발표 & 집중 수혜 섹터(${(activeDoc.key_numbers?.find(k => k.label.includes('테마'))?.value || '주요 지표').split('&')[0].trim().slice(0, 34)}) 시황 분석`
+                                                            : isMacroDoc && macroLiveDiag?.card1_headline
+                                                            ? macroLiveDiag.card1_headline
                                                             : isMacroDoc
-                                                            ? (isCautiousResearch ? '⚠️ 미 반도체·기술주 급락 여파 · 장초반 매물 주의 (환율은 안정)' : '🟢 글로벌 거시환경 우호적 · 수출·대형주 모멘텀 양호')
+                                                            ? (isCautiousResearch ? '⚠️ 글로벌 변동성 확대 · 장초반 매물 주의' : '🟢 글로벌 거시환경 안정 · 실적·대형주 모멘텀 점검')
                                                             : isStockDown
                                                             ? `⚠️ 목표가 ${activeDoc.target_price || '하향'} (${activeDoc.upside_pct || '보수적'}) · 단기 업황 둔화 & 방어적 관망 권고`
                                                             : `🚀 목표가 ${activeDoc.target_price || '상향'} (${activeDoc.upside_pct || '모멘텀 우수'}) · 실적·수주 성장세 뚜렷`;
@@ -8660,8 +8665,10 @@ export default function CeoOfficePage() {
                                                             ? '🏦 1순위 유망주 외국인·기관 수급 유입 및 10만원 한도 분할매수 타점 포착'
                                                             : isCalendarDoc
                                                             ? '🏦 지표 발표 전후 외인·기관 프로그램 수급 유입 및 10만원 이하 알짜주 타점'
+                                                            : isMacroDoc && macroLiveDiag?.card2_headline
+                                                            ? macroLiveDiag.card2_headline
                                                             : isMacroDoc
-                                                            ? (isCautiousQuant ? '📊 장초반 프로그램 매도 경계 · 방어주·환율수혜주 수급 관찰' : '🏦 환율 안정 속 외국인·기관 수급 유입 기대')
+                                                            ? (isCautiousQuant ? '📊 장초반 프로그램 매도 경계 · 방어주·환율수혜주 수급 관찰' : '🏦 거시 안정 속 외국인·기관 선별 수급 유입 기대')
                                                             : isStockDown
                                                             ? '📊 목표가 하향에 따른 외국인·기관 매물 출회 경계 및 바닥 지지력 확인'
                                                             : (isCautiousQuant ? '📊 장초반 외인·기관 수급 방향성 확인 후 진입' : '🏦 외국인·기관 50일선 하방 지지력 확보');
@@ -8670,8 +8677,10 @@ export default function CeoOfficePage() {
                                                             ? '🎯 장 시작 직후 추격매수 금지 · 오전 10시 눌림목 확인 후 1주씩 나눠 사기'
                                                             : isCalendarDoc
                                                             ? '🛑 장 시작 직후 추격매수 금지 · 지표 발표 전후 바닥 확인 및 -3.5% 손절 엄수'
+                                                            : isMacroDoc && macroLiveDiag?.card3_headline
+                                                            ? macroLiveDiag.card3_headline
                                                             : isMacroDoc
-                                                            ? '🛑 장 시작 직후 추격매수 금지! 오전 10시 바닥(지지선) 확인 후 나눠 사기'
+                                                            ? '🛡️ 지표 기준선 변동성 확인 후 업종별 분할 대응'
                                                             : isStockDown
                                                             ? '🛑 성급한 저가 매수 금지! 업황 반등 및 지지선 확인 전까지 보수적 관망'
                                                             : '🎯 장 시작 직후 추격매수 금지 · 오전 10시 바닥(지지선) 확인 후 3번에 나눠 사기';
@@ -9387,9 +9396,15 @@ export default function CeoOfficePage() {
                                                                                             <span className="text-zinc-100">{isMacroDoc ? '1. 시황 핵심 & 파급' : '1. 상승 동력'}</span>
                                                                                         </span>
                                                                                         <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
-                                                                                            isCautiousResearch ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'
+                                                                                            isMacroDoc && isMacroDanger
+                                                                                                ? 'bg-rose-500/20 text-rose-300'
+                                                                                                : (isMacroDoc && isMacroCaution) || isCautiousResearch
+                                                                                                ? 'bg-amber-500/20 text-amber-300'
+                                                                                                : 'bg-emerald-500/20 text-emerald-300'
                                                                                         }`}>
-                                                                                            {isCautiousResearch ? '⚠️ 변동성 주의' : '🟢 모멘텀 우수'}
+                                                                                            {isMacroDoc && macroLiveDiag?.card1_badge
+                                                                                                ? macroLiveDiag.card1_badge
+                                                                                                : (isCautiousResearch ? '⚠️ 변동성 주의' : '🟢 모멘텀 우수')}
                                                                                         </span>
                                                                                     </div>
 
@@ -9425,9 +9440,15 @@ export default function CeoOfficePage() {
                                                                                             <span className="text-zinc-100">2. 외인·기관 수급</span>
                                                                                         </span>
                                                                                         <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
-                                                                                            isCautiousQuant ? 'bg-amber-500/20 text-amber-300' : 'bg-cyan-500/20 text-cyan-300'
+                                                                                            isMacroDoc && isMacroDanger
+                                                                                                ? 'bg-rose-500/20 text-rose-300'
+                                                                                                : (isMacroDoc && isMacroCaution) || isCautiousQuant
+                                                                                                ? 'bg-amber-500/20 text-amber-300'
+                                                                                                : 'bg-cyan-500/20 text-cyan-300'
                                                                                         }`}>
-                                                                                            {isCautiousQuant ? '📊 장초반 관찰' : '📊 지지력 확보'}
+                                                                                            {isMacroDoc && macroLiveDiag?.card2_badge
+                                                                                                ? macroLiveDiag.card2_badge
+                                                                                                : (isCautiousQuant ? '📊 장초반 관찰' : '📊 지지력 확보')}
                                                                                         </span>
                                                                                     </div>
 
@@ -9462,8 +9483,16 @@ export default function CeoOfficePage() {
                                                                                             <span>🎯</span>
                                                                                             <span className="text-zinc-100">{isMacroDoc ? '3. 오늘의 행동 지침' : '3. 목표가 & 원칙'}</span>
                                                                                         </span>
-                                                                                        <span className="px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">
-                                                                                            {isMacroDoc ? '🛡️ 분할 대응' : '💎 눌림목 매수'}
+                                                                                        <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                                                                                            isMacroDoc && isMacroDanger
+                                                                                                ? 'bg-rose-500/20 text-rose-300'
+                                                                                                : isMacroDoc && isMacroCaution
+                                                                                                ? 'bg-amber-500/20 text-amber-300'
+                                                                                                : 'bg-purple-500/20 text-purple-300'
+                                                                                        }`}>
+                                                                                            {isMacroDoc && macroLiveDiag?.card3_badge
+                                                                                                ? macroLiveDiag.card3_badge
+                                                                                                : (isMacroDoc ? '🛡️ 분할 대응' : '💎 눌림목 매수')}
                                                                                         </span>
                                                                                     </div>
 
@@ -9504,13 +9533,15 @@ export default function CeoOfficePage() {
                                                                                 <div className="mt-2 pt-1.5 border-t border-white/5 flex items-center justify-between text-[10px] text-zinc-400">
                                                                                     <span>기안: 최서연 상무</span>
                                                                                     <span className="text-purple-300 font-bold font-mono">
-                                                                                        {buildStockCustomCroGuideline({
-                                                                                            stockName: activeDoc.stock_name,
-                                                                                            stockCode: activeDoc.stock_code,
-                                                                                            currentPriceRaw: (activeDoc as any).current_price,
-                                                                                            changePct: parseChangePct((activeDoc as any).change_pct, (activeDoc as any).current_price),
-                                                                                            explicitStopLossStr: riskData?.defenseRules?.find((x: any) => String(x?.title || '').includes('손절'))?.target,
-                                                                                        }).shortStopBadge}
+                                                                                        {isMacroDoc
+                                                                                            ? (macroLiveDiag?.key_level_badge || '거시 기준선 감시')
+                                                                                            : buildStockCustomCroGuideline({
+                                                                                                  stockName: activeDoc.stock_name,
+                                                                                                  stockCode: activeDoc.stock_code,
+                                                                                                  currentPriceRaw: (activeDoc as any).current_price,
+                                                                                                  changePct: parseChangePct((activeDoc as any).change_pct, (activeDoc as any).current_price),
+                                                                                                  explicitStopLossStr: riskData?.defenseRules?.find((x: any) => String(x?.title || '').includes('손절'))?.target,
+                                                                                              }).shortStopBadge}
                                                                                     </span>
                                                                                 </div>
                                                                             </div>

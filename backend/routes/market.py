@@ -3017,6 +3017,367 @@ def _create_us_stock_approval_doc(
     }
 
 
+def _parse_macro_float(v: Any) -> Optional[float]:
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = re.sub(r"[^\d.\-]", "", str(v).split("(")[0].replace(",", ""))
+    if s in ("", "-", "."):
+        return None
+    try:
+        return float(s)
+    except Exception:
+        return None
+
+
+def _build_dynamic_macro_analysis(
+    sym: str,
+    know: Dict[str, Any],
+    price_val: Optional[float],
+    ma50_val: Optional[float],
+    chg_pct: float,
+    high52_val: Optional[float],
+    low52_val: Optional[float],
+    price_str: str,
+    ma50_str: str,
+    priority_rank: int,
+) -> Dict[str, Any]:
+    """
+    10대 거시지표(DXY, TNX, VIX, WTI, NQ=F, ES=F, GC=F, HG=F, NG=F, SI=F)의
+    실제 실시간 수치 · 오늘 등락률 · 50일선 이격도 · 52주 위치를 분석해
+    지표마다 매일 달라지는 진짜 실시간 시황 진단 · 수급 파급 · 행동 지침 · 핵심 기준선을 생성합니다.
+    """
+    name = know.get("name") or sym
+    gap_pct = round(((price_val - ma50_val) / ma50_val) * 100, 2) if (price_val and ma50_val and ma50_val > 0) else None
+    gap_str = f"{gap_pct:+.1f}%" if gap_pct is not None else ""
+    above_ma50 = (gap_pct is not None and gap_pct >= 0)
+    pos_52w = (
+        round(((price_val - low52_val) / (high52_val - low52_val)) * 100, 0)
+        if (price_val is not None and high52_val is not None and low52_val is not None and high52_val > low52_val)
+        else None
+    )
+    move_word = (
+        f"+{chg_pct:.2f}% 급등" if chg_pct >= 1.2
+        else (f"+{chg_pct:.2f}% 상승" if chg_pct >= 0.25
+        else (f"{chg_pct:.2f}% 급락" if chg_pct <= -1.2
+        else (f"{chg_pct:.2f}% 하락" if chg_pct <= -0.25
+        else f"{chg_pct:+.2f}% 보합(숨고르기)")))
+    )
+    ma_pos_txt = (
+        f"50일 평균선({ma50_str}) 대비 {gap_str} {'상회' if above_ma50 else '하회'} 중"
+        if gap_pct is not None
+        else f"50일 평균선({ma50_str}) 추세 점검 구간"
+    )
+    pos_txt = f" (52주 밴드 상위 {int(pos_52w)}% 위치)" if pos_52w is not None else ""
+
+    tone = "neutral"
+    card1_badge = "⚪ 중립·방향 탐색"
+    card1_hl = f"{name} {price_str} · {ma_pos_txt}"
+    card2_badge = "📊 수급 관망"
+    card2_hl = "외국인·기관 수급 방향성 확인 구간"
+    card3_badge = "🛡️ 분할 대응"
+    card3_hl = "지표 변동성 확인 후 실적 우량주 중심 분할 접근"
+    key_level_badge = f"50일선 {ma50_str} ({gap_str})" if (ma50_str != "-" and gap_str) else f"기준 {ma50_str}"
+
+    # 1. 달러 인덱스 (DX-Y.NYB)
+    if sym == "DX-Y.NYB":
+        p = price_val or 103.0
+        key_level_badge = f"경계 105.0pt · 50일선 {ma50_str}" if ma50_str != "-" else "경계 105.0pt · 지지 102.0pt"
+        if p >= 105.0:
+            tone = "danger"
+            card1_badge = "🔴 킹달러 경계"
+            card1_hl = f"🔴 달러 {p:.2f}pt(50일선 {gap_str}) 초강달러 돌파 · 원화 약세·외인 매도 압력 주의"
+            card2_badge = "⚠️ 외인 이탈 경계"
+            card2_hl = "105pt 이상 강달러 지속 시 코스피 외국인 현물·선물 매도 압력 확대 우려"
+            card3_badge = "🛡️ 환율 방어 우선"
+            card3_hl = "내수·외인 비중 대형주 추격 금지 · 자동차/조선/방산 등 고환율 수혜주 선별 점검"
+            headline_impact = f"현재 {p:.2f}pt로 105pt 저항선을 넘어선 초강달러(킹달러) 구간({move_word})이라 원/달러 환율 상승과 외국인 차익 매도 압력을 최우선으로 경계해야 합니다."
+            res_body = f"현재 달러 인덱스는 {price_str}로 {ma_pos_txt}{pos_txt}입니다. 105pt를 상회하는 강달러 국면에서는 신흥국 통화가 약세를 보여 한국 증시 밸류에이션에 부담으로 작용합니다."
+            q_body = f"달러가 105pt 위에 머무는 동안 외국인은 환차손 우려로 코스피 대형주 매수를 늦추거나 선물 매도로 헤지할 가능성이 높습니다. 원/달러 환율 진정 여부를 먼저 확인하세요."
+            r_body = f"105.0pt 위에서는 장 초반 추격매수를 멈추고 현금 비중을 지키세요. 달러가 104pt 아래로 꺾이기 전까지는 자동차·조선·방산 같은 수출 환율 수혜주 위주로 방어 대응이 유리합니다."
+        elif p >= 103.0:
+            tone = "caution"
+            card1_badge = "⚠️ 강달러 경계권"
+            card1_hl = f"⚠️ 달러 {p:.2f}pt({move_word} · 50일선 {gap_str}) · 105pt 저항선 직전 강달러 압력 잔존"
+            card2_badge = "📊 외인 환율 주시"
+            card2_hl = "103~105pt 강달러 구간 · 103pt 하향 안착 전까지 외국인 본격 순매수 제한적"
+            card3_badge = "🛡️ 환율 수혜 선별"
+            card3_hl = "고점 추격 자제 · 105pt 돌파 여부 점검하며 수출주(차·조선·방산) 상대 강세 확인"
+            headline_impact = f"현재 {p:.2f}pt({move_word})로 105pt 저항선 직전의 강달러 경계권에 머물러 있어, 원/달러 환율 상방 압력과 외국인 수급 둔화를 함께 점검해야 합니다."
+            res_body = f"현재 달러 인덱스는 {price_str}이며 {ma_pos_txt}{pos_txt}입니다. 오늘 {move_word} 흐름이지만 103pt 위 강달러 영역에 있어 완전한 환율 안심 구간은 아닙니다."
+            q_body = f"103~105pt 구간에서는 외국인 자금이 지수 전체를 강하게 사기보다 실적·환율 수혜 업종으로 선별 유입됩니다. 달러가 50일선({ma50_str}) 방향으로 내려올 때 코스피 외인 수급이 탄력을 받습니다."
+            r_body = f"105.0pt를 다시 돌파할 경우 외국인 프로그램 매도가 나올 수 있으므로, 105pt 돌파 여부를 핵심 경보선으로 체크하며 분할 대응하세요."
+        elif p >= 100.0:
+            tone = "neutral"
+            card1_badge = "🟢 환율 균형권"
+            card1_hl = f"🟢 달러 {p:.2f}pt({move_word} · 50일선 {gap_str}) · 환율 충격 없는 균형 구간"
+            card2_badge = "🏦 외인 중립·우호"
+            card2_hl = "100~103pt 안정 박스권 · 환율 부담 완화로 실적주 중심 외국인 선별 매수 유효"
+            card3_badge = "🎯 업종별 분할 접근"
+            card3_hl = "환율 리스크보다 실적·수급 모멘텀 중심 대응 · 103pt 재돌파 여부만 체크"
+            headline_impact = f"현재 {p:.2f}pt({move_word})로 100~103pt 균형 박스권에 안정되어 있어 환율발 충격 없이 업종별 실적 장세가 전개되기 좋은 환경입니다."
+            res_body = f"현재 달러 인덱스는 {price_str}이며 {ma_pos_txt}{pos_txt}입니다. 달러 독주 우려가 진정된 중립 구간으로 한국 수출주와 내수주 모두 균형 잡힌 흐름이 가능합니다."
+            q_body = f"환율 변동성이 크지 않아 외국인의 기계적 매도 압력이 낮습니다. 100pt 아래로 추가 하락하면 외국인 패시브 자금 유입이 한층 빨라집니다."
+            r_body = f"안정 구간이지만 미국 물가·고용 지표 발표 직후 103pt 위로 급반등하는 스파이크만 경계하며 2~3회 분할 접근 원칙을 유지하세요."
+        else:
+            tone = "bullish"
+            card1_badge = "🟢 약달러 외인 우호"
+            card1_hl = f"🟢 달러 {p:.2f}pt({move_word}) 100pt 하회 약달러 · 코스피 외국인 자금 유입 최적 환경"
+            card2_badge = "🏦 외인 순매수 가속"
+            card2_hl = "100pt 이하 약달러 구간 · 원화 강세 환차익 기대로 코스피 대표주 외국인 매수 우호"
+            card3_badge = "🚀 대형주 분할 공략"
+            card3_hl = "외국인 수급 수혜 대형주(반도체·금융·내수) 눌림목 분할 매수 전략 유효"
+            headline_impact = f"현재 {p:.2f}pt({move_word})로 100pt 아래 약달러 국면에 진입해 외국인 투자자의 한국 증시 순매수에 매우 우호적인 환경이 조성되었습니다."
+            res_body = f"현재 달러 인덱스는 {price_str}이며 {ma_pos_txt}{pos_txt}입니다. 달러 약세는 신흥국·한국 증시로 글로벌 유동성이 이동하는 가장 강력한 신호 중 하나입니다."
+            q_body = f"외국인 입장에서 주가 수익과 원화 환차익을 동시에 노릴 수 있어 코스피200 대형주 바스켓 순매수 유입 확률이 높습니다."
+            r_body = f"약달러 호재 국면이라도 단기 급등주 고점 추격은 피하고, 50일선({ma50_str}) 위로 급반전하는지 여부만 체크하며 보유 수익을 극대화하세요."
+
+    # 2. 미국 10년물 국채금리 (^TNX)
+    elif sym == "^TNX":
+        p = price_val or 4.2
+        key_level_badge = f"경계 4.50% · 50일선 {ma50_str}" if ma50_str != "-" else "경계 4.50% · 안정 4.00%"
+        if p >= 4.50:
+            tone = "danger"
+            card1_badge = "🔴 고금리 압박"
+            card1_hl = f"🔴 미 10년물 {p:.2f}%({move_word}) · 4.5% 돌파 고금리 밸류에이션 압박 구간"
+            card2_badge = "⚠️ 성장주 매물 경계"
+            card2_hl = "고금리 할인율 부담으로 AI·바이오 등 고PER 성장주 차익실현 매물 주의"
+            card3_badge = "🛡️ 가치·현금 방어"
+            card3_hl = "고밸류 성장주 추격 금지 · 저PBR 금융/가치주 및 현금 비중 방어 대응"
+            headline_impact = f"현재 {p:.2f}%({move_word})로 시장 경계선(4.50%)을 넘어선 고금리 구간이라 기술주·성장주 할인율 압박에 대비해야 합니다."
+            res_body = f"미 10년물 금리가 {price_str}({ma_pos_txt})로 4.5% 이상 높은 수준입니다. 채권 수익률 매력이 커지면 주식시장 멀티플 확장이 일시적으로 제약됩니다."
+            q_body = f"외국인·기관은 고금리 국면에서 적자·고PER 성장주 비중을 줄이고 현금흐름이 탄탄한 은행·보험·고배당 가치주로 순환매하는 경향이 강합니다."
+            r_body = f"4.50% 위에서는 무리한 레버리지·성장주 몰빵을 금지하고, 금리가 4.4% 아래로 진정되는지 확인하며 방어적으로 대응하세요."
+        elif p >= 4.20:
+            tone = "caution"
+            card1_badge = "⚠️ 금리 상단 경계"
+            card1_hl = f"⚠️ 미 10년물 {p:.2f}%({move_word} · 50일선 {gap_str}) · 4.5% 저항선 근접 경계"
+            card2_badge = "📊 선별 수급 장세"
+            card2_hl = "4.2~4.5% 경계 구간 · 실적 뒷받침된 빅테크·반도체 위주 선별 수급"
+            card3_badge = "🛡️ 실적주 분할 대응"
+            card3_hl = "4.5% 돌파 여부 주시 · 테마주 배제하고 확실한 실적 성장주만 눌림목 분할"
+            headline_impact = f"현재 {p:.2f}%({move_word})로 4.2~4.5% 상단 경계 구간에 위치해 있어 금리 추가 급등 시 성장주 변동성 확대에 유의해야 합니다."
+            res_body = f"미 10년물 금리는 {price_str}이며 {ma_pos_txt}입니다. 아직 패닉 수준은 아니나 4.5% 임계선에 가까워 물가·국채 입찰 결과에 민감한 자리입니다."
+            q_body = f"금리가 4.2% 아래로 내려오면 성장주·코스닥으로 매수세가 확산되지만, 반등 시 대형 실적주 중심으로 수급이 쏠립니다."
+            r_body = f"4.50% 상향 돌파를 1차 리스크 경보선으로 두고, 하루 금리 급등(+0.10%p 이상) 발생 시 장 초반 추격매수를 멈추세요."
+        else:
+            tone = "bullish"
+            card1_badge = "🟢 금리 안정·우호"
+            card1_hl = f"🟢 미 10년물 {p:.2f}%({move_word} · 50일선 {gap_str}) · 기술주·성장주 우호 금리대"
+            card2_badge = "🏦 성장주 수급 우호"
+            card2_hl = "4.2% 이하 안정 금리 · AI·반도체·바이오 성장주 밸류에이션 매력 부각"
+            card3_badge = "🚀 주도주 분할 매수"
+            card3_hl = "할인율 부담 완화 국면 · 실적 주도 성장주 눌림목 분할 접근 유효"
+            headline_impact = f"현재 {p:.2f}%({move_word})로 4.2% 아래 안정권에 머물러 있어 글로벌 빅테크와 한국 AI·반도체·바이오 성장주에 우호적인 환경입니다."
+            res_body = f"미 10년물 금리는 {price_str}이며 {ma_pos_txt}입니다. 기업 조달금리와 밸류에이션 할인율 부담이 낮아 주식시장 유동성에 긍정적입니다."
+            q_body = f"안정적 금리 환경에서는 외국인·기관 자금이 성장 여력이 큰 IT·반도체·바이오 업종으로 적극 유입되기 쉽습니다."
+            r_body = f"금리가 안정적이더라도 갑작스러운 경기침체 우려로 금리가 수직 급락하는지만 체크하며 분할 매수 원칙을 유지하세요."
+
+    # 3. VIX 변동성 지수 (^VIX)
+    elif sym == "^VIX":
+        p = price_val or 18.0
+        key_level_badge = "경계 22pt · 패닉 30pt"
+        if p >= 30.0:
+            tone = "danger"
+            card1_badge = "🔴 패닉 공포 경보"
+            card1_hl = f"🔴 VIX {p:.2f}pt({move_word}) · 30pt 돌파 극단적 공포(패닉·역발상 구간)"
+            card2_badge = "⚠️ 투매·변동성 극대"
+            card2_hl = "글로벌 펀드 기계적 디레버리징 출회 · 단 VIX 피크아웃 시 강력한 반등 수급"
+            card3_badge = "🛡️ 패닉셀 금지·분할"
+            card3_hl = "공포 추격 매도 금지 · 현금 50% 이상 유지하며 우량주 소액 3~5회 역발상 분할"
+            headline_impact = f"현재 VIX {p:.2f}pt({move_word})로 월가 패닉 기준선(30pt)을 돌파했습니다. 단기 투매 변동성이 매우 크므로 추격 매도 금지와 철저한 분할 대응이 필수입니다."
+            res_body = f"VIX 공포지수가 {price_str}({ma_pos_txt})로 극단적 공포 구간입니다. 역사적으로 VIX 30 이상은 단기 충격이 크지만 중기 저점 매수 기회를 만들어낸 구간이기도 합니다."
+            q_body = f"변동성 타겟 펀드의 기계적 매도가 쏟아질 수 있어 장중 흔들림이 큽니다. VIX가 장중 고점 대비 꺾이기 시작할 때 외국인 숏커버링이 강하게 들어옵니다."
+            r_body = f"한 번에 몰빵 저가매수는 위험합니다. 반드시 예산을 3~5회로 쪼개고 VIX 30pt 하향 이탈(진정) 신호를 확인하며 대응하세요."
+        elif p >= 22.0:
+            tone = "caution"
+            card1_badge = "⚠️ 변동성 확대 주의"
+            card1_hl = f"⚠️ VIX {p:.2f}pt({move_word} · 50일선 {gap_str}) · 시장 경계심 확대 구간"
+            card2_badge = "📊 장초반 매물 점검"
+            card2_hl = "VIX 22pt 이상 경계권 · 장 시작 직후 외국인 변동성 매물 소화 여부 확인 필수"
+            card3_badge = "🛡️ 오전 10시 이후 대응"
+            card3_hl = "시초가 추격매수 금지 · 오전 10시 이후 지지선 안착 확인 후 소액 분할 진입"
+            headline_impact = f"현재 VIX {p:.2f}pt({move_word})로 평소 안정권(20 이하)을 웃돌아 장중 급등락 변동성에 대비해야 하는 경계 구간입니다."
+            res_body = f"VIX 지수가 {price_str}이며 {ma_pos_txt}입니다. 투자자들의 헤지(풋옵션) 수요가 늘어난 상태로, 작은 뉴스에도 주가가 크게 출렁일 수 있습니다."
+            q_body = f"외국인 프로그램 매매 변동폭이 커지는 구간입니다. VIX가 20pt 아래로 다시 내려오는 시점이 수급 안정의 기준선입니다."
+            r_body = f"22~30pt 경계 구간에서는 추격 매수를 자제하고, VIX가 30pt를 향해 추가 급등할 경우 현금 비중을 늘리는 방어 원칙을 적용하세요."
+        else:
+            tone = "bullish"
+            card1_badge = "🟢 저변동성 안정권"
+            card1_hl = f"🟢 VIX {p:.2f}pt({move_word} · 50일선 {gap_str}) · 월가 심리 평온·위험자산 우호"
+            card2_badge = "🏦 위험선호 수급 유지"
+            card2_hl = "VIX 20 이하 안정권 · 글로벌 기관 위험자산(주식) 비중 확대 우호 환경"
+            card3_badge = "🚀 실적주 정상 대응"
+            card3_hl = "시장 공포 리스크 낮음 · 주도 섹터 눌림목 분할 매수 및 추세 보유 유리"
+            headline_impact = f"현재 VIX {p:.2f}pt({move_word})로 20 이하 안정권에 머물러 있어 글로벌 증시 투자심리가 매우 평온한 상태입니다."
+            res_body = f"VIX 지수가 {price_str}이며 {ma_pos_txt}입니다. 대형 악재 공포가 없는 구간으로 기업 실적과 수급에 따른 정상적 상승 흐름이 잘 작동합니다."
+            q_body = f"변동성이 낮을수록 글로벌 퀀트·연기금 패시브 자금이 주식 비중을 꾸준히 유지하며 한국 대표주 하방을 지지해 줍니다."
+            r_body = f"다만 VIX가 15 아래로 지나치게 낮을 때는 돌발 악재 시 단기 변동성이 튀어 오를 수 있으므로 종목별 손절선은 그대로 유지하세요."
+
+    # 4. WTI 원유 선물 (CL=F)
+    elif sym == "CL=F":
+        p = price_val or 70.0
+        key_level_badge = f"경계 $85 · 50일선 {ma50_str}" if ma50_str != "-" else "안정 $60~$75 · 경계 $85"
+        if p >= 85.0:
+            tone = "danger"
+            card1_badge = "🔴 고유가 물가 경보"
+            card1_hl = f"🔴 WTI ${p:.2f}({move_word}) · $85 돌파 고유가 인플레이션·원가 부담 경계"
+            card2_badge = "⚠️ 업종 수급 양극화"
+            card2_hl = "정유·에너지·조선 수급 집중 vs 항공·해운·제조업 원가 압박으로 매물 주의"
+            card3_badge = "🛡️ 원가 민감주 주의"
+            card3_hl = "항공·유틸리티 추격 자제 · 에너지/정유/조선 업종 위주 선별 대응"
+            headline_impact = f"현재 WTI 원유가 ${p:.2f}({move_word})로 배럴당 85달러를 넘어선 고유가 구간이라 물가(CPI) 재자극과 제조·항공 원가 부담을 경계해야 합니다."
+            res_body = f"WTI 유가는 {price_str}({ma_pos_txt})로 높은 수준입니다. 에너지 가격 상승이 장기화되면 중앙은행 금리 인하 기대감이 후퇴할 수 있습니다."
+            q_body = f"외국인·기관 수급이 정유·에너지·해양플랜트(조선)로 쏠리는 반면, 유류비 비중이 큰 항공·운송주는 수익성 우려로 약세를 보이기 쉽습니다."
+            r_body = f"지정학적 공급 차질 뉴스에 따라 유가가 하루 3~5%씩 급변할 수 있으므로 원가 민감주 비중을 줄이고 에너지 헤지 관점으로 보세요."
+        elif p >= 75.0:
+            tone = "caution"
+            card1_badge = "⚠️ 유가 상단 점검"
+            card1_hl = f"⚠️ WTI ${p:.2f}({move_word} · 50일선 {gap_str}) · $75~$85 상단 구간 진입"
+            card2_badge = "📊 정유·조선 수혜 체크"
+            card2_hl = "유가 강세로 정유·조선 마진 개선 기대 vs 물가 경계 심리 공존"
+            card3_badge = "🛡️ 업종 차별화 대응"
+            card3_hl = "$85 돌파 여부 주시 · 에너지·조선 수혜주와 항공·화학 원가 영향 분리 대응"
+            headline_impact = f"현재 WTI 원유가 ${p:.2f}({move_word})로 75~85달러 상단 구간에 있어 정유·조선 수혜와 물가 부담을 균형 있게 봐야 합니다."
+            res_body = f"WTI 유가는 {price_str}이며 {ma_pos_txt}입니다. 아직 위기 수준($85+)은 아니지만 상승 추세가 이어질 경우 CPI 물가 경계감이 커질 수 있습니다."
+            q_body = f"유가 75달러 이상에서는 정유주 정제마진과 해양플랜트 발주 기대감이 부각되며 관련주 수급이 개선되는 흐름이 자주 나타납니다."
+            r_body = f"$85 돌파 시 인플레이션 우려로 성장주 전반이 흔들릴 수 있으니 50일선({ma50_str}) 대비 이격도를 함께 체크하세요."
+        else:
+            tone = "bullish" if p >= 58.0 else "neutral"
+            card1_badge = "🟢 유가 골디락스 안정" if p >= 58.0 else "🟡 저유가 수요 점검"
+            card1_hl = f"{'🟢' if p >= 58.0 else '🟡'} WTI ${p:.2f}({move_word} · 50일선 {gap_str}) · 물가 안정·제조/항공 원가 우호"
+            card2_badge = "🏦 제조·소비 수급 우호"
+            card2_hl = "유가 안정으로 물가·금리 부담 완화 · 한국 제조·항공·소비재 외국인 수급 우호"
+            card3_badge = "🚀 원가 절감주 주목"
+            card3_hl = "인플레이션 걱정 덜어낸 구간 · 항공/유틸리티/수출 제조주 실적 개선 주목"
+            headline_impact = f"현재 WTI 원유가 ${p:.2f}({move_word})로 배럴당 75달러 아래 안정권에 머물러 물가 압력과 한국 제조·항공기업 원가 부담을 크게 덜어주고 있습니다."
+            res_body = f"WTI 유가는 {price_str}이며 {ma_pos_txt}입니다. 안정적인 에너지 가격은 연준의 통화정책 부담을 줄이고 기업 마진을 방어해 줍니다."
+            q_body = f"물가 안정 기대감이 커지면서 IT·소비재·항공·유틸리티 등 광범위한 업종으로 외국인 매수세가 확산되기 유리합니다."
+            r_body = f"유가가 55달러 아래로 급락할 경우에만 글로벌 경기 침체 신호인지 확인하고, 현재 안정 구간에서는 실적주 중심 분할 매수가 유효합니다."
+
+    # 5. 미국 지수 선물 (NQ=F, ES=F)
+    elif sym in ("NQ=F", "ES=F"):
+        is_nq = (sym == "NQ=F")
+        sector_kr = "삼성전자·SK하이닉스 등 한국 IT/반도체 대형주" if is_nq else "코스피200 대표 대형주 전반"
+        key_level_badge = f"50일선 {ma50_str} ({gap_str})" if (ma50_str != "-" and gap_str) else f"50일선 {ma50_str}"
+        if chg_pct >= 0.8 and (above_ma50 or gap_pct is None):
+            tone = "bullish"
+            card1_badge = "🟢 강세 랠리"
+            card1_hl = f"🟢 {name} {price_str} · 50일선({ma50_str}) 상회 강세, 한국 증시 갭상승 훈풍"
+            card2_badge = "🏦 외인 바스켓 매수"
+            card2_hl = f"미국 선물 강세 연동 · {sector_kr} 외국인 순매수 유입 확률 높음"
+            card3_badge = "🚀 눌림목 분할 접근"
+            card3_hl = "시초가 갭상승 추격 금지 · 오전 9시 30분~10시 눌림 지지 확인 후 분할 매수"
+            headline_impact = f"현재 {price_str}({ma_pos_txt})로 뚜렷한 강세 흐름을 보이며 개장 시 {sector_kr}에 긍정적 훈풍을 불어넣고 있습니다."
+            res_body = f"{name}이 {price_str}로 {ma_pos_txt}{pos_txt}입니다. 글로벌 위험자산 선호 심리가 살아있어 한국 증시 하방 경직성이 탄탄합니다."
+            q_body = f"밤사이/장중 미국 선물 강세가 유지되면 외국인 투자자의 코스피 선물·현물 동반 매수(바스켓 매수)가 {sector_kr}로 집중되기 쉽습니다."
+            r_body = f"선물 강세 날 장 시작 직후 갭상승 고점에 따라붙으면 단기 물릴 수 있습니다. 반드시 장 초반 차익 매물 소화 후 분할 진입하세요."
+        elif chg_pct <= -0.8 or (gap_pct is not None and gap_pct < -2.0):
+            tone = "danger" if (chg_pct <= -1.5 or (gap_pct is not None and gap_pct < -4.0)) else "caution"
+            card1_badge = "🔴 약세·조정 경보" if tone == "danger" else "⚠️ 하방 압력 주의"
+            card1_hl = f"{'🔴' if tone == 'danger' else '⚠️'} {name} {price_str}({ma_pos_txt}) · 장초반 외국인 매물 출회 경계"
+            card2_badge = "⚠️ 외인 프로그램 경계"
+            card2_hl = f"미국 선물 약세 여파 · {sector_kr} 장초반 기계적 프로그램 매도 점검 필수"
+            card3_badge = "🛡️ 지지 확인·관망"
+            card3_hl = "장 초반 성급한 물타기 금지 · 오전 10시 이후 저점 지지와 50일선 방어 확인"
+            headline_impact = f"현재 {price_str}({ma_pos_txt})로 하방 압력을 받고 있어, 한국 증시 개장 초반 {sector_kr} 중심의 외국인 차익 매물을 경계해야 합니다."
+            res_body = f"{name}이 {price_str}이며 {ma_pos_txt}{pos_txt}입니다. 미국 선물이 약세를 보일 때는 글로벌 패시브 자금이 한국 증시에도 일시적 조정 압력을 줍니다."
+            q_body = f"장 초반 외국인 선물 매도가 나오더라도 실제 현물 순매수로 전환되는지, 기관 저가 매수가 받아주는지를 오전 10시 기준으로 체크하세요."
+            r_body = f"50일선({ma50_str}) 아래 구간에서는 현금 비중을 지키고, 낙폭 과대 실적 우량주만 바닥 지지 확인 후 소액 분할 접근이 안전합니다."
+        else:
+            tone = "bullish" if above_ma50 else "neutral"
+            card1_badge = "🟢 추세 양호·숨고르기" if above_ma50 else "⚪ 방향성 탐색"
+            card1_hl = f"{'🟢' if above_ma50 else '⚪'} {name} {price_str} · {ma_pos_txt} (단기 숨고르기)"
+            card2_badge = "📊 종목별 차별화"
+            card2_hl = f"지수 급변동 제한적 · {sector_kr} 중 실적·수주 모멘텀 종목 선별 수급"
+            card3_badge = "🎯 실적주 분할 매수"
+            card3_hl = "지수 눈치보기 장세 · 급등 추격 대신 50일선 위 우량주 눌림목 분할 접근"
+            headline_impact = f"현재 {price_str}({ma_pos_txt})로 큰 충격 없는 숨고르기 흐름이라, 지수 전체보다 개별 실적·수급 우량주 중심 장세가 전개되기 좋습니다."
+            res_body = f"{name}은 {price_str}이며 {ma_pos_txt}{pos_txt}입니다. 50일선 {'위에서 추세를 유지하며' if above_ma50 else '부근에서 방향성을 탐색하며'} 안정적으로 매물을 소화 중입니다."
+            q_body = f"선물 변동폭이 크지 않아 외국인 대량 매도 위험이 낮습니다. 당일 외인·기관이 실제로 순매수하는 주도 섹터를 따라가는 전략이 유리합니다."
+            r_body = f"보합권 흐름 중에도 미국 경제지표 발표 시간 전후 급변동 가능성만 염두에 두고 분할 매수 원칙을 지켜주세요."
+
+    # 6. 원자재·귀금속 (GC=F 금, SI=F 은, HG=F 구리, NG=F 천연가스)
+    else:
+        key_level_badge = f"50일선 {ma50_str} ({gap_str})" if (ma50_str != "-" and gap_str) else f"50일선 {ma50_str}"
+        kr_link_map = {
+            "GC=F": "안전자산 헤지(금 ETF) 및 방어주",
+            "SI=F": "AI 전자부품·태양광 소재 및 귀금속",
+            "HG=F": "전선(LS·대한전선)·변압기·전력망 인프라주",
+            "NG=F": "한국 LNG 조선 3사·가스터빈·에너지 기자재주",
+        }
+        kr_link = kr_link_map.get(sym, "국내 관련 수혜 업종")
+        is_safe_haven = sym in ("GC=F", "SI=F")
+
+        if chg_pct >= 1.0 and (above_ma50 or gap_pct is None):
+            tone = "caution" if is_safe_haven else "bullish"
+            card1_badge = "🟡 안전자산 선호 급증" if is_safe_haven else "🟢 실물 모멘텀 강세"
+            card1_hl = f"{'🟡' if is_safe_haven else '🟢'} {name} {price_str}({ma_pos_txt}) · {'안전자산 매수세 집중' if is_safe_haven else '산업 수요 강세 뚜렷'}"
+            card2_badge = "🏦 관련주 수급 주목"
+            card2_hl = f"{kr_link} 중심으로 기관·외국인 테마 수급 유입 점검 구간"
+            card3_badge = "🛡️ 헤지 비중 점검" if is_safe_haven else "🚀 수혜주 눌림 접근"
+            card3_hl = (
+                "금·은 급등은 시장 불안 헤지 신호 병행 · 위험자산 비중 과열 점검"
+                if is_safe_haven
+                else f"{kr_link} 실적 수혜 유효 · 급등 추격 금지 및 눌림목 분할 매수"
+            )
+            headline_impact = f"현재 {price_str}({ma_pos_txt})로 강한 상승 탄력이 붙어 있어 {kr_link}의 수급과 모멘텀을 적극 점검할 타이밍입니다."
+            res_body = f"{name}이 {price_str}로 {ma_pos_txt}{pos_txt}입니다. {'글로벌 지정학·인플레 헤지 자금이 안전자산으로 유입되고 있습니다.' if is_safe_haven else '글로벌 실물 경기 및 AI 인프라 수요 확대 신호로 해석됩니다.'}"
+            q_body = f"원자재 가격 강세가 이어질수록 {kr_link}의 판가·수주 기대감이 부각되며 기관·외국인 순매수 관심이 높아집니다."
+            r_body = f"단기 급등 이후에는 차익 매물이 쏟아질 수 있으므로 50일선({ma50_str}) 대비 과열 이격도를 체크하며 분할 대응하세요."
+        elif chg_pct <= -1.0 or (gap_pct is not None and gap_pct < -2.5):
+            tone = "caution"
+            card1_badge = "⚠️ 단기 조정·차익 매물"
+            card1_hl = f"⚠️ {name} {price_str}({ma_pos_txt}) · 단기 조정 및 수급 숨고르기"
+            card2_badge = "📊 관련주 조정 경계"
+            card2_hl = f"{kr_link} 단기 차익실현 매물 출회 가능성 · 50일선 지지 확인 필요"
+            card3_badge = "🛡️ 저점 확인 후 분할"
+            card3_hl = f"관련 수혜주 성급한 추격·물타기 자제 · 50일선({ma50_str}) 지지 회복 확인"
+            headline_impact = f"현재 {price_str}({ma_pos_txt})로 조정 압력을 받고 있어 {kr_link}의 단기 차익 매물 소화 과정을 지켜볼 필요가 있습니다."
+            res_body = f"{name}은 {price_str}이며 {ma_pos_txt}{pos_txt}입니다. 달러 강세나 단기 차익실현으로 원자재 가격이 숨고르기에 들어간 모습입니다."
+            q_body = f"원자재 시세가 꺾이는 구간에서는 {kr_link}에도 단기 투심 위축이 동반될 수 있으므로 수급 바닥 확인이 우선입니다."
+            r_body = f"원자재 선물은 일일 변동성이 크므로 50일선({ma50_str}) 이탈 장기화 여부를 확인하기 전까지 소액 관망이 안전합니다."
+        else:
+            tone = "bullish" if above_ma50 else "neutral"
+            card1_badge = "🟢 견조한 우상향" if above_ma50 else "⚪ 박스권 횡보"
+            card1_hl = f"{'🟢' if above_ma50 else '⚪'} {name} {price_str} · {ma_pos_txt}"
+            card2_badge = "📊 선별 수급 체크"
+            card2_hl = f"{kr_link} 중 실제 수주·실적이 뒷받침된 대장주 중심 선별 대응"
+            card3_badge = "🎯 추세 확인·분할"
+            card3_hl = f"50일선({ma50_str}) 지지 여부 체크하며 {kr_link} 대장주 분할 관찰"
+            headline_impact = f"현재 {price_str}({ma_pos_txt})로 급변동 없는 안정 흐름을 유지 중이며 {kr_link}의 중기 추세를 점검하는 구간입니다."
+            res_body = f"{name}은 {price_str}이며 {ma_pos_txt}{pos_txt}입니다. {know.get('why_important', '')}"
+            q_body = know.get("quant_point", f"{kr_link}의 실제 수급 유입 여부를 함께 점검하세요.")
+            r_body = know.get("risk_point", f"50일선({ma50_str}) 변동성을 체크하며 분할 대응 원칙을 준수하세요.")
+
+    sec_guide_tail = (
+        "경계 구간이므로 보수적 방어 감시 체제로 [승인 서명]해 주십시오!"
+        if tone in ("danger", "caution")
+        else "안정·우호 구간이므로 실시간 추세 감시 체제로 [승인 서명]해 주십시오!"
+    )
+
+    return {
+        "easy_headline": f"'{name}' 현재 시세({price_str})는 10대 핵심 거시지표 {priority_rank}순위입니다. {headline_impact}",
+        "research_opinion": f"👍 [실시간 지표 판독 · 이준호 글로벌이사]: {res_body}",
+        "quant_opinion": f"📊 [한국 증시 수급 영향 · 김도현 수급본부장]: {q_body}",
+        "risk_opinion": f"⚠️ [실전 리스크 대응 · 최서연 CRO]: {r_body}",
+        "secretary_conclusion": f"👩‍💼 정유진 비서실장 [대표님 결재 가이드]: '{name}'({price_str}) 실시간 진단 결과 — {card1_hl}. {sec_guide_tail}",
+        "macro_live_diag": {
+            "tone": tone,
+            "gap_pct": gap_pct,
+            "pos_52w": pos_52w,
+            "card1_badge": card1_badge,
+            "card1_headline": card1_hl,
+            "card2_badge": card2_badge,
+            "card2_headline": card2_hl,
+            "card3_badge": card3_badge,
+            "card3_headline": card3_hl,
+            "key_level_badge": key_level_badge,
+        },
+    }
+
+
 def _create_futures_approval_doc(
     seq: int,
     meta: Dict[str, Any],
@@ -3062,6 +3423,20 @@ def _create_futures_approval_doc(
     high52_str = (info.get("high_52w") if info else None) or "-"
     low52_str = (info.get("low_52w") if info else None) or "-"
 
+    chg_val = float(info.get("change_pct", 0.0)) if (info and info.get("change_pct") is not None) else 0.0
+    dyn = _build_dynamic_macro_analysis(
+        sym=sym,
+        know=know,
+        price_val=_parse_macro_float(info.get("price") if info else None),
+        ma50_val=_parse_macro_float(ma50_str),
+        chg_pct=chg_val,
+        high52_val=_parse_macro_float(high52_str),
+        low52_val=_parse_macro_float(low52_str),
+        price_str=price_str,
+        ma50_str=ma50_str,
+        priority_rank=priority_rank,
+    )
+
     seq_str = f"{seq:02d}"
     raw_title = know.get("title", f"[{name}] 글로벌 시장 동향 및 한국 증시 연동 분석")
     title_with_rank = f"[10대 핵심 {priority_rank}위] {raw_title}"
@@ -3074,15 +3449,13 @@ def _create_futures_approval_doc(
         "urgency": f"중요도 {priority_rank}순위",
         "stock_name": f"{know['name']}({sym})" if sym not in know.get('name', '') else know['name'],
         "stock_code": sym,
-        "change_pct": float(info.get("change_pct", 0.0)) if (info and info.get("change_pct") is not None) else 0.0,
+        "change_pct": chg_val,
         "current_price": price_str,
         "title": title_with_rank,
         "proposer": "최서연 상무 (CRO) · 이준호 이사 (글로벌·파생본부장)",
         "submitted_at": f"{time_str} 시카고상품거래소(CME) 등 24시간 실시간 점검",
-        "easy_headline": (
-            f"'{know['name']}' 시세({price_str})는 10대 핵심 거시지표 중 {priority_rank}순위 중요 지표이며, {know['why_important']} "
-            f"이 지표가 안정적인 흐름을 유지해야 글로벌 투자 자금이 한국 증시 및 아시아 시장으로도 안심하고 유입될 수 있습니다."
-        ),
+        "easy_headline": dyn["easy_headline"],
+        "macro_live_diag": dyn["macro_live_diag"],
         "key_numbers": [
             {"label": "10대 핵심 거시지표 순위", "value": f"중요도 {priority_rank}순위 ({know['name']})"},
             {"label": f"{know['name']} 현재 시세", "value": price_str},
@@ -3090,18 +3463,10 @@ def _create_futures_approval_doc(
             {"label": "현재 흐름 판정", "value": trend_str},
             {"label": "52주 최고/최저", "value": f"{high52_str} / {low52_str}" if high52_str != "-" else "정상 범위 내 등락"},
         ],
-        "research_opinion": (
-            f"👍 [왜 봐야 하나요? · 이준호 글로벌이사]: {know['why_important']} 현재 시세는 {price_str}이며, 50일 평균선({ma50_str}) 부근에서 견조한 흐름을 이어가고 있습니다."
-        ),
-        "quant_opinion": (
-            f"📊 [한국 증시 영향은? · 김도현 수급본부장]: {know['quant_point']}"
-        ),
-        "risk_opinion": (
-            f"⚠️ [이것만 조심하세요! · 최서연 리스크본부장]: {know['risk_point']}"
-        ),
-        "secretary_conclusion": (
-            f"👩‍💼 정유진 비서실장 [대표님 결재 가이드]: {know['secretary_guide']}"
-        ),
+        "research_opinion": dyn["research_opinion"],
+        "quant_opinion": dyn["quant_opinion"],
+        "risk_opinion": dyn["risk_opinion"],
+        "secretary_conclusion": dyn["secretary_conclusion"],
         "recommendation": know.get("recommendation", f"글로벌 {sym} 감시 승인"),
         "detail_url": f"https://finance.yahoo.com/quote/{sym}",
         "easy_terms": know.get("terms", [
