@@ -854,7 +854,8 @@ def send_multicast_notification(
     image_url: Optional[str] = None,
     target_users: Optional[List[str]] = None,
     skip_db_save: bool = False,
-    silent_store_only: bool = False
+    silent_store_only: bool = False,
+    push_body: Optional[str] = None,
 ) -> Dict:
     """여러 디바이스로 푸시 알림 전송 및 알림 센터 DB 저장"""
     if not _firebase_initialized:
@@ -864,8 +865,22 @@ def send_multicast_notification(
         print("[Firebase] No tokens provided for multicast")
         return {"success": False, "error": "No tokens provided"}
 
+    # [모바일 FCM 전용 요약 본문 분리]
+    # data["push_body"] 또는 push_body 인자가 전달되면,
+    # - 웹 알림센터(Firestore alerts)에는 구조화된 상세 본문(body) 저장
+    # - 휴대폰/워치/웹푸시 FCM 발송에는 한눈에 읽히는 깔끔한 요약 본문(fcm_body) 전송
+    raw_push_body = push_body or (data.get("push_body") if isinstance(data, dict) else None)
+    clean_data = {k: v for k, v in data.items() if k != "push_body"} if isinstance(data, dict) else data
+
     # [스마트 알림 자동 정돈] 초보자 친화 3줄 구조 + 쉬운 우리말 + 법적 면책 문구 탑재
-    title, body = beautify_notification(title, body, data)
+    title, body = beautify_notification(title, body, clean_data)
+    if raw_push_body:
+        _, fcm_body = sanitize_notification_text(title, str(raw_push_body))
+        if not fcm_body:
+            fcm_body = body
+    else:
+        fcm_body = body
+    data = clean_data
 
     # 1. Firestore 알림 센터 저장 (skip_db_save 플래그 및 3분 중복 방지 캐시 지원)
     should_skip = skip_db_save or (data and str(data.get("skip_db_save", "")).lower() == "true")
@@ -911,6 +926,8 @@ def send_multicast_notification(
                 "url": resolved_url,
                 "tag": det_tag
             }
+            if fcm_body and fcm_body != body:
+                alert_doc["push_summary"] = fcm_body
             
             if data:
                 if "news_url" in data:
@@ -961,10 +978,10 @@ def send_multicast_notification(
             for k, v in data.items():
                 safe_data[k] = str(v)
                 
-        # 알림 메시지 구성
+        # 알림 메시지 구성 (FCM 푸시 전용 요약 본문 fcm_body 적용)
         notification = messaging.Notification(
             title=title,
-            body=body,
+            body=fcm_body,
             image=image_url
         )
         
@@ -983,7 +1000,7 @@ def send_multicast_notification(
             },
             notification=messaging.WebpushNotification(
                 title=title,
-                body=body,
+                body=fcm_body,
                 icon='https://stock-trend-program.co.kr/icon.png',
                 badge='https://stock-trend-program.co.kr/badge.png',
                 vibrate=[200, 100, 200],
@@ -1001,7 +1018,7 @@ def send_multicast_notification(
             ttl=86400,
             notification=messaging.AndroidNotification(
                 title=title,
-                body=body,
+                body=fcm_body,
                 sound='default',
                 color='#3B82F6',
                 icon='ic_stat_notification',
@@ -1017,7 +1034,7 @@ def send_multicast_notification(
             headers={'apns-priority': '10'},
             payload=messaging.APNSPayload(
                 aps=messaging.Aps(
-                    alert=messaging.ApsAlert(title=title, body=body),
+                    alert=messaging.ApsAlert(title=title, body=fcm_body),
                     sound='default',
                     badge=1
                 )
@@ -1032,7 +1049,7 @@ def send_multicast_notification(
         for idx, token in enumerate(tokens):
             try:
                 safe_data['title'] = title
-                safe_data['body'] = body
+                safe_data['body'] = fcm_body
                 safe_data['url'] = click_url
                 safe_data['tag'] = unique_fcm_tag
 

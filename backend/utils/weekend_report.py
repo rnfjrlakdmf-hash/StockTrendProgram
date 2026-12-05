@@ -380,6 +380,10 @@ async def generate_weekend_report():
 
 
 def _trim_sentence(text: str, max_len: int = 88) -> str:
+    """
+    문장이 어색하게 중간('보였고', '물가...' 등)에서 잘리지 않도록
+    가급적 마침표(.) 기준 완결 문장으로 깔끔하게 정리합니다.
+    """
     if not text:
         return ""
     s = re.sub(r'^\[[^\]]+\]\s*', '', str(text)).strip()
@@ -387,17 +391,87 @@ def _trim_sentence(text: str, max_len: int = 88) -> str:
     if len(s) <= max_len:
         return s
     cut = s[:max_len]
-    for sep in ['.', '다 ', '요 ', ', ']:
-        pos = cut.rfind(sep)
-        if pos >= int(max_len * 0.55):
-            return cut[:pos + (1 if sep == '.' else 0)].strip()
-    return cut.rstrip() + "…"
+    # 1순위: max_len 안에서 완결된 문장 경계('.') 우선 채택 (최소 20자 이상이면 완결 문장 보존)
+    last_dot = cut.rfind('.')
+    if last_dot >= 20:
+        return cut[:last_dot + 1].strip()
+    # 2순위: 어절 경계(공백)에서 자르되 어색한 연결어미/기호 제거
+    last_sp = cut[:max_len - 1].rfind(' ')
+    trimmed = cut[:last_sp].strip() if last_sp >= int(max_len * 0.5) else cut[:max_len - 1].strip()
+    trimmed = re.sub(r'[,·\-/]+$', '', trimmed).strip()
+    return trimmed + "…"
+
+
+def _compact_theme_label(raw_name: str) -> str:
+    t = re.sub(r'\([^)]*\)', '', str(raw_name or '')).strip()
+    t = re.sub(r'\s*&\s*', '·', t)
+    t = re.sub(r'\s+', ' ', t)
+    if len(t) > 13:
+        parts = [p.strip() for p in re.split(r'[·,/]', t) if p.strip()]
+        t = "·".join(parts[:2]) if len(parts) >= 2 else t[:12]
+    return t
+
+
+def _compact_cal_event(ev: str) -> str:
+    s = str(ev or '').replace(' 발표', '').replace(' 결정', '').strip()
+    replacements = [
+        ("미국 소비자물가지수(CPI)", "미 CPI"),
+        ("소비자물가지수(CPI)", "CPI"),
+        ("미국 생산자물가지수(PPI)", "미 PPI"),
+        ("생산자물가지수(PPI)", "PPI"),
+        ("미국 개인소비지출(PCE)", "미 PCE"),
+        ("한국 국내총생산(GDP)", "한 GDP"),
+        ("국내총생산(GDP)", "GDP"),
+        ("한국 경상수지", "한 경상수지"),
+        ("중국 무역수지", "중 무역수지"),
+        ("중국 물가지수", "중 물가"),
+        ("중국 소비자물가지수", "중 CPI"),
+        ("미국 기준금리", "미 기준금리"),
+        ("미국 비농업고용", "미 고용(NFP)"),
+        ("미국 고용보고서", "미 고용"),
+        ("연방공개시장위원회(FOMC)", "FOMC"),
+        ("한국은행 금융통화위원회", "한은 금통위"),
+    ]
+    for old, new in replacements:
+        s = s.replace(old, new)
+    s = re.sub(r'\s+', ' ', s).strip()
+    if len(s) > 18:
+        s = s[:17].rstrip() + "…"
+    return s
+
+
+def _build_short_market_digest(kr_summary: str, us_summary: str) -> str:
+    """휴대폰 FCM 배너 1줄용 초간결 국내·미국 시황 요약 생성"""
+    kr_txt = str(kr_summary or "")
+    us_txt = str(us_summary or "")
+
+    if "숨 고르기" in kr_txt or "숨고르기" in kr_txt:
+        kr_tag = "국내 변동성·숨고르기" if "변동성" in kr_txt else "국내 숨고르기"
+    elif any(k in kr_txt for k in ["급등", "강세", "상승", "랠리", "반등"]):
+        kr_tag = "국내 강세·반등"
+    elif any(k in kr_txt for k in ["급락", "하락", "조정", "약세"]):
+        kr_tag = "국내 조정·변동성"
+    else:
+        kr_tag = "국내 혼조·수급 점검"
+
+    if any(k in us_txt for k in ["기술주", "나스닥"]) and any(k in us_txt for k in ["조정", "하락", "약세"]):
+        us_tag = "미 기술주 조정"
+    elif any(k in us_txt for k in ["상승", "강세", "랠리", "신고가", "반등"]):
+        us_tag = "미 증시 강세"
+    elif any(k in us_txt for k in ["하락", "조정", "약세"]):
+        us_tag = "미 증시 조정"
+    else:
+        us_tag = "미 증시·금리 혼조"
+
+    return f"{kr_tag} · {us_tag}"
 
 
 def build_weekend_vip_alert_payload(report_data: dict = None) -> tuple:
     """
     주말 마켓 인사이트 리포트(weekend_report.json)의 실제 데이터를 추출하여
-    VIP 프리미엄 리포트에 걸맞은 구조화된 핵심 브리핑(제목, 본문, data)을 생성합니다.
+    - 웹 알림센터(Firestore)용 구조화된 6줄 카드 본문(body)
+    - 모바일/워치 FCM 푸시용 4줄 초간결 요약 본문(data['push_body'])
+    을 함께 생성합니다.
     """
     if report_data is None and os.path.exists(REPORT_FILE):
         try:
@@ -416,15 +490,21 @@ def build_weekend_vip_alert_payload(report_data: dict = None) -> tuple:
             "📑 [증권사 리서치] 국내 주요 증권사 최신 시황·산업·종목 리포트 초보자 눈높이 해설 수록\n"
             "💡 [VIP 열람 혜택] 주말 한정 특별 공개 (일요일 자정 마감) · 전문에서 상세 지표 확인"
         )
-        return title, body, {"type": "weekend_report", "url": "/weekend-report"}
+        push_summary = (
+            "📊 시황: 한·미 주간 시황·수급 변곡점 총정리\n"
+            "🔥 테마: 외인·기관 자금 쏠림 핵심 주도 섹터\n"
+            "📅 일정: 차주 국내외 핵심 거시경제 캘린더\n"
+            "📑 주요 증권사 최신 리서치 + 초보자 해설 (일요일 자정 마감)"
+        )
+        return title, body, {"type": "weekend_report", "url": "/weekend-report", "push_body": push_summary}
 
     bullets = report_data.get("week_summary_bullets") or []
     sections = report_data.get("sections") or []
     research_list = report_data.get("securities_research") or []
 
-    # 1) 국내/미국 핵심 시황
-    kr_summary = _trim_sentence(bullets[0], 92) if len(bullets) >= 1 else "국내 증시 주요 지수 및 수급 흐름 복기 완료"
-    us_summary = _trim_sentence(bullets[1], 92) if len(bullets) >= 2 else "뉴욕 증시·미 국채금리·원/달러 환율 영향 분석 완료"
+    # 1) 국내/미국 핵심 시황 (완결 문장 우선 정리)
+    kr_summary = _trim_sentence(bullets[0], 96) if len(bullets) >= 1 else "국내 증시 주요 지수 및 수급 흐름 복기 완료."
+    us_summary = _trim_sentence(bullets[1], 96) if len(bullets) >= 2 else "뉴욕 증시·미 국채금리·원/달러 환율 영향 분석 완료."
 
     # 2) 자금 쏠림 테마명 추출
     theme_names = []
@@ -436,20 +516,30 @@ def build_weekend_vip_alert_payload(report_data: dict = None) -> tuple:
                 if t_name:
                     theme_names.append(t_name)
     theme_line = " · ".join(theme_names[:4]) if theme_names else "AI 반도체 · 전력인프라 · 바이오 · 밸류업"
+    theme_compact = " · ".join([_compact_theme_label(t) for t in theme_names[:3]]) if theme_names else "AI반도체 · 전력·원전 · 바이오"
 
-    # 3) 차주 핵심 경제 일정 3건 추출
+    # 3) 차주 핵심 경제 일정 3건 추출 (축약 표기 적용으로 중간 잘림 제거 + 빅이벤트 우선 선별)
     cal_items = []
+    cal_scored = []
+    _big_event_kws = ("CPI", "기준금리", "FOMC", "PCE", "고용", "NFP", "금통위", "GDP")
     if len(sections) >= 2 and sections[1].get("content"):
-        for raw_ln in str(sections[1]["content"]).splitlines():
+        for idx_ln, raw_ln in enumerate(str(sections[1]["content"]).splitlines()):
             ln = re.sub(r'^[•\-\*·\s]+', '', raw_ln).strip()
             m = re.match(r'^(\d+월\s*\d+일\([월화수목금토일]\))\s*:\s*\[([^\]]+)\]', ln)
             if m:
                 dt_short = re.sub(r'(\d+)월\s*(\d+)일', r'\1/\2', m.group(1))
-                ev_short = m.group(2).replace(' 발표', '').strip()
-                if len(ev_short) > 22:
-                    ev_short = ev_short[:21] + "…"
-                cal_items.append(f"{dt_short} {ev_short}")
+                ev_clean = _compact_cal_event(m.group(2))
+                ev_ultra = ev_clean.replace(" 및 ", "·")
+                cal_items.append(f"{dt_short} {ev_clean}")
+                prio = sum(1 for kw in _big_event_kws if kw in ev_clean)
+                cal_scored.append((prio, idx_ln, f"{dt_short} {ev_ultra}"))
     cal_line = " · ".join(cal_items[:3]) if cal_items else "다음 주 국내외 핵심 거시경제 지표 캘린더 수록"
+    if cal_scored:
+        # 빅이벤트(CPI·FOMC·기준금리·고용 등) 우선 포함 후 날짜 순 정렬해 2건 선택
+        top2 = sorted(sorted(cal_scored, key=lambda x: (-x[0], x[1]))[:2], key=lambda x: x[1])
+        cal_compact = " · ".join(x[2] for x in top2)
+    else:
+        cal_compact = "차주 핵심 거시경제 캘린더 수록"
 
     # 4) 증권사 리서치 요약
     brokers = []
@@ -460,11 +550,13 @@ def build_weekend_vip_alert_payload(report_data: dict = None) -> tuple:
     if research_list:
         broker_preview = "·".join(brokers[:3])
         res_line = f"{broker_preview} 등 주요 증권사 최신 리서치 {len(research_list)}건 + 초보자 해설 수록"
+        res_compact = f"증권사 리서치 {len(research_list)}건 + 초보자 해설 (일요일 자정 마감)"
     else:
         res_line = "주요 증권사 시황·산업·종목 최신 리서치 핵심 요약 및 체크포인트 수록"
+        res_compact = "주요 증권사 리서치 요약 + 초보자 해설 (일요일 자정 마감)"
 
     # 5) 결론/체크포인트
-    caution = _trim_sentence(bullets[2], 82) if len(bullets) >= 3 else "추격 매수 대신 실적·수급 우량주 중심 분할 대응 (일요일 자정 마감)"
+    caution = _trim_sentence(bullets[2], 88) if len(bullets) >= 3 else "추격 매수 대신 실적·수급 우량주 중심 분할 대응이 유리합니다."
 
     lines = [
         f"📊 [국내 시황·수급] {kr_summary}",
@@ -474,7 +566,21 @@ def build_weekend_vip_alert_payload(report_data: dict = None) -> tuple:
         f"📑 [증권사 리서치] {res_line}",
         f"💡 [VIP 체크포인트] {caution} (일요일 자정 마감)",
     ]
-    return title, "\n".join(lines), {"type": "weekend_report", "url": "/weekend-report"}
+
+    # 모바일/워치 FCM 푸시 전용 4줄 초간결 요약 (~140자 내외)
+    market_digest = _build_short_market_digest(kr_summary, us_summary)
+    push_summary = "\n".join([
+        f"📊 시황: {market_digest}",
+        f"🔥 테마: {theme_compact}",
+        f"📅 일정: {cal_compact}",
+        f"📑 {res_compact}",
+    ])
+
+    return title, "\n".join(lines), {
+        "type": "weekend_report",
+        "url": "/weekend-report",
+        "push_body": push_summary,
+    }
 
 def get_latest_weekend_report():
     if os.path.exists(REPORT_FILE):

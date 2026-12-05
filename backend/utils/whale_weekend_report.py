@@ -244,7 +244,9 @@ def _compact_shares(raw_amt: str) -> str:
 def build_whale_vip_alert_payload(report_data: dict = None) -> tuple:
     """
     주말 슈퍼 고래(Whale) 수급 심층 엑스레이(whale_weekend_report.json) 실제 데이터를 바탕으로
-    VIP 프리미엄 리포트 알림(제목, 본문, data)을 생성합니다.
+    - 웹 알림센터(Firestore)용 구조화된 6줄 카드 본문(body)
+    - 모바일/워치 FCM 푸시용 4줄 초간결 요약 본문(data['push_body'])
+    을 함께 생성합니다.
     """
     if report_data is None:
         report_data = get_latest_whale_report()
@@ -259,7 +261,13 @@ def build_whale_vip_alert_payload(report_data: dict = None) -> tuple:
             "🎯 [월요일 시초가 로드맵] 09:00~09:30 프로그램 수급 점검 및 눌림목 분할 접근 전략 수록\n"
             "💡 [VIP 열람 혜택] 주말 한정 특별 공개 · 전문에서 전체 매집 명단과 대응 전략 확인"
         )
-        return title, body, {"type": "weekend_whale", "url": "/weekend-whale"}
+        push_summary = (
+            "🏆 집중 섹터: 외인·기관 거대 자본 유입 3대 산업군\n"
+            "💎 은밀 매집: 큰손 저점 축적 핵심 TOP 3 종목\n"
+            "🌐 KRX 외인·기관 순매수 TOP 10 전수 해부\n"
+            "🎯 월요일 시초가 수급 로드맵 전문 수록 (주말 한정)"
+        )
+        return title, body, {"type": "weekend_whale", "url": "/weekend-whale", "push_body": push_summary}
 
     whale_sectors = report_data.get("whale_sectors") or []
     hidden_whales = report_data.get("hidden_whales") or []
@@ -268,43 +276,66 @@ def build_whale_vip_alert_payload(report_data: dict = None) -> tuple:
 
     # 1) 고래 집중 3대 섹터
     sec_parts = []
+    sec_short_names = []
     for ws in whale_sectors[:3]:
         s_name = str(ws.get("sector") or "").strip()
         leaders = str(ws.get("leader") or "").strip()
         leader_short = "·".join([x.strip() for x in re.split(r'[,·]', leaders) if x.strip()][:2])
         if s_name:
             sec_parts.append(f"{s_name}({leader_short})" if leader_short else s_name)
+            s_clean = re.sub(r'\([^)]*\)', '', s_name).strip()
+            if " 및 " in s_clean:
+                s_clean = s_clean.split(" 및 ", 1)[0].strip()
+            if len(s_clean) > 12:
+                s_clean = s_clean[:11].rstrip()
+            sec_short_names.append(s_clean)
     sec_line = " · ".join(sec_parts) if sec_parts else "AI반도체 · 전력인프라 · 바이오"
+    sec_compact = " · ".join(sec_short_names[:3]) if sec_short_names else "AI반도체 · 전력인프라 · 바이오"
 
     # 2) 은밀한 고래 매집주 TOP 3
     hw_parts = []
+    hw_compact_parts = []
     for hw in hidden_whales[:3]:
         stk = str(hw.get("stock") or "").strip()
         amt = _compact_shares(hw.get("amount") or "")
         if stk:
             hw_parts.append(f"{stk}({amt})" if amt else stk)
+            hw_compact_parts.append(stk)
     hw_line = " · ".join(hw_parts) if hw_parts else "외인·기관 연속 저점 축적 핵심 3선 수록"
+    hw_compact = " · ".join(hw_compact_parts[:3]) if hw_compact_parts else "큰손 저점 축적 핵심 3선"
 
     # 3) 외국인 순매수 TOP 3 (ETF 제외 우선, 부족하면 포함)
     f_non_etf = [x for x in foreign_list if not any(k in str(x.get("stock", "")) for k in ["KODEX", "TIGER", "ACE", "RISE", "SOL"])]
     f_pick = (f_non_etf[:3] if len(f_non_etf) >= 3 else foreign_list[:3])
     f_line = " · ".join([f"{x.get('stock')}({_compact_shares(x.get('amount', ''))})" for x in f_pick if x.get("stock")]) or "외국인 주간 순매수 TOP 10 전수 분석"
+    f_top1 = f"{f_pick[0].get('stock')}({_compact_shares(f_pick[0].get('amount', ''))})" if (f_pick and f_pick[0].get("stock")) else ""
 
     # 4) 기관 순매수 TOP 3 (ETF 제외 우선)
     i_non_etf = [x for x in inst_list if not any(k in str(x.get("stock", "")) for k in ["KODEX", "TIGER", "ACE", "RISE", "SOL"])]
     i_pick = (i_non_etf[:3] if len(i_non_etf) >= 3 else inst_list[:3])
     i_line = " · ".join([f"{x.get('stock')}({_compact_shares(x.get('amount', ''))})" for x in i_pick if x.get("stock")]) or "기관 주간 순매수 TOP 10 전수 분석"
+    i_top1 = f"{i_pick[0].get('stock')}({_compact_shares(i_pick[0].get('amount', ''))})" if (i_pick and i_pick[0].get("stock")) else ""
 
-    # 5) 월요일 전략 요약
+    # 5) 월요일 전략 요약 (완결 문장 우선 정리)
     strat_raw = str(report_data.get("monday_strategy") or "").strip()
     strat_first = ""
     for ln in strat_raw.splitlines():
         cln = re.sub(r'^[•\-\*\d\.\s📌🎯🛡️]+', '', ln).strip()
+        cln = re.sub(r'^[^:]{2,18}:\s*', '', cln).strip()
         if len(cln) >= 12:
-            strat_first = cln[:86] + ("…" if len(cln) > 86 else "")
+            if len(cln) <= 88:
+                strat_first = cln
+            else:
+                cut = cln[:88]
+                dot = cut.rfind('.')
+                if dot >= 24:
+                    strat_first = cut[:dot + 1].strip()
+                else:
+                    sp = cut[:87].rfind(' ')
+                    strat_first = (cut[:sp] if sp >= 40 else cut[:87]).rstrip(' ,·') + "…"
             break
     if not strat_first:
-        strat_first = "월요일 장 초반(09:00~09:30) 갭상승 추격 대신 외인·기관 프로그램 수급 확인 후 분할 접근"
+        strat_first = "월요일 장 초반(09:00~09:30) 갭상승 추격 대신 외인·기관 프로그램 수급 확인 후 분할 접근하세요."
 
     lines = [
         f"🏆 [고래 집중 3대 섹터] {sec_line}",
@@ -314,7 +345,27 @@ def build_whale_vip_alert_payload(report_data: dict = None) -> tuple:
         f"🎯 [월요일 시초가 전략] {strat_first}",
         "💡 [VIP 열람 혜택] 외인·기관 TOP 10 전체 명단 · 종목별 매집 배경 · 월요일 로드맵 전문 수록",
     ]
-    return title, "\n".join(lines), {"type": "weekend_whale", "url": "/weekend-whale"}
+
+    # 모바일/워치 FCM 푸시 전용 4줄 초간결 요약 (~135자 내외)
+    flow_compact_parts = []
+    if f_top1:
+        flow_compact_parts.append(f"외인 {f_top1}")
+    if i_top1:
+        flow_compact_parts.append(f"기관 {i_top1}")
+    flow_compact = (" · ".join(flow_compact_parts) + " 외 TOP 10") if flow_compact_parts else "외인·기관 순매수 TOP 10 전수 분석"
+
+    push_summary = "\n".join([
+        f"🏆 섹터: {sec_compact}",
+        f"💎 은밀매집: {hw_compact}",
+        f"🌐 수급: {flow_compact}",
+        "🎯 월요일 시초가 수급 로드맵 전문 수록 (주말 한정)",
+    ])
+
+    return title, "\n".join(lines), {
+        "type": "weekend_whale",
+        "url": "/weekend-whale",
+        "push_body": push_summary,
+    }
 
 
 if __name__ == "__main__":
