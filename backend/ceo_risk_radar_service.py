@@ -654,6 +654,141 @@ def get_latest_report() -> Dict[str, Any]:
     })
 
 
+def _clean_evidence_headline(raw_title: str, source: str = "") -> str:
+    """Google News RSS 제목 끝에 중복으로 붙는 ' - 언론사명'을 깔끔하게 제거합니다."""
+    t = re.sub(r"\s+", " ", str(raw_title or "")).strip()
+    if source:
+        t = re.sub(rf"\s*[-–|]\s*{re.escape(source)}\s*$", "", t).strip()
+    t = re.sub(r"\s*-\s*[가-힣A-Za-z0-9·.\s]{2,16}$", "", t).strip() if " - " in t else t
+    return t
+
+
+def _trim_headline(text: str, max_len: int = 56) -> str:
+    s = str(text or "").strip()
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len - 1]
+    sp = cut.rfind(" ")
+    if sp >= int(max_len * 0.55):
+        cut = cut[:sp]
+    return cut.rstrip(" ,·-") + "…"
+
+
+def _format_stock_with_sector(stock_list: List[Dict[str, Any]], max_items: int = 4) -> str:
+    seen = set()
+    parts = []
+    for s in stock_list:
+        nm = str(s.get("name") or "").strip()
+        if not nm or nm in seen:
+            continue
+        seen.add(nm)
+        sec_key = str(s.get("sector") or "").strip()
+        sec_ko = SECTOR_LABELS.get(sec_key, sec_key)
+        if sec_ko and sec_ko not in ("미분류", "기업 공시"):
+            sec_short = sec_ko.split("·")[0].strip()
+            parts.append(f"{nm}({sec_short})")
+        else:
+            parts.append(nm)
+        if len(parts) >= max_items:
+            break
+    return " · ".join(parts)
+
+
+def build_ceo_radar_push_payload(new_cards: List[Dict[str, Any]]) -> tuple:
+    """
+    실제 포착된 최신 뉴스 헤드라인·언론사·보도 건수 + 대표님 관심종목(업종) 매칭을 담아
+    - 웹 알림센터(Firestore)용 상세 본문(body)
+    - 모바일/워치 FCM 푸시용 4줄 초간결 요약(data['push_body'])
+    을 함께 생성합니다.
+    """
+    top = new_cards[0]
+    team = top["team"]
+    evidence = top.get("evidence") or []
+    headline_cnt = int(top.get("headline_count") or len(evidence) or 1)
+    is_dart = top.get("kind") == "dart_negative"
+
+    all_risk = [s for c in new_cards for s in (c.get("risk_stocks") or [])]
+    all_benefit = [s for c in new_cards for s in (c.get("benefit_stocks") or [])]
+    risk_str = _format_stock_with_sector(all_risk, max_items=4)
+    benefit_str = _format_stock_with_sector(all_benefit, max_items=4)
+
+    count_tag = f" ({headline_cnt}건)" if (not is_dart and headline_cnt >= 2) else ""
+    title = f"🚨 [대표님 리스크 레이더] {top['icon']} {top['label']} 감지{count_tag}"
+
+    web_lines: List[str] = []
+    push_lines: List[str] = []
+
+    # 1) 실제 포착된 최신 뉴스/공시 원문 헤드라인 최우선 노출
+    if evidence:
+        ev0 = evidence[0]
+        src0 = str(ev0.get("source") or "").strip()
+        h0_clean = _clean_evidence_headline(ev0.get("title") or "", src0)
+        if h0_clean:
+            if src0 and headline_cnt > 1:
+                src_tail = f" ({src0} 외 {headline_cnt - 1}건)"
+            elif src0:
+                src_tail = f" ({src0})"
+            elif headline_cnt > 1:
+                src_tail = f" (외 {headline_cnt - 1}건)"
+            else:
+                src_tail = ""
+            tag_label = "📢 포착 공시" if is_dart else "📰 포착 속보"
+            web_lines.append(f'{tag_label}: "{_trim_headline(h0_clean, 64)}"{src_tail}')
+            push_lines.append(f'{"📢 공시" if is_dart else "📰 속보"}: "{_trim_headline(h0_clean, 44)}"{src_tail}')
+
+        # 웹 알림센터용 2번째 근거 헤드라인 추가
+        if len(evidence) >= 2:
+            ev1 = evidence[1]
+            src1 = str(ev1.get("source") or "").strip()
+            h1_clean = _clean_evidence_headline(ev1.get("title") or "", src1)
+            if h1_clean and h1_clean != h0_clean:
+                s1_tail = f" ({src1})" if src1 else ""
+                web_lines.append(f'📎 추가 보도: "{_trim_headline(h1_clean, 60)}"{s1_tail}')
+
+    # 2) 대표님 관심종목 실제 업종별 영향 매칭
+    if risk_str:
+        web_lines.append(f"⚠️ 관심종목 위험: {risk_str}")
+        push_lines.append(f"⚠️ 위험 종목: {risk_str}")
+    if benefit_str:
+        web_lines.append(f"🟢 관심종목 수혜: {benefit_str}")
+        push_lines.append(f"🟢 수혜 종목: {benefit_str}")
+
+    # 3) 담당 임원 핵심 영향 포인트
+    why_parts = []
+    for s in (top.get("risk_stocks") or [])[:1]:
+        if s.get("why") and not is_dart:
+            why_parts.append(str(s["why"]).strip())
+    if not why_parts:
+        for s in (top.get("benefit_stocks") or [])[:1]:
+            if s.get("why"):
+                why_parts.append(str(s["why"]).strip())
+    impact_point = why_parts[0] if why_parts else str(top.get("easy") or "").strip()
+
+    web_lines.append(f"{team['avatar']} {team['name']} {team['role']}: {top['easy']}")
+    if impact_point:
+        push_lines.append(f"{team['avatar']} {team['name']} {team['role']}: {_trim_headline(impact_point, 48)}")
+
+    # 4) 동시 감지된 추가 리스크 이벤트명 안내
+    if len(new_cards) > 1:
+        extra_labels = [f"{c.get('icon', '')}{c.get('label', '')}".strip() for c in new_cards[1:3]]
+        extra_txt = " · ".join(x for x in extra_labels if x)
+        more_tail = f" 외 {len(new_cards) - 3}건" if len(new_cards) > 3 else ""
+        web_lines.append(f"➕ 동시 감지: {extra_txt}{more_tail} — 집무실에서 원문·대응 확인")
+        if len(push_lines) < 4:
+            push_lines.append(f"➕ 추가 감지: {extra_txt}{more_tail}")
+
+    body = "\n".join(web_lines)
+    push_body = "\n".join(push_lines[:4])
+    data = {
+        "type": "ceo_risk_radar",
+        "url": "/ceo-office",
+        "click_action": "/ceo-office",
+        "is_global": "false",
+        "push_body": push_body,
+    }
+    return title, body, data
+
+
 def _push_to_ceo_only(new_cards: List[Dict[str, Any]], ceo_ids: List[str]) -> int:
     """대표 계정의 기기로만 발송. 대표 기기를 못 찾으면 보내지 않고 끝냅니다(전체 발송 대체 없음)."""
     tokens = get_ceo_fcm_tokens(ceo_ids)
@@ -666,24 +801,12 @@ def _push_to_ceo_only(new_cards: List[Dict[str, Any]], ceo_ids: List[str]) -> in
         logger.error(f"[RiskRadar] firebase import failed: {e}")
         return 0
 
-    top = new_cards[0]
-    risk_names = sorted({s["name"] for c in new_cards for s in c["risk_stocks"]})
-    benefit_names = sorted({s["name"] for c in new_cards for s in c["benefit_stocks"]})
-    team = top["team"]
-    title = f"🚨 [대표님 전용 리스크 레이더] {top['icon']} {top['label']} 감지"
-    lines = [f"{team['avatar']} {team['name']} {team['role']}: {top['easy']}"]
-    if risk_names:
-        lines.append("⚠️ 관심종목 위험: " + ", ".join(risk_names[:5]))
-    if benefit_names:
-        lines.append("🟢 관심종목 수혜: " + ", ".join(benefit_names[:5]))
-    if len(new_cards) > 1:
-        lines.append(f"외 {len(new_cards) - 1}건 더 — 집무실에서 확인하세요.")
-    body = "\n".join(lines)
+    title, body, push_data = build_ceo_radar_push_payload(new_cards)
 
     try:
         resp = send_multicast_notification(
             tokens, title, body,
-            data={"type": "ceo_risk_radar", "url": "/ceo-office", "click_action": "/ceo-office", "is_global": "false"},
+            data=push_data,
             target_users=ceo_ids,
         )
         return int(resp.get("success_count", 0) or 0)

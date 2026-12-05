@@ -2433,12 +2433,13 @@ function formatUsdToKrwInText(text: string): string {
             titleText.includes('세력/외인') ||
             Boolean(alert.url && String(alert.url).includes('/weekend-whale'))
         );
-        const isWhale = !isAutoTradeCard && !hasDisclosureKey && !isVipPremiumReport && (['whale_accumulation', 'whale_alert'].includes(alert.type) || titleText.includes("외국인") || titleText.includes("쓸어담은") || titleText.includes("세력") || titleText.includes("기관 순매수"));
-        const isDisclosure = !isAutoTradeCard && !isVipPremiumReport && (hasDisclosureKey || ['disclosure_alert', 'large_holding', 'disclosure', 'sec_insider_trading', 'sec_13f', 'sec_disclosure', 'insider_trading'].includes(alert.type));
+        const isCeoRiskRadar = alert.type === 'ceo_risk_radar' || titleText.includes('리스크 레이더');
+        const isWhale = !isCeoRiskRadar && !isAutoTradeCard && !hasDisclosureKey && !isVipPremiumReport && (['whale_accumulation', 'whale_alert'].includes(alert.type) || titleText.includes("외국인") || titleText.includes("쓸어담은") || titleText.includes("세력") || titleText.includes("기관 순매수"));
+        const isDisclosure = !isCeoRiskRadar && !isAutoTradeCard && !isVipPremiumReport && (hasDisclosureKey || ['disclosure_alert', 'large_holding', 'disclosure', 'sec_insider_trading', 'sec_13f', 'sec_disclosure', 'insider_trading'].includes(alert.type));
         const rawSymbol = alert.symbol || alert.code || '';
         let cleanSymbol = rawSymbol ? (rawSymbol.split('.')[0] || rawSymbol) : '';
         const combinedTextForCrypto = `${titleText} ${bodyText} ${rawSymbol}`.toLowerCase();
-        const isCryptoAlert = !isAutoTradeCard && !hasDisclosureKey && !isVipPremiumReport && (
+        const isCryptoAlert = !isCeoRiskRadar && !isAutoTradeCard && !hasDisclosureKey && !isVipPremiumReport && (
             ['crypto_alert', 'crypto', 'crypto_bull'].includes(alert.type) ||
             combinedTextForCrypto.includes('코인') ||
             combinedTextForCrypto.includes('비트코인') ||
@@ -2465,6 +2466,8 @@ function formatUsdToKrwInText(text: string): string {
         }
         const marketBadge = isVipPremiumReport
             ? null
+            : isCeoRiskRadar
+            ? { label: '🔒 CEO 전용 기밀', style: 'bg-rose-500/15 text-rose-200 border-rose-500/40' }
             : isCryptoAlert
             ? { label: '🪙 24H 업비트', style: 'bg-amber-500/15 text-amber-300 border-amber-500/35' }
             : getMarketBadge(alert);
@@ -2571,6 +2574,20 @@ function formatUsdToKrwInText(text: string): string {
             }
             targetUrl = "/admin/auto-trade";
             defaultCta = { href: "/admin/auto-trade", label: "🤖 24시간 무인 자동매매 사령부 열기", icon: Zap, style: "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/40" };
+        }
+        // [0-0-1순위: 🚨 대표님 전용 글로벌 리스크 레이더]
+        else if (isCeoRiskRadar) {
+            typeBadgeStyle = "bg-gradient-to-r from-rose-500/25 via-red-500/20 to-amber-500/25 text-rose-200 border-rose-400/55 shadow-[0_0_16px_rgba(244,63,94,0.28)]";
+            typeBadgeLabel = "🚨 대표님 전용 리스크 레이더";
+            cardBorderHover = "hover:border-rose-400/60 hover:shadow-[0_0_28px_rgba(244,63,94,0.22)]";
+            accentBorder = "border-l-4 border-l-rose-500";
+            targetUrl = "/ceo-office";
+            defaultCta = {
+                href: "/ceo-office",
+                label: "🏛️ 대표이사 집무실에서 포착 기사 원문 · 대응 지침 확인",
+                icon: ShieldAlert,
+                style: "bg-gradient-to-r from-rose-500/20 to-amber-500/20 hover:from-rose-500/30 hover:to-amber-500/30 text-rose-100 border-rose-400/45"
+            };
         }
         // [0순위: 관리자 운영 및 시스템 보고서]
         else if (isAdminAlert) {
@@ -3051,7 +3068,7 @@ function formatUsdToKrwInText(text: string): string {
                                     </Link>
                                 )}
                             </div>
-                        ) : isCryptoAlert && defaultCta ? (
+                        ) : (isCeoRiskRadar || isCryptoAlert) && defaultCta ? (
                             <Link
                                 href={defaultCta.href}
                                 onClick={(e) => e.stopPropagation()}

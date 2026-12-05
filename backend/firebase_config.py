@@ -404,6 +404,10 @@ def beautify_notification(title: str, body: str, data: Optional[Dict] = None) ->
     elif alert_type in ['crypto_alert', 'crypto', 'crypto_bull'] or any(k in clean_title for k in ["코인", "비트코인", "이더리움", "리플", "도지코인", "솔라나"]):
         return sanitize_notification_text(clean_title, clean_body)
 
+    # 1-4. [NEW] 대표님 전용 리스크 레이더 알림 원형 보존 ('유가 급등', '환율 급등' 등이 주식 급등 알림으로 변형되는 현상 방지)
+    elif alert_type == 'ceo_risk_radar' or '리스크 레이더' in clean_title:
+        return sanitize_notification_text(clean_title, clean_body)
+
     # 2. 가격 급등 / 급락 / 52주 신고가 알림
     elif alert_type in ['auto_price_alert', 'price_alert'] or any(k in clean_title for k in ["급등", "급락", "신고가"]):
         # 기존 본문에서 [시장해석] 추출 또는 분리
@@ -510,7 +514,7 @@ def sanitize_notification_text(title: str, body: str):
     clean_body = format_korean_shares_and_amounts(clean_body)
     
     # 1. 스마트워치 및 모바일 공통 타이틀 슬림화
-    is_vip_special = any(k in clean_title for k in ["VIP 주말", "슈퍼 고래", "마켓 인사이트", "프리미엄 인사이트", "주말 한정"])
+    is_vip_special = any(k in clean_title for k in ["VIP 주말", "슈퍼 고래", "마켓 인사이트", "프리미엄 인사이트", "주말 한정", "리스크 레이더"])
     if is_vip_special or "수급 스캐너" in clean_title or "모닝 마켓 레이더" in clean_title or "개장 15분 전" in clean_title or "차트 스터디" in clean_title or "1타 강사" in clean_title:
         # 매력적인 전용 헤드라인 원형 보존
         pass
