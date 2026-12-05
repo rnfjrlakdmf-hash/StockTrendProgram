@@ -214,11 +214,14 @@ export default function BloombergLiveTicker() {
             }
 
             const symbol = d.symbol ? String(d.symbol).trim() : undefined;
+            const isValidTicker = Boolean(symbol && /^[A-Za-z0-9._-]+$/.test(symbol));
+            const rawTarget = d.url || d.dart_url || "/alerts";
+            const safeRawTarget = (rawTarget === "/dashboard" || String(rawTarget).startsWith("/dashboard/")) ? "/signals" : rawTarget;
             const targetUrl = isAutoTradeAlert
               ? "/admin/auto-trade"
-              : symbol
+              : isValidTicker
               ? `/stock/${symbol}`
-              : d.url || d.dart_url || "/alerts";
+              : safeRawTarget;
 
             if (!summary || summary === headline) {
               summary = rawBody ? rawBody.split("\n")[0] : "실시간 시장 데이터 동기화 완료";

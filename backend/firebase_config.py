@@ -400,6 +400,10 @@ def beautify_notification(title: str, body: str, data: Optional[Dict] = None) ->
         new_body = body_no_interp
         return sanitize_notification_text(new_title, new_body)
 
+    # 1-3. [NEW] 가상자산(코인) 급등/급락 알림 원형 보존 (주식용 '[단기 변동성 확대]' 덮어쓰기 방지)
+    elif alert_type in ['crypto_alert', 'crypto', 'crypto_bull'] or any(k in clean_title for k in ["코인", "비트코인", "이더리움", "리플", "도지코인", "솔라나"]):
+        return sanitize_notification_text(clean_title, clean_body)
+
     # 2. 가격 급등 / 급락 / 52주 신고가 알림
     elif alert_type in ['auto_price_alert', 'price_alert'] or any(k in clean_title for k in ["급등", "급락", "신고가"]):
         # 기존 본문에서 [시장해석] 추출 또는 분리
@@ -602,8 +606,12 @@ def resolve_click_url(title: str, data: dict = None) -> str:
         if clean_symbol: params['symbol'] = clean_symbol
         if notif_title: params['title'] = notif_title
         click_url = f"/news-redirect?{urllib.parse.urlencode(params)}"
-    # 4. 명시적 url이 존재하고, 루트 메인('/')이 아닌 유의미한 상세 경로인 경우
-    elif raw_url and raw_url not in ['/', 'https://stock-trend-program.co.kr', 'https://stock-trend-program.co.kr/']:
+    # 4. 명시적 url이 존재하고, 루트 메인('/')이나 폐기된 '/dashboard'가 아닌 유의미한 상세 경로인 경우
+    elif raw_url and raw_url not in [
+        '/', '/dashboard', '/dashboard/',
+        'https://stock-trend-program.co.kr', 'https://stock-trend-program.co.kr/',
+        'https://stock-trend-program.co.kr/dashboard', 'https://stock-trend-program.co.kr/dashboard/'
+    ]:
         # 구버전 /scanner 링크가 들어온 경우 퀀트 스캐너 전체보기로 자동 교정
         if raw_url in ['/scanner', 'https://stock-trend-program.co.kr/scanner']:
             click_url = "/signals?tab=scanner"

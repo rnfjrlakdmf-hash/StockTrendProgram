@@ -251,6 +251,7 @@ export default function AlertCenterPage() {
                     'disclosure_alert', 'disclosure', 'large_holding',
                     'insider_trading', 'whale_accumulation', 'whale_alert',
                     'quant_scanner', 'theory_alert', 'economics_alert', 'system_alert',
+                    'crypto_alert', 'crypto', 'crypto_bull',
                     'weekend_report', 'weekend_whale', 'whale_weekend', 'vip_report', 'premium_report'
                 ].includes(data.type) ||
                 (data.type === 'market_summary' && isGlobal && !hasTargetUsers) ||
@@ -2435,8 +2436,38 @@ function formatUsdToKrwInText(text: string): string {
         const isWhale = !isAutoTradeCard && !hasDisclosureKey && !isVipPremiumReport && (['whale_accumulation', 'whale_alert'].includes(alert.type) || titleText.includes("외국인") || titleText.includes("쓸어담은") || titleText.includes("세력") || titleText.includes("기관 순매수"));
         const isDisclosure = !isAutoTradeCard && !isVipPremiumReport && (hasDisclosureKey || ['disclosure_alert', 'large_holding', 'disclosure', 'sec_insider_trading', 'sec_13f', 'sec_disclosure', 'insider_trading'].includes(alert.type));
         const rawSymbol = alert.symbol || alert.code || '';
-        const cleanSymbol = rawSymbol ? (rawSymbol.split('.')[0] || rawSymbol) : '';
-        const marketBadge = isVipPremiumReport ? null : getMarketBadge(alert);
+        let cleanSymbol = rawSymbol ? (rawSymbol.split('.')[0] || rawSymbol) : '';
+        const combinedTextForCrypto = `${titleText} ${bodyText} ${rawSymbol}`.toLowerCase();
+        const isCryptoAlert = !isAutoTradeCard && !hasDisclosureKey && !isVipPremiumReport && (
+            ['crypto_alert', 'crypto', 'crypto_bull'].includes(alert.type) ||
+            combinedTextForCrypto.includes('코인') ||
+            combinedTextForCrypto.includes('비트코인') ||
+            combinedTextForCrypto.includes('이더리움') ||
+            combinedTextForCrypto.includes('도지코인') ||
+            combinedTextForCrypto.includes('리플') ||
+            combinedTextForCrypto.includes('솔라나') ||
+            combinedTextForCrypto.includes('다날, 갤럭시아머니트리') ||
+            combinedTextForCrypto.includes('갤럭시아머니트리, 다날')
+        );
+        const cryptoRelatedStock = isCryptoAlert
+            ? (bodyText.includes('다날') && bodyText.indexOf('다날') <= (bodyText.includes('갤럭시아머니트리') ? bodyText.indexOf('갤럭시아머니트리') : 9999)
+                ? { name: '다날', code: '064260' }
+                : bodyText.includes('갤럭시아머니트리')
+                ? { name: '갤럭시아머니트리', code: '094480' }
+                : bodyText.includes('우리기술투자')
+                ? { name: '우리기술투자', code: '041190' }
+                : bodyText.includes('한화투자증권')
+                ? { name: '한화투자증권', code: '003530' }
+                : null)
+            : null;
+        if (isCryptoAlert && cryptoRelatedStock && !/^\d{6}$/.test(cleanSymbol)) {
+            cleanSymbol = cryptoRelatedStock.code;
+        }
+        const marketBadge = isVipPremiumReport
+            ? null
+            : isCryptoAlert
+            ? { label: '🪙 24H 업비트', style: 'bg-amber-500/15 text-amber-300 border-amber-500/35' }
+            : getMarketBadge(alert);
 
         let targetUrl = alert.url || '';
         if (targetUrl && (targetUrl.startsWith("https://stock-trend-program.co.kr") || targetUrl.startsWith("http://stock-trend-program.co.kr"))) {
@@ -2446,9 +2477,23 @@ function formatUsdToKrwInText(text: string): string {
             } catch(e){}
         }
 
-        // 통합 대시보드('/') 또는 알림센터('/alerts')로 잘못 설정되어 있는 경우 빈 문자열로 초기화하여 재계산
-        if (!targetUrl || targetUrl === '/' || targetUrl === '/alerts' || targetUrl.includes('stock-trend-program.co.kr/alerts') || targetUrl === 'https://stock-trend-program.co.kr' || targetUrl === 'https://stock-trend-program.co.kr/') {
+        // 통합 대시보드('/'), 폐기된 '/dashboard', 또는 알림센터('/alerts')로 잘못 설정되어 있는 경우 빈 문자열로 초기화하여 재계산
+        if (
+            !targetUrl ||
+            targetUrl === '/' ||
+            targetUrl === '/dashboard' ||
+            targetUrl.startsWith('/dashboard/') ||
+            targetUrl === '/alerts' ||
+            targetUrl.includes('stock-trend-program.co.kr/alerts') ||
+            targetUrl.includes('stock-trend-program.co.kr/dashboard') ||
+            targetUrl === 'https://stock-trend-program.co.kr' ||
+            targetUrl === 'https://stock-trend-program.co.kr/'
+        ) {
             targetUrl = '';
+        }
+
+        if (isCryptoAlert && !targetUrl) {
+            targetUrl = cryptoRelatedStock ? `/discovery?q=${cryptoRelatedStock.code}` : '/signals';
         }
 
         // 주말 한정판 세력/외인 매집 리포트 자동 라우팅 보정
@@ -2735,11 +2780,29 @@ function formatUsdToKrwInText(text: string): string {
             defaultCta = { href: "/theme", label: "주도 테마 맵 & 대장주 확인", icon: Zap, style: "bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30" };
         } 
         // [6순위: 기타 마켓 코인, 공모주, 시그널]
-        else if (alert.type === 'crypto_bull' || combinedText.includes("코인") || combinedText.includes("비트코인")) {
-            typeBadgeStyle = "bg-rose-500/20 text-rose-300 border-rose-500/40";
-            typeBadgeLabel = "🔥 코인 불장 시그널";
-            cardBorderHover = "hover:border-rose-500/40";
-            accentBorder = "border-l-4 border-l-rose-400";
+        else if (isCryptoAlert) {
+            const isCryptoDrop = titleText.includes('급락') || titleText.includes('폭락') || titleText.includes('변동성') || bodyText.includes('하락');
+            typeBadgeStyle = isCryptoDrop
+                ? "bg-rose-500/20 text-rose-300 border-rose-500/40 shadow-[0_0_15px_rgba(244,63,94,0.2)]"
+                : "bg-amber-500/20 text-amber-300 border-amber-500/40 shadow-[0_0_15px_rgba(245,158,11,0.2)]";
+            typeBadgeLabel = isCryptoDrop ? "🚨 가상자산(코인) 급락 경보" : "🔥 가상자산(코인) 급등 시그널";
+            cardBorderHover = isCryptoDrop ? "hover:border-rose-500/45" : "hover:border-amber-500/45";
+            accentBorder = isCryptoDrop ? "border-l-4 border-l-rose-400" : "border-l-4 border-l-amber-400";
+            defaultCta = cryptoRelatedStock
+                ? {
+                    href: `/discovery?q=${cryptoRelatedStock.code}`,
+                    label: `🔍 코인 관련주(${cryptoRelatedStock.name}) 심층 분석 보기`,
+                    icon: TrendingUp,
+                    style: isCryptoDrop
+                        ? "bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border-rose-500/35"
+                        : "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35"
+                }
+                : {
+                    href: "/signals",
+                    label: "🌐 실시간 글로벌 마켓 시그널 확인하기",
+                    icon: Compass,
+                    style: "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35"
+                };
         } else if (alert.type === 'ipo_alert') {
             typeBadgeStyle = "bg-pink-500/20 text-pink-300 border-pink-500/40";
             typeBadgeLabel = "🎯 공모주 레이더";
@@ -2988,6 +3051,18 @@ function formatUsdToKrwInText(text: string): string {
                                     </Link>
                                 )}
                             </div>
+                        ) : isCryptoAlert && defaultCta ? (
+                            <Link
+                                href={defaultCta.href}
+                                onClick={(e) => e.stopPropagation()}
+                                className={`w-full py-2.5 px-4 rounded-xl border text-xs md:text-sm font-bold transition-all flex items-center justify-between shadow-sm active:scale-95 cursor-pointer ${defaultCta.style}`}
+                            >
+                                <span className="flex items-center gap-2">
+                                    <defaultCta.icon className="w-4 h-4" />
+                                    {defaultCta.label}
+                                </span>
+                                <ChevronRight className="w-4 h-4" />
+                            </Link>
                         ) : targetUrl ? (
                             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-400 group-hover:text-blue-300 transition-colors">
                                 <span>상세 내용 확인하기</span>
@@ -3014,9 +3089,18 @@ function formatUsdToKrwInText(text: string): string {
         // 카드 클릭 시 이동할 최종 목적지 URL (통합 대시보드로 떨어지지 않도록 정밀 계산)
         let finalHref = targetUrl || (cleanSymbol ? `/discovery?q=${cleanSymbol}` : (defaultCta?.href || '/discovery'));
 
-        // 만약 finalHref가 현재 머무는 알림센터('/alerts') 또는 빈 문자열이어서 클릭 시 아무 반응이 없는 문제를 원천 방지!
-        if (!finalHref || finalHref === '/alerts' || finalHref.includes('stock-trend-program.co.kr/alerts')) {
-            if (titleText.includes('월요일 장 준비') || titleText.includes('세력/외인 매집') || (alert.body || '').includes('주말 한정판 세력') || (alert.body || '').includes('세력/외인 매집')) {
+        // 만약 finalHref가 현재 머무는 알림센터('/alerts'), 폐기된 '/dashboard', 또는 빈 문자열이어서 클릭 시 반응이 없거나 404가 나는 문제를 원천 방지!
+        if (
+            !finalHref ||
+            finalHref === '/alerts' ||
+            finalHref === '/dashboard' ||
+            finalHref.startsWith('/dashboard/') ||
+            finalHref.includes('stock-trend-program.co.kr/alerts') ||
+            finalHref.includes('stock-trend-program.co.kr/dashboard')
+        ) {
+            if (isCryptoAlert && cryptoRelatedStock) {
+                finalHref = `/discovery?q=${cryptoRelatedStock.code}`;
+            } else if (titleText.includes('월요일 장 준비') || titleText.includes('세력/외인 매집') || (alert.body || '').includes('주말 한정판 세력') || (alert.body || '').includes('세력/외인 매집')) {
                 finalHref = "/weekend-whale";
             } else if (titleText.includes("스터디") || titleText.includes("1타 강사") || titleText.includes("1타강사")) {
                 finalHref = "/theory";
@@ -3199,7 +3283,7 @@ function formatUsdToKrwInText(text: string): string {
         const isDisclosure = ['disclosure_alert', 'large_holding', 'disclosure', 'sec_insider_trading', 'sec_13f', 'sec_disclosure', 'insider_trading', 'whale_accumulation', 'whale_alert'].includes(alert.type) ||
             titleText.includes('[SEC]') || titleText.includes('[DART]') || titleText.includes('Form 4') || titleText.includes('13F') || (alert.url && String(alert.url).includes('sec.gov'));
         const isNews = ['news_alert', 'news_naver', 'news_google', 'news'].includes(alert.type);
-        const isPrice = ['target_price_alert', 'price_alert', 'crypto_bull', 'ipo_alert', 'quant_scanner'].includes(alert.type) || titleText.includes('퀀트 시세') || titleText.includes('퀀트 통계');
+        const isPrice = ['target_price_alert', 'price_alert', 'crypto_alert', 'crypto', 'crypto_bull', 'ipo_alert', 'quant_scanner'].includes(alert.type) || titleText.includes('퀀트 시세') || titleText.includes('퀀트 통계');
         const isMorning = Boolean(
             alert.type === 'morning_briefing' ||
             titleText.includes('모닝 팩트') ||

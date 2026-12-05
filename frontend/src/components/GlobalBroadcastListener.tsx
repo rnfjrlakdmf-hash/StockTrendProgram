@@ -237,12 +237,17 @@ export default function GlobalBroadcastListener() {
         categoryBadge = { label: '목표가·급등 시그널', color: 'text-rose-300 bg-rose-500/20 border-rose-500/40', icon: Flame };
     }
 
-    // fallback targetUrl calculation
+    // fallback targetUrl calculation (폐기된 /dashboard 404 방지 포함)
     if (!targetUrl) {
-        if (customUrl && customUrl !== '/' && !customUrl.endsWith('stock-trend-program.co.kr') && !customUrl.endsWith('stock-trend-program.co.kr/')) {
+        const isDeadDashboard = Boolean(
+            customUrl && (customUrl === '/dashboard' || customUrl.startsWith('/dashboard/') || customUrl.includes('/dashboard'))
+        );
+        if (customUrl && !isDeadDashboard && customUrl !== '/' && !customUrl.endsWith('stock-trend-program.co.kr') && !customUrl.endsWith('stock-trend-program.co.kr/')) {
             targetUrl = customUrl;
-        } else if (cleanSymbol) {
+        } else if (cleanSymbol && /^[A-Za-z0-9._-]+$/.test(cleanSymbol)) {
             targetUrl = `/discovery?q=${cleanSymbol}`;
+        } else if (isDeadDashboard) {
+            targetUrl = '/signals';
         } else {
             targetUrl = '/alerts';
         }
