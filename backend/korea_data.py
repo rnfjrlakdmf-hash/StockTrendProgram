@@ -2697,11 +2697,11 @@ def get_top_sectors():
 
 def get_top_trending_themes(limit: int = 6):
     """
-    Fetch top themes from Naver
+    Fetch top themes from Naver Finance (테마명 · 전일대비 등락률 · 대표 주도주 2선).
     """
     try:
         url = "https://finance.naver.com/sise/theme.naver"
-        res = requests.get(url, headers=HEADER, timeout=3)
+        res = requests.get(url, headers=HEADER, timeout=6)
         soup = BeautifulSoup(decode_safe(res), 'html.parser')
 
         themes = []
@@ -2725,7 +2725,21 @@ def get_top_trending_themes(limit: int = 6):
                 if not name or not percent:
                     continue
 
-                themes.append({"name": name, "percent": percent})
+                leaders = []
+                for c_idx in (6, 7):
+                    if len(cols) > c_idx:
+                        a_tag = cols[c_idx].select_one("a")
+                        if a_tag and a_tag.text.strip():
+                            leaders.append(a_tag.text.strip())
+                if not leaders and len(cols) >= 5:
+                    for td_col in cols[4:]:
+                        a_tag = td_col.select_one("a")
+                        if a_tag and a_tag.text.strip() and a_tag.text.strip() not in leaders:
+                            leaders.append(a_tag.text.strip())
+                        if len(leaders) >= 2:
+                            break
+
+                themes.append({"name": name, "percent": percent, "leaders": leaders[:2]})
             except BaseException:
                 pass
 

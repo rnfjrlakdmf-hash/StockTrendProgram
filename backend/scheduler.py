@@ -1720,9 +1720,10 @@ async def weekend_report_scheduler_loop():
             await asyncio.sleep(60)
 
 async def fomo_alert_scheduler_loop():
-    """매일 저녁 8시(20시) FOMO 알림 발송"""
+    """매일 저녁 8시(20시) FOMO 알림 발송 (파일 영속 상태 저장으로 재시작 중복 발송 차단)"""
     logger.info("[FOMO] FOMO Alert Scheduler Active.")
-    last_run_date = ""
+    from scheduler_service import _load_persistent_sched_state, _save_persistent_sched_state
+    last_run_date = _load_persistent_sched_state().get("last_run_fomo_alert", "")
     
     import pytz
     from datetime import datetime
@@ -1735,9 +1736,11 @@ async def fomo_alert_scheduler_loop():
             date_str = now.strftime("%Y-%m-%d")
             
             if now.hour == 20 and now.minute >= 0 and last_run_date != date_str:
-                logger.info(f"[FOMO] Sending FOMO alert for {date_str}...")
-                from scheduler_service import send_fomo_alert
-                send_fomo_alert()
+                if _load_persistent_sched_state().get("last_run_fomo_alert") != date_str:
+                    logger.info(f"[FOMO] Sending FOMO alert for {date_str}...")
+                    from scheduler_service import send_fomo_alert
+                    _save_persistent_sched_state("last_run_fomo_alert", date_str)
+                    send_fomo_alert()
                 last_run_date = date_str
                 
             await asyncio.sleep(60 * 15) # 15분 마다 체크
@@ -1746,9 +1749,10 @@ async def fomo_alert_scheduler_loop():
             await asyncio.sleep(60)
 
 async def dormant_user_scheduler_loop():
-    """매일 저녁 6시(18시) 휴면 유저 깨우기 알림 발송"""
+    """매일 저녁 6시(18시) 휴면 유저 깨우기 알림 발송 (파일 영속 상태 저장으로 재시작 중복 발송 차단)"""
     logger.info("[Dormant] Dormant User Alert Scheduler Active.")
-    last_run_date = ""
+    from scheduler_service import _load_persistent_sched_state, _save_persistent_sched_state
+    last_run_date = _load_persistent_sched_state().get("last_run_dormant_alert", "")
     
     import pytz
     from datetime import datetime
@@ -1761,9 +1765,11 @@ async def dormant_user_scheduler_loop():
             date_str = now.strftime("%Y-%m-%d")
             
             if now.hour == 18 and now.minute >= 0 and last_run_date != date_str:
-                logger.info(f"[Dormant] Sending Dormant User alert for {date_str}...")
-                from scheduler_service import send_dormant_user_alert
-                send_dormant_user_alert()
+                if _load_persistent_sched_state().get("last_run_dormant_alert") != date_str:
+                    logger.info(f"[Dormant] Sending Dormant User alert for {date_str}...")
+                    from scheduler_service import send_dormant_user_alert
+                    send_dormant_user_alert()
+                    _save_persistent_sched_state("last_run_dormant_alert", date_str)
                 last_run_date = date_str
                 
             await asyncio.sleep(60 * 15) # 15분 마다 체크

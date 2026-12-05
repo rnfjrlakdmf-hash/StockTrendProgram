@@ -1087,80 +1087,215 @@ def send_daily_analytics_report():
         print("[Scheduler] No admin FCM tokens found in the database. Cannot send daily report.")
         return 0
 
-def send_weekend_theme_report():
-    """주말 테마 리포트 알림 발송 (일요일 발송)"""
+_SCHED_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scheduler_service_state.json")
+
+
+def _load_persistent_sched_state() -> dict:
+    if os.path.exists(_SCHED_STATE_FILE):
+        try:
+            with open(_SCHED_STATE_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+
+def _save_persistent_sched_state(key: str, val: str):
     try:
-        themes = get_top_trending_themes(limit=3)
-        if not themes or len(themes) == 0:
+        st = _load_persistent_sched_state()
+        st[key] = val
+        with open(_SCHED_STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(st, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"[Scheduler-State] Save error for {key}: {e}")
+
+
+def _format_krw_coin_brief(price) -> str:
+    try:
+        p = float(price or 0)
+    except Exception:
+        return ""
+    if p <= 0:
+        return ""
+    if p >= 100_000_000:
+        eok = int(p // 100_000_000)
+        man = int((p % 100_000_000) // 10_000)
+        return f"{eok}억 {man:,}만원" if man > 0 else f"{eok}억원"
+    if p >= 100_000:
+        man = int(round(p / 10_000))
+        return f"{man:,}만원"
+    if p >= 1_000:
+        return f"{int(round(p)):,}원"
+    return f"{p:,.0f}원"
+
+
+def build_top_themes_briefing(limit: int = 3, for_weekend: bool = False):
+    """
+    네이버 금융 실시간 상위 급등 테마 1~3위 + 실제 등락률(%) + 대표 주도주 브리핑을 생성합니다.
+    데이터 조회 실패 시 가짜 기본값('반도체')을 만들지 않고 None을 반환합니다.
+    """
+    themes = get_top_trending_themes(limit=limit) or []
+    valid = []
+    for t in themes:
+        if isinstance(t, dict) and t.get("name"):
+            valid.append({
+                "name": str(t.get("name", "")).strip(),
+                "percent": str(t.get("percent", "")).strip(),
+                "leaders": t.get("leaders") or [],
+            })
+    if not valid:
+        return None
+
+    top1 = valid[0]
+    t1_name = top1["name"]
+    t1_pct = top1["percent"]
+    rank_parts = []
+    for idx, item in enumerate(valid[:3], start=1):
+        p_txt = f"({item['percent']})" if item["percent"] else ""
+        rank_parts.append(f"{idx}위 {item['name']}{p_txt}")
+    rank_line = " · ".join(rank_parts)
+
+    leaders_all = []
+    for item in valid[:2]:
+        for ld in item.get("leaders") or []:
+            if ld and ld not in leaders_all:
+                leaders_all.append(ld)
+    leader_line = " · ".join(leaders_all[:4])
+
+    if for_weekend:
+        title = f"📈 [주말 테마 TOP 3] 1위 {t1_name} {t1_pct}".strip()
+        lines = [
+            f"🔥 직전장 급등 테마: {rank_line}",
+        ]
+        if leader_line:
+            lines.append(f"📌 핵심 주도주: {leader_line}")
+        lines.append("💡 [시장해석] 월요일 시초가 수급 연속성·거래대금 유입 여부를 테마 맵에서 미리 점검하세요")
+    else:
+        title = f"🔥 [실시간 급등 테마 1위] {t1_name} {t1_pct}".strip()
+        lines = [
+            f"📊 네이버 금융 급등 테마 TOP 3: {rank_line}",
+        ]
+        if leader_line:
+            lines.append(f"📌 대표 주도주: {leader_line}")
+        lines.append("💡 [체크포인트] 테마별 대장주 수급과 실시간 시세 흐름을 확인해 보세요")
+
+    import urllib.parse
+    url = "/theme" if for_weekend else f"/theme?q={urllib.parse.quote(t1_name)}"
+    return title, "\n".join(lines), {"type": "theme_briefing", "url": url}
+
+
+def send_weekend_theme_report():
+    """주말 테마 리포트 알림 발송 (일요일 발송 · 네이버 금융 실데이터 TOP 3)"""
+    try:
+        built = build_top_themes_briefing(limit=3, for_weekend=True)
+        if not built:
+            print("[Scheduler] Weekend Theme Report skipped: Naver theme data unavailable.")
             return 0
-            
-        theme_names = []
-        for t in themes:
-            name = t.get('name', '') if isinstance(t, dict) else t
-            if name:
-                theme_names.append(name)
-                
-        if not theme_names:
-            return 0
-            
-        title = "📈 이번 주말 가장 많이 검색된 주식 테마는?"
-        body = f"1위 {theme_names[0]}, 2위 {theme_names[1] if len(theme_names) > 1 else '...'} 월요일 장 열리기 전 꼭 체크하세요!"
-        
-        # 모든 유저에게 알림 전송
+        title, body, push_data = built
+
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("SELECT DISTINCT token FROM fcm_tokens WHERE token IS NOT NULL AND token != ''")
         tokens = [row[0] for row in cursor.fetchall() if row[0]]
         conn.close()
-        
+
         if tokens:
-            print(f"[Scheduler] Sending Weekend Theme Report to {len(tokens)} device(s)...")
-            send_multicast_notification(tokens, title, body, {"url": "/theme"})
+            print(f"[Scheduler] Sending Weekend Theme Report to {len(tokens)} device(s): {title}")
+            send_multicast_notification(tokens, title, body, push_data)
             return len(tokens)
-            
+
     except Exception as e:
         print(f"[Scheduler-Error] Failed to send weekend theme report: {e}")
     return 0
 
-def send_weekend_crypto_report():
-    """주말 가상화폐(비트코인) 흐름 알림 발송 (토요일 발송)"""
+
+def build_weekend_crypto_briefing():
+    """
+    업비트 실시간 KRW-BTC · KRW-ETH 현재가(원화) · 24시간 등락률(%) · 국내 관련주 브리핑 생성.
+    업비트 일시 장애 시 야후 BTC-USD/ETH-USD 시세로 자동 폴백합니다.
+    """
+    btc_price_str = ""
+    eth_price_str = ""
+    btc_chg = None
+    eth_chg = None
+
     try:
-        # 비트코인 최근 5일치 종가 가져오기
-        ticker = yf.Ticker('BTC-USD')
-        hist = ticker.history(period='5d')
-        if len(hist) < 2:
+        r = requests.get(
+            "https://api.upbit.com/v1/ticker?markets=KRW-BTC,KRW-ETH",
+            headers={"accept": "application/json", "User-Agent": "Mozilla/5.0"},
+            timeout=5,
+        )
+        if r.status_code == 200:
+            for item in r.json():
+                mkt = item.get("market")
+                tp = item.get("trade_price")
+                chg = float(item.get("signed_change_rate") or 0.0) * 100.0
+                if mkt == "KRW-BTC":
+                    btc_price_str = _format_krw_coin_brief(tp)
+                    btc_chg = chg
+                elif mkt == "KRW-ETH":
+                    eth_price_str = _format_krw_coin_brief(tp)
+                    eth_chg = chg
+    except Exception as ue:
+        print(f"[Scheduler] Upbit live fetch warning: {ue}")
+
+    # 업비트 장애 시 야후 폴백
+    if btc_chg is None:
+        try:
+            hist = yf.Ticker("BTC-USD").history(period="5d")
+            if hist is not None and len(hist) >= 2:
+                prev_c = float(hist["Close"].iloc[-2])
+                curr_c = float(hist["Close"].iloc[-1])
+                btc_chg = ((curr_c - prev_c) / prev_c) * 100.0 if prev_c > 0 else 0.0
+                btc_price_str = f"${curr_c:,.0f}"
+        except Exception:
+            return None
+
+    if btc_chg is None:
+        return None
+
+    if btc_chg >= 2.0:
+        title = f"🔥 [주말 코인 강세] 비트코인 {btc_chg:+.1f}% ({btc_price_str})"
+        interp = "주말 가상자산 강세 흐름으로 월요일 시초가 코인 테마주 매수세 유입 주목"
+    elif btc_chg <= -2.0:
+        title = f"🚨 [주말 코인 약세] 비트코인 {btc_chg:+.1f}% ({btc_price_str})"
+        interp = "주말 가상자산 약세로 월요일 시초가 관련주 하락 출발 및 단기 변동성 주의"
+    elif btc_chg > 0:
+        title = f"📈 [주말 코인 시황] 비트코인 {btc_chg:+.1f}% ({btc_price_str})"
+        interp = "완만한 반등 흐름 유지 중 · 월요일 개장 전 비트코인 추세 지속 여부 점검"
+    else:
+        title = f"🪙 [주말 코인 숨고르기] 비트코인 {btc_chg:+.1f}% ({btc_price_str})"
+        interp = "큰 변동 없는 숨고르기 구간 · 월요일 장전 가상자산 방향성 재점검 권장"
+
+    eth_part = f" · 이더리움 {eth_price_str} ({eth_chg:+.1f}%)" if (eth_price_str and eth_chg is not None) else ""
+    body = "\n".join([
+        f"🪙 업비트 24H: 비트코인 {btc_price_str} ({btc_chg:+.1f}%){eth_part}",
+        "📌 월요일 체크 관련주: 우리기술투자 · 한화투자증권 · 다날 · 갤럭시아머니트리",
+        f"💡 [시장해석] {interp}",
+    ])
+    return title, body, {"type": "crypto_alert", "url": "/theme?q=가상화폐"}
+
+
+def send_weekend_crypto_report():
+    """주말 가상화폐(업비트 BTC·ETH 실데이터) 브리핑 알림 발송 (토요일 발송)"""
+    try:
+        built = build_weekend_crypto_briefing()
+        if not built:
             return 0
-            
-        prev_close = hist['Close'].iloc[-2]
-        curr_close = hist['Close'].iloc[-1]
-        
-        change_pct = ((curr_close - prev_close) / prev_close) * 100
-        
-        if change_pct > 2.0:
-            trend_text = "강세"
-        elif change_pct < -2.0:
-            trend_text = "변동성 확대"
-        elif change_pct > 0:
-            trend_text = "상승 흐름"
-        else:
-            trend_text = "숨고르기"
-            
-        title = f"🚨 비트코인 주말 {trend_text}!"
-        body = "월요일 장 열리기 전 꼭 체크해야 할 가상화폐 관련주는?"
-        
+        title, body, push_data = built
+
         # 모든 유저에게 알림 전송
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("SELECT DISTINCT token FROM fcm_tokens WHERE token IS NOT NULL AND token != ''")
         tokens = [row[0] for row in cursor.fetchall() if row[0]]
         conn.close()
-        
+
         if tokens:
-            print(f"[Scheduler] Sending Weekend Crypto Report to {len(tokens)} device(s)...")
-            # /theme 페이지에 검색어 파라미터를 붙여서 가상화폐 테마로 바로 이동
-            send_multicast_notification(tokens, title, body, {"url": "/theme?q=가상화폐"})
+            print(f"[Scheduler] Sending Weekend Crypto Report to {len(tokens)} device(s): {title}")
+            send_multicast_notification(tokens, title, body, push_data)
             return len(tokens)
-            
+
     except Exception as e:
         print(f"[Scheduler-Error] Failed to send weekend crypto report: {e}")
     return 0
@@ -1200,29 +1335,49 @@ def send_fomo_alert():
         return 0
 
 def send_dormant_user_alert():
+    """
+    [매일 18:00] 3일 이상 미접속 휴면 유저 재방문 알림:
+    - 네이버 금융 실제 급등 테마 1~3위 + 실제 상승률(%) + 대표 주도주 반영 (가짜 '반도체' 폴백 제거)
+    - 파일 영속 잠금(last_run_dormant_alert)으로 서버 재시작 시 중복 발송 원천 차단
+    - skip_db_save=True + is_global=false로 전체 알림센터(/alerts) 도배 원천 방지
+    """
     try:
         from db_manager import get_dormant_fcm_tokens_with_user
-        from korea_data import get_top_trending_themes
-        
+
+        kst = pytz.timezone('Asia/Seoul')
+        today_str = datetime.now(kst).strftime('%Y-%m-%d')
+        if _load_persistent_sched_state().get("last_run_dormant_alert") == today_str:
+            print(f"[Scheduler-Dedupe] Dormant User Alert already sent today ({today_str}). Skipping.")
+            return 0
+
         tokens_with_user = get_dormant_fcm_tokens_with_user(days=3)
         if not tokens_with_user:
             return 0
-            
-        unique_tokens = list(set([t[1] for t in tokens_with_user if t[1]]))
-        
-        top_themes = get_top_trending_themes(1)
-        if top_themes and len(top_themes) > 0:
-            theme_name = top_themes[0]['name']
-        else:
-            theme_name = "반도체" # fallback
-            
-        title = f"💰 어제 가장 뜨거운 테마는 '{theme_name}'!"
-        body = "AI가 발굴한 내일의 유망 테마를 확인해보세요!"
-        import urllib.parse
-        url = f"/theme?q={urllib.parse.quote(theme_name)}"
-        
-        send_multicast_notification(unique_tokens, title, body, {"url": url})
-        print(f"[Scheduler] Dormant User Alert sent to {len(unique_tokens)} devices.")
+
+        unique_tokens = list(dict.fromkeys([t[1] for t in tokens_with_user if t[1]]))
+        dormant_user_ids = list(dict.fromkeys([str(t[0]) for t in tokens_with_user if t[0]]))
+        if not unique_tokens:
+            return 0
+
+        built = build_top_themes_briefing(limit=3, for_weekend=False)
+        if not built:
+            print("[Scheduler] Dormant User Alert skipped: real Naver theme data unavailable.")
+            return 0
+        title, body, push_data = built
+        push_data["is_global"] = "false"
+
+        # 재시작 중복 발송 방지를 위해 발송 전 오늘 날짜 파일 잠금 기록
+        _save_persistent_sched_state("last_run_dormant_alert", today_str)
+
+        send_multicast_notification(
+            unique_tokens,
+            title,
+            body,
+            push_data,
+            target_users=dormant_user_ids or None,
+            skip_db_save=True,
+        )
+        print(f"[Scheduler] Dormant User Alert sent to {len(unique_tokens)} devices (skip_db_save=True): {title}")
         return len(unique_tokens)
     except Exception as e:
         print(f"[Scheduler-Error] Failed to send Dormant User alert: {e}")
