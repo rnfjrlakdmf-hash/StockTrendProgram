@@ -2697,53 +2697,71 @@ def get_top_sectors():
 
 def get_top_trending_themes(limit: int = 6):
     """
-    Fetch top themes from Naver Finance (테마명 · 전일대비 등락률 · 대표 주도주 2선).
+    Fetch top trending themes from Naver Stock Mobile JSON API
+    (Npay 증권 개편 이후 기존 HTML table.type_1 폐기 대응 · 테마명 · 등락률 · 대표 주도주 2선).
     """
     try:
-        url = "https://finance.naver.com/sise/theme.naver"
-        res = requests.get(url, headers=HEADER, timeout=6)
-        soup = BeautifulSoup(decode_safe(res), 'html.parser')
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "Referer": "https://m.stock.naver.com/",
+        }
+        page_size = max(int(limit or 6), 10)
+        url = f"https://m.stock.naver.com/api/stocks/theme?page=1&pageSize={page_size}"
+        res = requests.get(url, headers=headers, timeout=6)
+        if res.status_code != 200:
+            return []
 
-        themes = []
-        rows = soup.select("table.type_1 tr")
-
-        for row in rows:
-            if len(themes) >= limit:
-                break
-            cols = row.select("td")
-            if len(cols) < 2:
+        data = res.json() or {}
+        groups = data.get("groups") or []
+        parsed = []
+        for g in groups:
+            name = str(g.get("name") or "").strip()
+            if not name:
                 continue
-
             try:
-                name_tag = cols[0].select_one("a")
-                if not name_tag:
-                    continue
+                chg = float(g.get("changeRate") or 0.0)
+            except Exception:
+                chg = 0.0
+            percent_str = f"{'+' if chg > 0 else ''}{chg:.2f}%"
+            parsed.append({
+                "no": g.get("no"),
+                "name": name,
+                "percent": percent_str,
+                "change": chg,
+                "leaders": [],
+            })
 
-                name = name_tag.text.strip()
-                percent = cols[1].text.strip()
+        parsed.sort(key=lambda x: x["change"], reverse=True)
+        top_items = parsed[:limit]
 
-                if not name or not percent:
-                    continue
-
-                leaders = []
-                for c_idx in (6, 7):
-                    if len(cols) > c_idx:
-                        a_tag = cols[c_idx].select_one("a")
-                        if a_tag and a_tag.text.strip():
-                            leaders.append(a_tag.text.strip())
-                if not leaders and len(cols) >= 5:
-                    for td_col in cols[4:]:
-                        a_tag = td_col.select_one("a")
-                        if a_tag and a_tag.text.strip() and a_tag.text.strip() not in leaders:
-                            leaders.append(a_tag.text.strip())
+        # 상위 3개 테마는 대표 주도주 2선까지 실시간 조회
+        for item in top_items[:3]:
+            no = item.get("no")
+            if not no:
+                continue
+            try:
+                s_res = requests.get(
+                    f"https://m.stock.naver.com/api/stocks/theme/{no}?pageSize=3",
+                    headers=headers,
+                    timeout=4,
+                )
+                if s_res.status_code == 200:
+                    s_list = (s_res.json() or {}).get("stocks") or []
+                    leaders = []
+                    for st in s_list:
+                        sn = str(st.get("stockName") or "").strip()
+                        if sn and sn not in leaders:
+                            leaders.append(sn)
                         if len(leaders) >= 2:
                             break
-
-                themes.append({"name": name, "percent": percent, "leaders": leaders[:2]})
-            except BaseException:
+                    item["leaders"] = leaders
+            except Exception:
                 pass
 
-        return themes
+        return [
+            {"name": x["name"], "percent": x["percent"], "leaders": x["leaders"]}
+            for x in top_items
+        ]
     except BaseException:
         return []
 
