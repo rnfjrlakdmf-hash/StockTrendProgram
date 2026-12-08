@@ -2191,26 +2191,52 @@ function getDetailedRiskBreakdown(doc: AutoApprovalDoc, capitalOverride: number 
     // 실전 자금 리스크 계산 플랜 도출
     const plan = computeFinancialRiskPlan(rawPrice, rawTarget, capitalOverride);
 
+    // 실시간 현재가 기준 동적 거시 기준선 산출 (과거 고정 '1,390원/1,400원' 제거)
+    const dynFxSupport = priceNum >= 1000 ? Math.floor((priceNum * 0.985) / 10) * 10 : 1300;
+    const dynFxWarn = priceNum >= 1000 ? Math.ceil((priceNum * 1.02) / 10) * 10 : 1350;
+    const dynFxAlert = priceNum >= 1000 ? Math.ceil((priceNum * 1.035) / 10) * 10 : 1360;
+    const dynOilWarn = priceNum >= 20 ? (priceNum >= 85 ? Math.ceil(priceNum + 5) : 85) : 85;
+    const dynOilAlert = dynOilWarn + 5;
+
     const defenseRules: RiskDefenseRule[] = isMacroSector ? [
         {
             num: "①",
             title: "시장 체온계 감시",
-            target: sector === 'macro_vix' ? "VIX 20 미만 안정선" : (sector === 'macro_fx' ? "환율 1,390원 지지선" : (sector === 'macro_oil' ? "유가 $80 저항선" : "정상 등락 범위 유지")),
-            desc: sector === 'macro_vix' 
-                ? "VIX 20 미만 유지 시 시장에 공포가 없으므로 대표님의 실전 승인 종목 매매를 정상 집행합니다."
-                : (sector === 'macro_fx' ? "환율 안정세 지속 시 외국인 순매수가 강화되므로 승인 종목 체결을 지원합니다." : "대외 거시 지표가 평온하게 유지되는지 24시간 실시간 모니터링합니다."),
+            target:
+                sector === 'macro_vix'
+                    ? "VIX 20 미만 안정선"
+                    : sector === 'macro_fx'
+                    ? `환율 ${dynFxSupport.toLocaleString()}~${dynFxWarn.toLocaleString()}원 안정 박스`
+                    : sector === 'macro_oil'
+                    ? `유가 $${dynOilWarn} 경계선 감시`
+                    : "50일선 · 정상 등락 범위 유지",
+            desc:
+                sector === 'macro_vix'
+                    ? "VIX 20 미만 유지 시 시장에 공포가 없으므로 대표님의 실전 승인 종목 매매를 정상 집행합니다."
+                    : sector === 'macro_fx'
+                    ? `현재 환율(${currPriceStr}) 기준 ${dynFxWarn.toLocaleString()}원 아래 안정 흐름이 유지될 때 외국인 수급 유입을 지원합니다.`
+                    : sector === 'macro_oil'
+                    ? `현재 국제유가(${currPriceStr})가 $${dynOilWarn} 아래에서 진정될 때 물가·원가 부담이 완화됩니다.`
+                    : "대외 거시 지표가 평온하게 유지되는지 24시간 실시간 모니터링합니다.",
         },
         {
             num: "②",
             title: "실전 종목 연동",
             target: "승인 안건 10만원 분할 체결",
-            desc: "거시 지표가 맑음(안정)일 때 대표님이 [승인 서명]하신 실전 승인 종목(삼성중공업, 에스엠씨지, 심텍 등)을 원칙에 따라 안전하게 분할 매수합니다.",
+            desc: "거시 지표가 안정 구간일 때 대표님이 [승인 서명]하신 실전 승인 종목들을 원칙에 따라 안전하게 분할 매수합니다.",
         },
         {
             num: "③",
             title: "비상 방어선 가동",
-            target: sector === 'macro_vix' ? "VIX 30 돌파 시 패닉 경보" : (sector === 'macro_fx' ? "환율 1,400원 돌파 시 경보" : "대외 변동성 급증 시"),
-            desc: "공포지수 급등이나 환율 급변 등 폭풍우 발생 시 신규 매수를 전면 보류하고 기존 종목 -3.5% 손절선을 엄수합니다.",
+            target:
+                sector === 'macro_vix'
+                    ? "VIX 30 돌파 시 패닉 경보"
+                    : sector === 'macro_fx'
+                    ? `환율 ${dynFxAlert.toLocaleString()}원 돌파 시 경보`
+                    : sector === 'macro_oil'
+                    ? `유가 $${dynOilAlert} 돌파 시 물가 경보`
+                    : "대외 변동성 급증 시",
+            desc: "공포지수 급등이나 환율·유가 급변 등 폭풍우 발생 시 신규 매수를 전면 보류하고 기존 종목 -3.5% 손절선을 엄수합니다.",
         },
         {
             num: "④",

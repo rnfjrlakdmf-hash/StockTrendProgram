@@ -7641,11 +7641,135 @@ def get_ceo_office_boardroom(
         priority_rank = i + 1
         auto_approvals.append(_create_futures_approval_doc(seq, meta, info, date_doc_str, time_str, priority_rank=priority_rank))
 
-    # [기안 마지막호] 전세계 글로벌 경제뉴스 & 매크로 인텔리전스 (실시간 원/달러 환율·금리·국제유가 연동)
+    # [기안 마지막호] 전세계 글로벌 경제뉴스 & 매크로 인텔리전스 (실시간 환율·금리·유가·VIX·DXY·나스닥 종합 동적 판독)
     _macro_seq = len(auto_approvals) + 1
     _macro_seq_str = f"{_macro_seq:02d}"
+    _nq_info_m = futures_infos[0] if len(futures_infos) > 0 else None
     _cl_info = futures_infos[2] if len(futures_infos) > 2 else None
-    _cl_price_str = f"{_cl_info['price']} ({_cl_info['change_pct']:+.2f}%)" if (_cl_info and _cl_info.get("price")) else "$71.20 (-0.35%)"
+    _dxy_info_m = futures_infos[3] if len(futures_infos) > 3 else None
+    _tnx_info_m = futures_infos[4] if len(futures_infos) > 4 else None
+    _vix_info_m = futures_infos[5] if len(futures_infos) > 5 else None
+
+    _cl_price_str = f"{_cl_info['price']} ({_cl_info['change_pct']:+.2f}%)" if (_cl_info and _cl_info.get("price")) else "실시간 집계 중"
+    _fx_val = _parse_macro_float(fx_info.get("price") if fx_info else fx_price_str) or 1320.0
+    _fx_chg = float(fx_info.get("change_pct") or 0.0) if fx_info else 0.0
+    _fx_ma50 = _parse_macro_float(fx_info.get("ma50") if fx_info else None)
+    _fx_gap = round(((_fx_val - _fx_ma50) / _fx_ma50) * 100.0, 1) if (_fx_val and _fx_ma50 and _fx_ma50 > 0) else None
+    _fx_ma50_str = f"{_fx_ma50:,.0f}원" if _fx_ma50 else f"{int(round(_fx_val / 10) * 10):,}원"
+    _fx_support = int((_fx_val * 0.985) // 10 * 10)
+    _fx_warn = int(((_fx_val * 1.02) + 9) // 10 * 10)
+    _fx_alert = int(((_fx_val * 1.035) + 9) // 10 * 10)
+
+    _cl_val = _parse_macro_float(_cl_info.get("price") if _cl_info else None)
+    _cl_chg = float(_cl_info.get("change_pct") or 0.0) if _cl_info else 0.0
+    _tnx_val = _parse_macro_float(_tnx_info_m.get("price") if _tnx_info_m else None)
+    _tnx_chg = float(_tnx_info_m.get("change_pct") or 0.0) if _tnx_info_m else 0.0
+    _vix_val = _parse_macro_float(_vix_info_m.get("price") if _vix_info_m else None)
+    _vix_chg = float(_vix_info_m.get("change_pct") or 0.0) if _vix_info_m else 0.0
+    _dxy_val = _parse_macro_float(_dxy_info_m.get("price") if _dxy_info_m else None)
+    _nq_chg = float(_nq_info_m.get("change_pct") or 0.0) if _nq_info_m else 0.0
+
+    # 1) 미 10년물 국채금리 & 연준(Fed) 금리 기조 실시간 판독
+    if _tnx_val is not None:
+        if _tnx_val >= 4.50:
+            _fed_rate_status = f"🔴 10년물 {_tnx_val:.2f}% ({_tnx_chg:+.2f}%) · 고금리 긴축 압박"
+        elif _tnx_val >= 4.20:
+            _fed_rate_status = f"⚠️ 10년물 {_tnx_val:.2f}% ({_tnx_chg:+.2f}%) · 금리 상단 경계"
+        else:
+            _fed_rate_status = f"🟢 10년물 {_tnx_val:.2f}% ({_tnx_chg:+.2f}%) · 금리 안정·완화 기대"
+    else:
+        _fed_rate_status = "미 10년물 금리 실시간 동기화 중"
+
+    # 2) 복합 리스크 점수 계산 (VIX · 10년물 금리 · 유가 · 환율/달러 · 나스닥 선물 실시간 통합)
+    _risk_score = 0.0
+    _risk_reasons = []
+    _bull_reasons = []
+
+    if _vix_val is not None:
+        if _vix_val >= 30.0:
+            _risk_score += 3.0
+            _risk_reasons.append(f"VIX {_vix_val:.1f}pt 패닉 구간")
+        elif _vix_val >= 20.0 or _vix_chg >= 10.0:
+            _risk_score += 1.5
+            _risk_reasons.append(f"VIX {_vix_val:.1f}pt({_vix_chg:+.1f}%) 변동성 확대")
+        else:
+            _bull_reasons.append(f"VIX {_vix_val:.1f}pt 안정권")
+
+    if _tnx_val is not None:
+        if _tnx_val >= 4.50:
+            _risk_score += 1.5
+            _risk_reasons.append(f"미 10년물 {_tnx_val:.2f}% 고금리 압박")
+        elif _tnx_val >= 4.20:
+            _risk_score += 0.5
+        else:
+            _bull_reasons.append(f"미 10년물 {_tnx_val:.2f}% 안정")
+
+    if _cl_val is not None:
+        if _cl_val >= 85.0:
+            _risk_score += 1.0
+            _risk_reasons.append(f"WTI ${_cl_val:.2f} 고유가 물가 경계")
+        elif _cl_val >= 75.0:
+            _risk_score += 0.5
+            _risk_reasons.append(f"WTI ${_cl_val:.2f}({_cl_chg:+.1f}%) 상단 구간")
+        else:
+            _bull_reasons.append(f"WTI ${_cl_val:.2f} 물가 안정")
+
+    if _fx_val >= 1380.0:
+        _risk_score += 1.0
+        _risk_reasons.append(f"원/달러 {_fx_val:,.0f}원 고환율 부담")
+    elif _fx_val <= 1340.0:
+        _bull_reasons.append(f"원/달러 {_fx_val:,.1f}원({_fx_chg:+.2f}%) 원화 안정")
+
+    if _dxy_val is not None and _dxy_val >= 104.5:
+        _risk_score += 0.5
+        _risk_reasons.append(f"달러인덱스 {_dxy_val:.1f}pt 강달러 경계")
+
+    if _nq_chg <= -1.2:
+        _risk_score += 1.0
+        _risk_reasons.append(f"나스닥 선물 {_nq_chg:+.2f}% 조정")
+    elif _nq_chg >= 0.8:
+        _bull_reasons.append(f"나스닥 선물 {_nq_chg:+.2f}% 강세")
+
+    _vix_tag = f"VIX {_vix_val:.1f}pt" if _vix_val is not None else "변동성 점검"
+    if _risk_score >= 3.0:
+        _w_tone = "danger"
+        _sentiment_str = f"🔴 안전자산 선호 (Risk-Off · {_vix_tag})"
+        _w_c1_badge = "🔴 거시 경계 국면"
+        _w_c1_hl = f"🔴 {' · '.join(_risk_reasons[:2]) or '글로벌 거시 변동성 확대'} — 방어적 비중 관리 우선"
+        _w_c2_badge = "⚠️ 외인 수급 경계"
+        _w_c2_hl = f"원/달러 {fx_price_str} · 대외 금리·변동성 부담으로 외국인 선별·헤지 매물 점검 필수"
+        _w_c3_badge = "🛡️ 방어·분할 대응"
+        _w_c3_hl = f"시초가 추격매수 금지 · 환율 {_fx_warn:,}원 상향 여부 체크하며 현금·실적 방어주 우선"
+    elif _risk_score >= 1.5:
+        _w_tone = "caution"
+        _sentiment_str = f"⚠️ 경계·선별 장세 (중립~보수 · {_vix_tag})"
+        _w_c1_badge = "⚠️ 혼합·경계 국면"
+        _w_c1_hl = f"⚠️ {' · '.join(_risk_reasons[:2]) or '대외 금리·유가 상단 경계'} vs {_bull_reasons[0] if _bull_reasons else '실적 선별 장세'}"
+        _w_c2_badge = "📊 외인 업종 선별"
+        _w_c2_hl = (
+            f"원/달러 {_fx_val:,.1f}원 원화 안정 우호 vs 대외 금리·유가 변수 공존 — 실적 대장주 선별 유입"
+            if _fx_val <= 1340.0
+            else f"원/달러 {_fx_val:,.1f}원 경계권 — 수출주·실적주 위주 외국인 선별 수급 확인"
+        )
+        _w_c3_badge = "🛡️ 지지 확인 분할"
+        _w_c3_hl = f"오전 10시 이후 저점 지지 확인 후 분할 접근 · 환율 {_fx_alert:,}원 돌파를 비상 경보선으로 감시"
+    else:
+        _w_tone = "bullish"
+        _sentiment_str = f"🟢 위험자산 선호 (Risk-On · {_vix_tag})"
+        _w_c1_badge = "🟢 거시 환경 우호"
+        _w_c1_hl = f"🟢 {' · '.join(_bull_reasons[:2]) or '환율·금리·유가 동반 안정'} — 위험자산 우호 환경"
+        _w_c2_badge = "🏦 외인 유입 우호"
+        _w_c2_hl = f"원/달러 {fx_price_str} 안정 흐름 · 코스피 대형주 및 실적 성장주 외국인 순매수 우호"
+        _w_c3_badge = "🚀 실적주 분할 공략"
+        _w_c3_hl = f"거시 충격 제한적 · 주도 실적주 눌림목 분할 매수 및 환율 {_fx_warn:,}원 상단만 점검"
+
+    _fx_gap_txt = f"50일 평균선({_fx_ma50_str}) 대비 {_fx_gap:+.1f}% {'상회' if _fx_gap >= 0 else '하회'}" if _fx_gap is not None else f"50일 평균선({_fx_ma50_str}) 점검 중"
+    _tnx_inline = f"미 10년물 국채금리 {_tnx_val:.2f}%({_tnx_chg:+.2f}%)" if _tnx_val is not None else "미 국채금리 추이"
+    _vix_inline = f"VIX {_vix_val:.2f}pt({_vix_chg:+.1f}%)" if _vix_val is not None else "변동성 지수"
+    _risk_summary_txt = ", ".join(_risk_reasons[:3]) if _risk_reasons else "뚜렷한 거시 급변 리스크 없음"
+    _bull_summary_txt = ", ".join(_bull_reasons[:2]) if _bull_reasons else "업종별 실적 차별화"
+    _w_key_level_badge = f"환율 지지 {_fx_support:,}원 · 경계 {_fx_warn:,}원"
+
     auto_approvals.append({
         "doc_id": f"DOC-{date_doc_str}-{_macro_seq_str}",
         "doc_number": f"제 {date_doc_str}-{_macro_seq_str} 호",
@@ -7657,24 +7781,46 @@ def get_ceo_office_boardroom(
         "title": "[전세계 글로벌 경제뉴스] 실시간 원/달러 환율 & 미국 연준(Fed) 금리·국제유가 지형 분석",
         "proposer": "박진우 부사장 (리서치) · 최서연 상무 (CRO) · 이준호 이사 (글로벌)",
         "submitted_at": f"{time_str} 글로벌 외신·외환시장 24시간 실시간 감시",
-        "easy_headline": f"실시간 원/달러 환율({fx_price_str})과 미국 연준(Fed) 금리 기조, 국제유가({_cl_price_str}) 등 전 세계 돈의 흐름을 짚어보는 보고서입니다. 외환·원자재 시장이 안정되어야 외국인 자금이 국내외 우량주로 활발히 유입됩니다!",
+        "easy_headline": (
+            f"현재 원/달러 환율 {fx_price_str}({_fx_gap_txt}), WTI 국제유가 {_cl_price_str}, {_tnx_inline}, {_vix_inline}를 종합 판독한 결과 "
+            f"[{_sentiment_str}] 국면입니다. "
+            f"{'핵심 경계 요인은 ' + _risk_summary_txt + '이며, ' if _risk_reasons else ''}"
+            f"{'긍정 요인(' + _bull_summary_txt + ')과 함께 실적 우량주 중심 분할 대응이 유리합니다.' if _bull_reasons else '추격 매수를 자제하고 기준선 방어 여부를 확인하며 보수적으로 대응하세요.'}"
+        ),
+        "macro_live_diag": {
+            "tone": _w_tone,
+            "gap_pct": _fx_gap,
+            "card1_badge": _w_c1_badge,
+            "card1_headline": _w_c1_hl,
+            "card2_badge": _w_c2_badge,
+            "card2_headline": _w_c2_hl,
+            "card3_badge": _w_c3_badge,
+            "card3_headline": _w_c3_hl,
+            "key_level_badge": _w_key_level_badge,
+        },
         "key_numbers": [
             {"label": "실시간 원/달러 환율", "value": fx_price_str},
             {"label": "WTI 국제유가 (CL=F)", "value": _cl_price_str},
-            {"label": "미 연준(Fed) 금리 기조", "value": "점진적 완화 & 물가 안정 추적"},
-            {"label": "글로벌 투자 심리", "value": "🟢 위험자산 선호 (Risk-On) 우세"},
+            {"label": "미 10년물 금리 & 연준(Fed)", "value": _fed_rate_status},
+            {"label": "글로벌 투자 심리", "value": _sentiment_str},
         ],
         "research_opinion": (
-            "👍 [왜 중요한가요? · 박진우 리서치센터장]: 전 세계 경제 뉴스와 거시지표는 주식 시장의 '날씨'와 같습니다. 환율과 국제유가가 안정세를 유지해야 기업들의 실적 개선세가 주가에 온전히 반영될 수 있습니다."
+            f"👍 [실시간 거시 종합 판독 · 박진우 리서치센터장]: 현재 원/달러 환율은 {fx_price_str}로 {_fx_gap_txt} 상태이며, "
+            f"WTI 유가는 {_cl_price_str}, {_tnx_inline}입니다. "
+            f"{'현재 ' + _risk_summary_txt + ' 요인이 밸류에이션 상단을 누르고 있어 지수 전체 추격보다 실적 가시성이 높은 업종 압축이 필요합니다.' if _risk_reasons else '환율·금리·유가 모두 과열 구간 밖에 있어 기업 실적 개선세가 주가에 온전히 반영되기 좋은 거시 환경입니다.'}"
         ),
         "quant_opinion": (
-            "📊 [외국인 자금 흐름은? · 김도현 수급본부장]: 달러화 강세 압력이 완화될 때마다 글로벌 패시브 자금이 한국 코스피 대형주 및 미국 대표 성장주 ETF로 빠르게 유입되는 퀀트 시그널이 확인됩니다."
+            f"📊 [실시간 외국인 수급 연동 · 김도현 수급본부장]: 원/달러 환율이 {_fx_val:,.1f}원({_fx_chg:+.2f}%)으로 "
+            f"{'1,340원 이하 원화 안정권에 머물러 외국인 환차손 부담은 낮지만, ' if _fx_val <= 1340.0 else '고환율 경계권에 있어 외국인 환차손 회피 매물을 점검해야 하며, '}"
+            f"{'대외 ' + _vix_inline + ' 및 금리 변수로 장 초반 프로그램 수급 방향을 오전 10시 기준으로 확인한 뒤 진입하는 것이 유리합니다.' if _risk_score >= 1.5 else '외국인 패시브 자금이 코스피 대형주 및 반도체·수출 대표주로 유입되기 우호적인 퀀트 구간입니다.'}"
         ),
         "risk_opinion": (
-            "⚠️ [어떤 리스크를 보나요? · 최서연 리스크본부장]: 중동 지정학적 충돌로 인한 유가 급등이나 급격한 원/달러 환율 상승(원화 약세) 국면에는 안전자산 선호가 짙어질 수 있으므로, 비상 방어 라인을 상시 가동 중입니다."
+            f"⚠️ [실시간 거시 방어선 · 최서연 리스크본부장]: 현재 환율({_fx_val:,.1f}원) 기준 1차 경계선은 {_fx_warn:,}원, 비상 경보선은 {_fx_alert:,}원으로 설정했습니다. "
+            f"{'특히 ' + _risk_summary_txt + '가 동시에 포착되고 있어 시초가 추격 매수를 금지하고 현금 비중을 지키며 분할 대응하세요.' if _risk_reasons else '현재 거시 변동성은 안정권이나 미국 물가·고용 지표 발표 직후 환율·금리 급등 스파이크만 경계하며 분할 매수 원칙을 유지하세요.'}"
         ),
         "secretary_conclusion": (
-            "👩‍💼 정유진 비서실장 [대표님 결재 가이드]: 증권사다운 깊이 있는 시각으로 전 세계 경제뉴스와 환율·금리 영향을 알기 쉽게 정리했습니다. 글로벌 거시경제 감시 체제 승인을 위해 [승인 서명]을 눌러주십시오!"
+            f"👩‍💼 정유진 비서실장 [대표님 결재 가이드]: 실시간 환율({fx_price_str})·유가({_cl_price_str})·{_tnx_inline}·{_vix_inline}를 종합 판독해 [{_sentiment_str}] 체제로 올렸습니다. "
+            f"{'경계 요인이 감지되어 보수적 감시 체제로 [승인 서명]해 주십시오!' if _risk_score >= 1.5 else '우호적 거시 흐름을 실시간 추적할 수 있도록 [승인 서명]해 주십시오!'}"
         ),
         "recommendation": "글로벌 매크로 & 환율·금리 상시 감시 승인",
         "detail_url": "https://stock.naver.com/research/economy",
