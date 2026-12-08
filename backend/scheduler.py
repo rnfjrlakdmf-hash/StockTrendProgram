@@ -52,7 +52,8 @@ def _get_quick_stock_price_line(raw_code: str) -> str:
     if len(clean_c) != 6:
         return ""
     try:
-        r = requests.get(
+        import requests as _req
+        r = _req.get(
             f"https://m.stock.naver.com/api/stock/{clean_c}/basic",
             headers={"User-Agent": "Mozilla/5.0"},
             timeout=1.8,
