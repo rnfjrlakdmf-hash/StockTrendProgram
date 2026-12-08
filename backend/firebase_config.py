@@ -1000,7 +1000,34 @@ def send_multicast_notification(
         fcm_tag = generate_deterministic_tag(title, data)
         webpush_actions = get_webpush_actions(title, data)
             
-        unique_fcm_tag = f"{fcm_tag}-{int(_time.time() * 1000)}"
+        # [Fix] 안드로이드 OS 앱당 최대 50개(49개) 알림 한도 초과 시 신규 알림 누락(Silent Drop) 원천 해결!
+        # - 일반 피드(공시·수급·뉴스·시세): 40개 순환 슬롯(st-feed-0~39)으로 가장 오래된 알림을 자동 교체하며 항상 최신 알림 수신
+        # - 핵심 VIP(리스크 레이더·자동매매·VIP 주말 특집·장시작/마감): 별도 예약 8개 슬롯(st-vip-0~7)으로 일반 공시에 절대 밀리지 않음
+        # -> 총 동시 알림 최대 48개 유지 (Android 50개 하드 한도 미만) + 전체 과거 이력은 Firestore 알림센터(/alerts)에 100% 영구 보관
+        import threading as _fcm_threading
+        if not hasattr(send_multicast_notification, "_slot_lock"):
+            send_multicast_notification._slot_lock = _fcm_threading.Lock()
+            send_multicast_notification._feed_seq = 0
+            send_multicast_notification._vip_seq = 0
+
+        _a_type = str((data or {}).get("type") or "").strip().lower()
+        _is_vip_slot = (
+            _a_type in (
+                "ceo_risk_radar", "auto_trade", "weekend_report", "weekend_whale",
+                "morning_briefing", "market_open", "market_summary", "portfolio_summary",
+                "admin_report", "daily_admin_report",
+            )
+            or any(k in title for k in ("리스크 레이더", "VIP 주말", "슈퍼 고래", "자동매매", "자동매수", "자동익절", "손절"))
+        )
+        with send_multicast_notification._slot_lock:
+            if _is_vip_slot:
+                rolling_tag = f"st-vip-{send_multicast_notification._vip_seq % 8}"
+                send_multicast_notification._vip_seq += 1
+            else:
+                rolling_tag = f"st-feed-{send_multicast_notification._feed_seq % 40}"
+                send_multicast_notification._feed_seq += 1
+
+        unique_fcm_tag = rolling_tag
         webpush_config = messaging.WebpushConfig(
             headers={
                 'Urgency': 'high',
@@ -1012,7 +1039,7 @@ def send_multicast_notification(
                 icon='https://stock-trend-program.co.kr/icon.png',
                 badge='https://stock-trend-program.co.kr/badge.png',
                 vibrate=[200, 100, 200],
-                tag=unique_fcm_tag,
+                tag=rolling_tag,
                 renotify=True
             ),
             fcm_options=messaging.WebpushFCMOptions(
@@ -1020,7 +1047,7 @@ def send_multicast_notification(
             )
         )
         
-        # Android 설정 (네이티브 앱용 태그 및 뱃지/아이콘 추가)
+        # Android 설정 (40+8=48 롤링 슬롯 태그로 49개 한도 누락 원천 차단)
         android_config = messaging.AndroidConfig(
             priority='high',
             ttl=86400,
@@ -1033,7 +1060,7 @@ def send_multicast_notification(
                 channel_id='price_alerts',
                 priority='high',
                 default_vibrate_timings=True,
-                tag=unique_fcm_tag
+                tag=rolling_tag
             )
         )
         
