@@ -47,7 +47,7 @@ def mark_processed_and_save(state: dict, processed_ids: dict, doc_id: str):
 
 
 def _get_quick_stock_price_line(raw_code: str) -> str:
-    """공시 알림에 실시간 현재가·등락률 맥락을 0.5초 이내로 가볍게 첨부합니다 (실패 시 빈 문자열)."""
+    """공시 알림에 실시간 현재가·등락률을 간결하게 첨부합니다 (예: '💰 1,179원 (+3.60%)')."""
     clean_c = re.sub(r"[^0-9]", "", str(raw_code or "").split(".")[0])
     if len(clean_c) != 6:
         return ""
@@ -73,16 +73,21 @@ def _get_quick_stock_price_line(raw_code: str) -> str:
                         sign = f" ({fv:+.2f}%)"
                     except Exception:
                         sign = f" ({fr}%)"
-                return f"💰 공시 시점 주가: {cp}원{sign}"
+                return f"💰 {cp}원{sign}"
     except Exception:
         pass
     return ""
 
 
+def _build_meta_line(price_line: str, rcept_dt: str) -> str:
+    dt_short = f"📅 {rcept_dt[4:6]}/{rcept_dt[6:8]} 접수" if (rcept_dt and len(rcept_dt) >= 8) else ""
+    parts = [p for p in (price_line, dt_short) if p]
+    return " · ".join(parts)
+
+
 def format_super_ant_alert(market_tag: str, corp: str, raw_code: str, doc_id: str, flr_nm: str, rcept_dt: str = "", corp_code: str = None) -> tuple[str, str]:
     """
-    🐜 슈퍼개미(5%+ 대량보유) 상세 알림 포맷터
-    미국 SEC Form 4 처럼 '누가, 몇 주 샀는지/팔았는지, 금액, 지분율, 현재 주가'와 초보자 눈높이 시장해석을 명확하게 노출
+    🐜 슈퍼개미(5%+ 대량보유) 3줄 간결·중립 팩트 포맷터 (FCM 잘림 방지 & 유사투자자문 소지 차단)
     """
     from dart_api_client import dart_api_client
     corp_code = corp_code or dart_api_client._load_corp_code(raw_code)
@@ -93,7 +98,7 @@ def format_super_ant_alert(market_tag: str, corp: str, raw_code: str, doc_id: st
         except Exception as e:
             logger.debug(f"[format_super_ant_alert] details error: {e}")
 
-    price_line = _get_quick_stock_price_line(raw_code)
+    meta_line = _build_meta_line(_get_quick_stock_price_line(raw_code), rcept_dt)
 
     if ant_details and (ant_details.get("irds_qty", 0) > 0 or ant_details.get("final_qty", 0) > 0):
         reporter = ant_details.get("reporter", flr_nm or "대량보유자")
@@ -103,66 +108,46 @@ def format_super_ant_alert(market_tag: str, corp: str, raw_code: str, doc_id: st
         final_qty = ant_details.get("final_qty", 0)
         final_rate = ant_details.get("final_rate", 0.0)
         rate_irds = ant_details.get("rate_irds", 0.0)
-        reason = ant_details.get("reason", "")
         amt_str = ant_details.get("amount_str", "")
         if irds_qty > 0:
             prefix_title = f"🐜 [슈퍼개미 {trans_type[:2]}]"
-            qty_str = f" {irds_qty:,}주"
             rate_str = f" ({rate_irds:+.2f}%p)" if rate_irds != 0 else ""
-            val_str = f" ({amt_str})" if amt_str else ""
-            p1 = f"{reporter} | {trans_type}{qty_str}{rate_str}{val_str}".strip()
-
-            p2_parts = []
-            if final_qty > 0:
-                f_str = f"총 보유: {final_qty:,}주"
-                if final_rate > 0:
-                    f_str += f" (지분율 {final_rate:.2f}%)"
-                p2_parts.append(f_str)
-            if reason:
-                p2_parts.append(reason)
-            p2 = " · ".join(p2_parts)
+            val_str = f" · {amt_str}" if amt_str else ""
+            hold_str = f" · 총 {final_rate:.2f}%" if final_rate > 0 else ""
+            p1 = f"{reporter} | {trans_type} {irds_qty:,}주{rate_str}{val_str}{hold_str}".strip()
         else:
             prefix_title = "🐜 [슈퍼개미 지분]"
-            p1 = f"{reporter} | 총 {final_qty:,}주 (지분율 {final_rate:.2f}%) 보유 중"
-            p2 = f"변동 사유: {reason or '5% 이상 대량보유 현황 보고 (단순 조건·담보 변동)'}"
+            p1 = f"{reporter} | 총 {final_qty:,}주 ({final_rate:.2f}%) 보유 보고"
 
         title = f"{prefix_title} {market_tag} {corp}".strip()
-
         lines = [p1]
-        if p2:
-            lines.append(p2)
-        if price_line:
-            lines.append(price_line)
-        if rcept_dt and len(rcept_dt) >= 8:
-            lines.append(f"📅 공시 접수: {rcept_dt[4:6]}월 {rcept_dt[6:8]}일")
+        if meta_line:
+            lines.append(meta_line)
 
         if irds_qty > 0:
             if "취득" in direction or "매수" in direction:
-                lines.append("💡 [시장해석] 회사 지분 5% 이상을 가진 큰손(기관·슈퍼개미)이 주식을 추가로 사들인 호재(+) 신호예요. 큰돈이 유입되며 주가 하방을 받쳐줄 수 있으니 단기 추세와 거래량을 함께 살펴보세요!")
+                lines.append("💡 [시장해석] 지분 5% 이상 주요 주주의 추가 취득 보고 · 원문에서 보유 목적과 취득 단가 확인")
             elif "처분" in direction or "매도" in direction:
-                lines.append("💡 [시장해석] 지분 5% 이상을 쥔 큰손이 보유 물량을 줄인(매도) 공시예요. 차익실현 매물이 이어질 수 있어 단기 하락·변동성(-)에 주의하며 지지선 방어 여부를 확인하세요!")
+                lines.append("💡 [시장해석] 지분 5% 이상 주요 주주의 지분 축소 보고 · 원문에서 처분 사유와 잔여 지분율 확인")
             else:
-                lines.append("💡 [시장해석] 회사 지분 5% 이상 대량보유자의 지분 구조가 바뀌었어요. 원문에서 보유 주식이 늘었는지(매집 호재) 줄었는지(매도 주의)와 보유 목적(단순투자 vs 경영참여)을 꼭 확인하세요!")
+                lines.append("💡 [시장해석] 지분 5% 이상 주요 주주의 지분 구조 변동 · 원문에서 증감 내역과 보유 목적 확인")
         else:
-            lines.append("💡 [시장해석] 큰손의 전체 지분율은 유지되면서 담보계약·특별관계자 등 세부 조건이 바뀐 공시예요. 주식담보대출 비중이 과도하게 늘었는지만 원문에서 체크해 두세요!")
+            lines.append("💡 [시장해석] 5% 이상 주요 주주의 보유 조건(담보·특별관계자 등) 변동 · 원문 세부 조건 확인")
 
         return title, "\n".join(lines)
     else:
         title = f"🐜 [슈퍼개미 포착] {market_tag} {corp}".strip()
-        rep_str = f"{flr_nm} | 5%+ 대량보유 지분 변동 보고서 접수" if flr_nm else "대량보유자(지분 5% 이상 큰손)의 지분 보유상황 변동 보고서 접수"
+        rep_str = f"{flr_nm} | 5%+ 대량보유 지분 변동 보고" if flr_nm else "5%+ 대량보유자 지분 변동 보고서 접수"
         lines = [rep_str]
-        if price_line:
-            lines.append(price_line)
-        if rcept_dt and len(rcept_dt) >= 8:
-            lines.append(f"📅 공시 접수: {rcept_dt[4:6]}월 {rcept_dt[6:8]}일")
-        lines.append("💡 [시장해석] 회사 주식 5% 이상을 가진 큰손(기관·슈퍼개미)의 지분 변동 공시예요. 원문에서 지분이 늘었으면(+) 매집 호재, 줄었으면(-) 차익실현 매물 주의 신호로 해석하면 쉬워요!")
+        if meta_line:
+            lines.append(meta_line)
+        lines.append("💡 [시장해석] 지분 5% 이상 주요 주주의 지분 변동 공시 · 원문에서 증감 방향과 보유 목적 확인")
         return title, "\n".join(lines)
 
 
 def format_insider_alert(market_tag: str, corp: str, raw_code: str, doc_id: str, flr_nm: str, rcept_dt: str = "", corp_code: str = None) -> tuple[str, str]:
     """
-    🚨 임원/주요주주 내부자 거래 및 거래계획 상세 알림 포맷터
-    미국 SEC Form 4 처럼 '누가(직책), 몇 주 샀는지/팔았는지, 금액, 잔여 보유주수, 현재 주가'와 초보자 시장해석을 노출
+    🚨 임원/주요주주 내부자 거래 3줄 간결·중립 팩트 포맷터 (FCM 잘림 방지 & 유사투자자문 소지 차단)
     """
     from dart_api_client import dart_api_client
     corp_code = corp_code or dart_api_client._load_corp_code(raw_code)
@@ -173,7 +158,7 @@ def format_insider_alert(market_tag: str, corp: str, raw_code: str, doc_id: str,
         except Exception as e:
             logger.debug(f"[format_insider_alert] details error: {e}")
 
-    price_line = _get_quick_stock_price_line(raw_code)
+    meta_line = _build_meta_line(_get_quick_stock_price_line(raw_code), rcept_dt)
 
     if insider_details and (insider_details.get("qty", 0) > 0 or insider_details.get("remain_qty", 0) > 0):
         reporter = insider_details.get("reporter", flr_nm or "임원/주요주주")
@@ -183,264 +168,160 @@ def format_insider_alert(market_tag: str, corp: str, raw_code: str, doc_id: str,
         remain = insider_details.get("remain_qty", 0)
         rate = insider_details.get("hold_rate", "")
         amt_str = insider_details.get("amount_str", "")
-        reason = insider_details.get("reason", "")
 
         prefix_title = f"🚨 [내부자 {trans_type[:2]}]"
         title = f"{prefix_title} {market_tag} {corp}".strip()
-
         rep_info = f"{reporter} ({title_pos})" if title_pos else reporter
-        val_str = f" ({amt_str})" if amt_str else ""
+        val_str = f" · {amt_str}" if amt_str else ""
+        rate_str = f" · 잔여 {rate}%" if rate else ""
 
         if qty > 0:
-            p1 = f"{rep_info} | {trans_type} {qty:,}주{val_str}"
-            p2_parts = []
-            if remain > 0:
-                r_str = f"거래 후 보유: {remain:,}주" if "계획" in trans_type or reason else f"변동 후 보유: {remain:,}주"
-                if rate:
-                    r_str += f" (지분율 {rate}%)"
-                p2_parts.append(r_str)
-            if reason:
-                p2_parts.append(reason)
-            p2 = " · ".join(p2_parts)
+            p1 = f"{rep_info} | {trans_type} {qty:,}주{val_str}{rate_str}"
         else:
-            p1 = f"{rep_info} | 총 {remain:,}주 (지분율 {rate}%) 보유 중"
-            p2 = f"사유: {reason or '임원·주요주주 소유 현황 보고'}"
+            p1 = f"{rep_info} | 총 {remain:,}주 ({rate}%) 보유 보고"
 
         lines = [p1]
-        if p2:
-            lines.append(p2)
-        if price_line:
-            lines.append(price_line)
-        if rcept_dt and len(rcept_dt) >= 8:
-            lines.append(f"📅 공시 접수: {rcept_dt[4:6]}월 {rcept_dt[6:8]}일")
+        if meta_line:
+            lines.append(meta_line)
 
         if "매수" in trans_type or "취득" in trans_type:
-            lines.append("💡 [시장해석] 회사 사정을 가장 잘 아는 임원·주요주주가 자기 돈으로 주식을 직접 샀어요(+). 현재 주가가 싸거나 앞으로 실적이 좋아질 거란 자신감 신호로 자주 해석됩니다!")
+            lines.append("💡 [시장해석] 임원·주요주주의 주식 취득 보고 · 원문에서 취득 단가와 변동 사유 확인")
         elif "매도" in trans_type or "처분" in trans_type:
-            lines.append("💡 [시장해석] 회사 내부 임원·주요주주가 보유 주식을 팔아 현금화한 공시예요(-). 단기 주가 고점 인식이나 차익실현 물량일 수 있으니 매도 규모와 이유를 꼭 체크하세요!")
+            lines.append("💡 [시장해석] 임원·주요주주의 주식 처분 보고 · 원문에서 처분 규모와 잔여 지분 확인")
         else:
-            lines.append("💡 [시장해석] 회사 임원·주요주주의 지분 변동(신규 선임·스톡옵션·증여 등) 보고예요. 장내 매수인지 매도인지에 따라 주가 영향이 달라지니 원문 변동 사유를 확인하세요!")
+            lines.append("💡 [시장해석] 임원·주요주주 소유주식 변동 보고 · 원문에서 장내 매매 여부와 사유 확인")
 
         return title, "\n".join(lines)
     else:
         title = f"🚨 [내부자 거래 포착] {market_tag} {corp}".strip()
-        rep_str = f"{flr_nm} (임원/주요주주) | 소유주식 변동 보고서 접수" if flr_nm else "회사 임원·주요주주의 주식 보유상황(매수/매도) 변동 보고서 접수"
+        rep_str = f"{flr_nm} (임원/주요주주) | 소유주식 변동 보고" if flr_nm else "임원·주요주주 소유주식 변동 보고서 접수"
         lines = [rep_str]
-        if price_line:
-            lines.append(price_line)
-        if rcept_dt and len(rcept_dt) >= 8:
-            lines.append(f"📅 공시 접수: {rcept_dt[4:6]}월 {rcept_dt[6:8]}일")
-        lines.append("💡 [시장해석] 회사 내부 사정을 가장 잘 아는 임원·주요주주의 주식 변동 공시예요. 원문에서 '장내매수(+)'면 실적 자신감 호재, '장내매도(-)'면 차익실현 경계 신호로 구분해서 보세요!")
+        if meta_line:
+            lines.append(meta_line)
+        lines.append("💡 [시장해석] 임원·주요주주의 지분 변동 공시 · 원문에서 매수/매도 구분과 변동 수량 확인")
         return title, "\n".join(lines)
 
 
 def generate_smart_disclosure_alert(market_tag: str, corp: str, report_title: str, rcept_dt: str = "", raw_code: str = "") -> tuple[str, str]:
     """
-    공시 원제목(위)은 그대로 보존하면서,
-    1) 공시 내용의 핵심 의미·실시간 주가 등 디테일 정보를 보강하고
-    2) 주식 초보자도 1초 만에 호재(+)/악재(-)/체크포인트를 이해할 수 있는 쉬운 우리말 시장해석을 생성합니다.
+    상단 공시 원제목은 그대로 보존하면서,
+    1) 공시 시점 실시간 주가 + 접수일을 한 줄로 압축하고
+    2) 호재/악재/매수권유 표현을 배제한 100% 중립·초보자 친화 1줄 해설로 FCM 잘림을 원천 방지합니다.
     """
     report_title = re.sub(r'\s{2,}', ' ', report_title).strip()
     clean = report_title.replace(" ", "")
-    dt_str = f"📅 공시 접수: {rcept_dt[4:6]}월 {rcept_dt[6:8]}일" if len(rcept_dt) >= 8 else ""
-    price_line = _get_quick_stock_price_line(raw_code) if raw_code else ""
-    detail_hint = ""
+    meta_line = _build_meta_line(_get_quick_stock_price_line(raw_code) if raw_code else "", rcept_dt)
 
-    # 1. 독립이사 / 사외이사 / 대표이사 등 경영진·이사회 변동
+    # 1. 독립이사 / 사외이사 / 대표이사 등 이사회·경영진 변동
     if any(k in clean for k in ["독립이사", "사외이사"]):
         title = f"📢 [공시 속보] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 회사 경영을 감시하는 독립(사외)이사의 신규 선임·해임 또는 임기 중 퇴임 신고"
-        interp = "💡 [시장해석] 경영진을 견제하는 사외(독립)이사 교체 공시예요. 단순 일신상 사유면 주가 영향이 작지만, 잦은 중도퇴임이나 해임은 내부 갈등·경영 리스크 신호일 수 있어 퇴임 사유를 꼭 확인하세요!"
+        interp = "💡 [시장해석] 경영을 감시하는 독립(사외)이사 교체 공시 · 원문에서 선임/퇴임 사유 확인"
     elif any(k in clean for k in ["대표이사변경", "대표이사선임"]):
         title = f"👔 [대표이사 변경] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 회사 최고경영자(CEO) 교체 또는 각자대표 체제 변경 공시"
-        interp = "💡 [시장해석] 회사를 이끄는 사령탑(CEO)이 바뀌는 중요 공시예요. 전문경영인 영입·신사업 드라이브면 기대감(+), 경영권 분쟁이나 돌발 사임이면 불확실성(-)이니 변경 배경을 확인하세요!"
+        interp = "💡 [시장해석] 회사 최고경영자(CEO) 교체 공시 · 원문에서 신임 대표 이력과 변경 배경 확인"
 
     # 2. 유형자산 처분 / 취득 / 신규시설투자 / 타법인 주식 취득·처분
     elif any(k in clean for k in ["유형자산처분", "유형자산양도"]):
         title = f"📋 [주요 경영사항] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 회사(또는 종속회사)가 보유한 토지·건물·기계설비 등 실물 자산 매각 결정"
-        interp = "💡 [시장해석] 회사가 땅·건물·기계 같은 자산을 팔아 현금을 만드는 공시예요. 빚을 갚거나 신사업 자금을 마련하면 재무개선 호재(+), 핵심 생산설비를 급하게 파는 자금난이면 악재(-)이니 매각 목적과 금액을 확인하세요!"
+        interp = "💡 [시장해석] 건물·토지·설비를 팔아 현금을 확보하는 공시 · 매각 금액과 자금 사용처 확인"
     elif any(k in clean for k in ["유형자산취득", "유형자산양수", "신규시설투자"]):
         title = f"🏭 [설비·자산 투자] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 생산 능력 확대나 사업 확장을 위한 공장·토지·설비 신규 투자 결정"
-        interp = "💡 [시장해석] 회사가 앞으로 매출을 더 키우기 위해 공장·설비에 돈을 투자하는 공시예요. 수주 증가 기대감(+)이 크지만, 투자금이 너무 커서 빚이나 유상증자로 이어지지 않는지 자금 출처를 함께 보세요!"
+        interp = "💡 [시장해석] 공장·토지·설비에 신규 투자하는 공시 · 투자 규모와 자금 조달 방식 확인"
     elif any(k in clean for k in ["타법인주식및출자증권취득", "타법인주식취득"]):
         title = f"🤝 [타법인 지분 인수] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 다른 기업의 지분 인수(M&A·사업 시너지·전략적 투자) 결정"
-        interp = "💡 [시장해석] 다른 회사 주식을 사서 사업을 넓히거나 합작하는 공시예요. 본업과 시너지가 큰 알짜 회사 인수면 호재(+), 적자 회사에 무리하게 돈을 넣으면 부담(-)이니 인수 대상과 금액을 확인하세요!"
+        interp = "💡 [시장해석] 다른 기업 지분을 사들이는 공시 · 인수 대상 기업과 취득 금액·목적 확인"
     elif any(k in clean for k in ["타법인주식및출자증권처분", "타법인주식처분"]):
         title = f"💼 [타법인 지분 매각] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 보유 중이던 자회사·관계사 지분 매각을 통한 현금 회수 결정"
-        interp = "💡 [시장해석] 갖고 있던 다른 회사 지분을 팔아 현금을 확보하는 공시예요. 비핵심 자산을 정리해 재무가 탄탄해지면 긍정적(+), 알짜 자회사를 파는 경우면 향후 실적 감소를 체크해야 해요!"
+        interp = "💡 [시장해석] 보유 자회사·관계사 지분을 매각해 현금화하는 공시 · 처분 금액과 목적 확인"
 
     # 3. 합병 / 분할 / 최대주주 변경
     elif any(k in clean for k in ["합병결정", "회사합병", "분할결정", "물적분할", "인적분할"]):
         title = f"🏛️ [합병·분할 공시] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 기업 지배구조·사업부 재편(합병 또는 인적·물적 분할) 결정"
-        interp = "💡 [시장해석] 회사 몸집을 합치거나 쪼개는 대형 이벤트예요. 시너지가 큰 합병·인적분할은 호재(+)가 많지만, 알짜 사업만 떼어내는 물적분할은 기존 주주에게 악재(-)로 작용할 수 있어 분할 방식을 꼭 확인하세요!"
+        interp = "💡 [시장해석] 기업 합병 또는 사업부 분할 공시 · 분할 방식(인적/물적)과 일정 확인"
     elif "최대주주변경" in clean:
         title = f"👑 [최대주주 변경] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 회사의 주인(최대주주)이 바뀌는 지배구조 핵심 변동"
-        interp = "💡 [시장해석] 회사 주인이 바뀌는 대형 공시예요. 자금력 있는 대기업·우량 기업이 인수하면 신사업 기대감(+)으로 급등하기도 하지만, 잦은 주인 교체는 리스크(-)이니 새 최대주주의 정체와 자금력을 꼭 확인하세요!"
+        interp = "💡 [시장해석] 회사 최대주주(주인)가 바뀌는 공시 · 새 최대주주와 지분율·변경 사유 확인"
 
-    # 4. 기업설명회(IR)
+    # 4. 기업설명회(IR) / 주주총회
     elif any(k in clean for k in ["기업설명회", "IR", "코퍼릿데이"]):
         title = f"🎤 [기업설명회(IR) 개최] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 기관투자자·애널리스트 대상 실적 전망 및 신사업 설명회 일정 공지"
-        interp = "💡 [시장해석] 회사가 기관 큰손들을 불러 앞으로의 실적과 신사업을 직접 홍보하는 자리예요. 자신감 있는 IR 직후에는 증권사 리포트와 기관 매수세가 붙는 경우가 많아 개최 일정을 챙겨볼 만해요!"
-
-    # 5. 주주총회 (결과 or 소집)
+        interp = "💡 [시장해석] 기관·애널리스트 대상 실적·사업 설명회 공지 · 개최 일정과 주요 발표 주제 확인"
     elif "주주총회결과" in clean or "주총결과" in clean:
         title = f"🗳️ [주주총회 결과] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 이사 선임·재무제표 승인·정관 변경 등 주주총회 안건 최종 표결 결과"
-        interp = "💡 [시장해석] 주주들이 모여서 회사 중요 안건을 최종 통과시켰는지 알려주는 공시예요. 원안대로 통과되면 경영 안정(+), 핵심 안건이 부결되면 주주 반발이나 경영권 갈등 신호로 체크하세요!"
+        interp = "💡 [시장해석] 주주총회 안건 최종 표결 결과 공시 · 이사 선임·배당·정관 변경 가결 여부 확인"
     elif "주주총회" in clean or "주총" in clean:
         title = f"🗳️ [주주총회 소집] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 정기·임시 주주총회 개최 일정 및 상정 안건(신사업 추가·이사 선임 등) 예고"
-        interp = "💡 [시장해석] 회사 주요 결정(신사업 목적 추가, 배당, 이사 선임 등)을 투표하는 주주총회 예고예요. 원문 안건에 AI·바이오·원전 같은 신규 사업 목적이 추가됐는지 살펴보면 재미있는 힌트를 얻을 수 있어요!"
+        interp = "💡 [시장해석] 정기·임시 주주총회 일정 공지 · 상정 안건(신사업 추가·배당·이사 선임) 확인"
 
-    # 6. 의무보유 / 보호예수 / 락업
+    # 5. 의무보유(보호예수) / 전환사채(CB)·신주인수권(BW)
     elif any(k in clean for k in ["의무보유", "보호예수", "의무보호"]):
         title = f"🔒 [의무보유(보호예수) 안내] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 대주주·기관이 일정 기간 팔지 못하게 묶어둔 주식의 보호예수(락업) 변동"
-        interp = "💡 [시장해석] 묶여 있던 주식이 풀리면(보호예수 해제) 시장에 매도 물량이 한꺼번에 쏟아질 수 있어 단기 하락 주의(-) 구간이에요. 반대로 자발적 보호예수 연장은 안 팔겠다는 약속이라 호재(+)입니다!"
-
-    # 7. 전환사채(CB) / 신주인수권(BW) 리픽싱 또는 행사
+        interp = "💡 [시장해석] 매도 제한이 걸린 주식의 보호예수 변동 · 해제 일정과 전체 주식 대비 비율 확인"
     elif any(k in clean for k in ["전환가액의조정", "행사가액의조정", "리픽싱"]):
         title = f"🔄 [전환가액 조정(리픽싱)] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 주가 하락에 맞춰 전환사채(CB)·신주인수권의 주식 전환 가격을 낮추는 조정 공시"
-        interp = "💡 [시장해석] 주가가 떨어져서 채권자가 나중에 더 싼 가격에 더 많은 주식으로 바꿀 수 있게 된 공시예요. 앞으로 풀릴 주식 수가 늘어 기존 주주 가치가 희석(-)될 수 있으니 조정된 가격과 물량을 꼭 보세요!"
+        interp = "💡 [시장해석] 채권을 주식으로 바꾸는 가격을 조정한 공시 · 조정 후 전환가와 변경 주식수 확인"
     elif any(k in clean for k in ["전환청구권행사", "신주인수권행사"]):
         title = f"⚠️ [전환청구권 행사] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 채권자가 보유한 사채(CB/BW)를 실제 주식으로 바꿔 상장 예정인 공시"
-        interp = "💡 [시장해석] 빚(채권)이 새 주식으로 바뀌어 곧 시장에 상장된다는 뜻이에요. 전환가보다 현재 주가가 높으면 상장일 전후로 차익실현 매물(-)이 나올 수 있으니 상장 예정일과 주식 비율을 꼭 체크하세요!"
+        interp = "💡 [시장해석] 채권이 새 주식으로 전환돼 상장 예정인 공시 · 상장 예정일과 발행 주식 비율 확인"
     elif any(k in clean for k in ["전환사채", "신주인수권부사채", "교환사채"]):
         title = f"⚠️ [사채 발행 공시] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 향후 주식으로 바꿀 수 있는 채권(CB·BW·EB) 발행을 통한 자금 조달 결정"
-        interp = "💡 [시장해석] 회사가 나중에 주식으로 바꿀 수 있는 채권을 찍어 돈을 빌리는 공시예요. 신공장 투자 목적이면 중장기 기대감도 있지만, 빚 갚기(채무상환)·운영자금 목적이면 주식 희석 악재(-)로 많이 작용해요!"
+        interp = "💡 [시장해석] 주식으로 전환 가능한 채권(CB·BW) 발행 공시 · 조달 금액과 자금 사용 목적 확인"
 
-    # 8. 정기 보고서 / 잠정실적 / 손익구조 변동
+    # 6. 실적 / 정기보고서 / 배당 / 스톡옵션
     elif any(k in clean for k in ["사업보고서", "분기보고서", "반기보고서"]):
         rep_type = "사업보고서" if "사업보고서" in clean else "분기보고서" if "분기" in clean else "반기보고서"
         title = f"📊 [{rep_type} 제출] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = f"🔎 핵심 내용: 회사의 공식 매출·영업이익·부채비율이 담긴 정기 {rep_type} 제출 완료"
-        interp = "💡 [시장해석] 회사의 공식 성적표가 나왔어요! 작년 같은 기간보다 매출과 영업이익이 늘었는지, 적자 전환이나 부채 급증은 없는지 확인하는 기본 체크포인트입니다."
+        interp = f"💡 [시장해석] 공식 재무 성적표({rep_type}) 제출 · 매출·영업이익·부채비율 변화 확인"
     elif any(k in clean for k in ["영업(잠정)실적", "잠정실적", "매출액또는손익구조"]):
         title = f"📊 [경영 실적 발표] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 최근 분기 또는 연간 매출액·영업이익·순이익 실적 발표(또는 30% 이상 급변동)"
-        interp = "💡 [시장해석] 주가를 가장 강하게 움직이는 핵심 성적표예요! 영업이익이 작년보다 크게 늘거나 흑자 전환이면 강력한 호재(+), 시장 기대치를 밑돌거나 적자 전환이면 단기 급락(-)에 유의하세요!"
-
-    # 9. 배당 / 스톡옵션
+        interp = "💡 [시장해석] 최근 분기·연간 매출과 영업이익 실적 공시 · 전년 동기 대비 증감률 확인"
     elif "배당" in clean:
         title = f"💸 [배당 결정 발표] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 주주에게 현금 또는 주식으로 이익을 나눠주는 배당금 지급 결정"
-        interp = "💡 [시장해석] 회사가 번 돈을 주주에게 직접 나눠주는 대표적인 주주친화 호재(+)예요! 1주당 배당금, 시가배당률(은행 이자보다 높은지), 그리고 배당을 받기 위한 기준일(배당락일)을 꼭 확인하세요!"
+        interp = "💡 [시장해석] 주주 배당금 지급 결정 공시 · 주당 배당금·시가배당률·배당 기준일 확인"
     elif any(k in clean for k in ["주식매수선택권", "스톡옵션"]):
         title = f"🎁 [스톡옵션 공시] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 임직원 성과 보상용 주식매수선택권(스톡옵션) 부여 또는 행사 공시"
-        interp = "💡 [시장해석] 회사 인재들에게 정해진 가격에 주식을 살 권리(스톡옵션)를 주거나 행사하는 공시예요. 전체 주식 대비 1~2% 미만 소규모면 영향이 적지만, 대규모 행사는 단기 매물 부담(-)이 될 수 있어요!"
+        interp = "💡 [시장해석] 임직원 주식매수선택권 부여·행사 공시 · 행사 가격과 총 발행주식 대비 비중 확인"
 
-    # 10. 특허권 / R&D / 바이오 임상·허가
+    # 7. 특허 / 바이오 / 규제·법적 이슈 / 담보·보증·차입
     elif "특허" in clean:
         title = f"🔬 [특허권 취득] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 핵심 기술에 대한 국내외 공식 특허권 취득 발표"
-        interp = "💡 [시장해석] 남들이 따라 할 수 없는 독점 기술력을 인정받은 긍정적(+) 공시예요! 다만 특허 취득만으로 당장 매출이 찍히는 건 아니니, 실제 제품 상용화와 실적 연결 여부를 함께 체크하세요!"
+        interp = "💡 [시장해석] 기업 보유 기술의 공식 특허 취득 공시 · 적용 분야와 상용화 계획 확인"
     elif any(k in clean for k in ["임상", "품목허가", "IND"]):
         title = f"🧬 [바이오 파이프라인 공시] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 신약 임상시험 계획(IND) 승인·결과 발표 또는 식약처·FDA 품목허가 공시"
-        interp = "💡 [시장해석] 바이오 기업의 핵심 가치인 신약 개발 단계가 진전되거나 허가 여부가 나오는 빅이벤트예요! 임상 성공·허가 승인은 대형 호재(+), 중단·지연은 큰 변동성(-)이니 원문 결과를 정확히 확인하세요!"
-
-    # 11. 상장폐지 / 관리종목 / 거래정지 / 불성실
+        interp = "💡 [시장해석] 신약 임상 단계 또는 품목허가 관련 공시 · 원문에서 진행 단계와 결과 확인"
     elif any(k in clean for k in ["상장폐지", "관리종목", "거래정지", "불성실공시", "상장적격성"]):
         title = f"🚨 [투자 유의 공시] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 거래소 규제 조치(거래정지·관리종목·상장적격성 심사·불성실공시 지정 등)"
-        interp = "💡 [시장해석] ⚠️ 초보자 절대 주의 구간! 거래가 묶이거나 상장폐지 위험까지 커질 수 있는 최고 수위 경보(-)예요. 신규 매수는 피하고 보유 중이라면 원문 사유와 거래 재개 일정을 즉시 확인하세요!"
-
-    # 12. 소송 / 횡령 / 배임
+        interp = "💡 [시장해석] 거래소 규제 조치(거래정지·관리종목 등) 공시 · 원문에서 지정 사유와 일정 확인"
     elif any(k in clean for k in ["소송", "횡령", "배임", "고발"]):
         title = f"🚨 [법적 리스크 공시] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 법적 분쟁(소송 제기·판결) 또는 임직원 횡령·배임 혐의 발생 공시"
-        interp = "💡 [시장해석] 회사 신뢰도와 재무에 타격을 줄 수 있는 법적 리스크(-) 공시예요. 특히 횡령·배임이나 자기자본 대비 청구금액이 큰 소송은 거래정지·급락 위험이 크니 금액 규모를 반드시 확인하세요!"
-
-    # 13. 주식담보제공 (초특급 위험)
+        interp = "💡 [시장해석] 소송·법적 분쟁 또는 횡령·배임 관련 공시 · 원문에서 청구 금액과 자기자본 비율 확인"
     elif any(k in clean for k in ["주식담보제공", "주식담보", "담보제공계약"]):
         title = f"🚨 [주식담보제공 계약] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 최대주주·대주주가 보유 주식을 담보로 맡기고 자금을 빌린 계약 공시"
-        interp = "💡 [시장해석] 대주주가 자기 주식을 맡기고 돈을 빌렸다는 뜻이에요. 주가가 일정 가격 아래로 떨어지면 증권사가 주식을 강제로 팔아버리는 '반대매매' 폭탄(-)이 터질 수 있어 담보비율과 만기를 꼭 보세요!"
-
-    # 14. 채무보증 (빚보증)
+        interp = "💡 [시장해석] 대주주가 보유 주식을 담보로 맡긴 공시 · 원문에서 담보 비율과 계약 만기일 확인"
     elif any(k in clean for k in ["채무보증", "보증결정"]):
         title = f"⚠️ [채무보증 결정] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 계열사·자회사의 대출에 대해 회사가 대신 빚보증을 서주기로 한 결정"
-        interp = "💡 [시장해석] 자회사나 계열사가 돈을 빌릴 때 우리 회사가 빚보증을 서주는 공시예요. 자회사가 탄탄하면 일상적 지원이지만, 보증 금액이 자기자본 대비 너무 크거나 적자 계열사 지원이면 재무 부담(-)으로 체크하세요!"
-
-    # 15. 차입금 증가 (단기차입금)
+        interp = "💡 [시장해석] 자회사·계열사 대출에 빚보증을 서는 공시 · 보증 금액과 자기자본 대비 비율 확인"
     elif any(k in clean for k in ["차입금증가", "단기차입금", "차입금"]):
         title = f"⚠️ [단기차입금 증가] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 은행·금융기관으로부터 1년 내 갚아야 할 단기 대출금(차입금) 확대 결정"
-        interp = "💡 [시장해석] 회사가 은행에서 급하게 쓸 돈을 더 빌린다는 공시예요. 대규모 수주 물량을 만들기 위한 운전자금이면 긍정적일 수 있지만, 현금이 말라 빚으로 버티는 상황이면 악재(-)이니 차입 목적을 확인하세요!"
-
-    # 16. 증권신고서
+        interp = "💡 [시장해석] 1년 내 상환하는 단기 대출 확대 공시 · 차입 규모와 자금 사용 목적 확인"
     elif "증권신고서" in clean:
         title = f"📋 [증권신고서 제출] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 유상증자·합병·채권 발행 등 신주 발행의 세부 조건을 담은 공식 신고서 제출"
-        interp = "💡 [시장해석] 새로 발행되는 주식이나 채권의 정확한 가격·물량·일정이 담긴 설계도예요. 기존 주주 지분이 얼마나 쪼개지는지(희석률)와 조달 자금의 사용처를 원문에서 꼭 확인하세요!"
-
-    # 17. 주요 경영사항 / 종속회사 주요경영사항 / 기타 시장안내
+        interp = "💡 [시장해석] 신주·채권 발행 세부 조건을 담은 신고서 · 발행가액·물량·청약 일정 확인"
     elif any(k in clean for k in ["투자판단관련", "주요경영사항", "기타시장안내", "주요사항보고서"]):
         title = f"📋 [주요 경영사항] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = (
-            "🔎 핵심 내용: 자회사(종속회사)의 자산 변동·계약·사업 변경 등 연결 실적에 영향을 주는 경영 공시"
+        interp = (
+            "💡 [시장해석] 자회사(종속회사)의 주요 경영 변동 공시 · 원문에서 금액과 연결 실적 영향 확인"
             if "종속회사" in clean
-            else "🔎 핵심 내용: 상장사의 사업·자산·계약·경영 구조 변화 등 투자 판단에 참고할 공식 경영 공시"
+            else "💡 [시장해석] 사업·재무 관련 공식 주요 경영 공시 · 원문에서 핵심 금액과 변동 사유 확인"
         )
-        interp = "💡 [시장해석] 회사의 사업이나 재무에 의미 있는 변화가 생겨 거래소에 공식 알리는 공시예요. 원문에서 매출·현금이 늘어나는 호재(+)인지, 비용·손실 부담(-)인지 핵심 숫자만 빠르게 짚어보세요!"
-
-    # 18. 일반 기본 공시 폴백
     else:
         title = f"📢 [공시 속보] {market_tag} {corp}".strip()
-        fact = f"📌 {report_title}"
-        detail_hint = "🔎 핵심 내용: 금융감독원 전자공시시스템(DART)에 방금 접수된 공식 기업 공시"
-        interp = "💡 [시장해석] 기업이 법적 의무에 따라 공식 발표한 공시예요. 당장 급등·급락을 부르는 재료인지, 단순 행정·변경 신고인지 아래 [공시 원문 보기]에서 핵심 금액과 사유를 10초만 확인해 보세요!"
+        interp = "💡 [시장해석] 금융감독원 DART 공식 접수 공시 · 원문에서 주요 금액과 접수 사유 확인"
 
-    body_lines = [fact]
-    if detail_hint:
-        body_lines.append(detail_hint)
-    if price_line:
-        body_lines.append(price_line)
-    if dt_str:
-        body_lines.append(dt_str)
+    body_lines = [f"📌 {report_title}"]
+    if meta_line:
+        body_lines.append(meta_line)
     body_lines.append(interp)
-
     return title, "\n".join(body_lines)
 
 
@@ -667,9 +548,9 @@ async def check_and_notify_disclosures():
 
                     elif is_insider:
                         prefix_title = "🚨 [내부자 거래 포착]"
-                        fact_str = "회사 임원·주요주주의 주식 보유상황(매수/매도) 변동 보고서가 접수되었습니다.\n💡 [시장해석] 회사 내부 사정을 가장 잘 아는 임원·주요주주의 주식 변동 공시예요. 원문에서 '장내매수(+)'면 실적 자신감 호재, '장내매도(-)'면 차익실현 경계 신호로 구분해서 보세요!"
+                        fact_str = "임원·주요주주 소유주식 변동 보고서 접수\n💡 [시장해석] 임원·주요주주의 지분 변동 공시 · 원문에서 매수/매도 구분과 변동 수량 확인"
                         if flr_nm:
-                            fact_str = f"{flr_nm} (임원/주요주주) | 소유주식 변동 보고서 접수\n💡 [시장해석] 회사 내부 사정을 가장 잘 아는 임원·주요주주의 주식 변동 공시예요. 원문에서 '장내매수(+)'면 실적 자신감 호재, '장내매도(-)'면 차익실현 경계 신호로 구분해서 보세요!"
+                            fact_str = f"{flr_nm} (임원/주요주주) | 소유주식 변동 보고\n💡 [시장해석] 임원·주요주주의 지분 변동 공시 · 원문에서 매수/매도 구분과 변동 수량 확인"
                         
                         # ✅ [업그레이드] DART API + XML 폴백으로 상세 추출 (잔여 보유량 + 보유비율 + 거래금액)
                         corp_code = item.get("corp_code") or dart_api_client._load_corp_code(raw_code)
