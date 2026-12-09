@@ -2078,3 +2078,81 @@ async def ceo_risk_radar_scheduler_loop():
         except Exception as e:
             logger.error(f"[RiskRadar] Scheduler loop error: {e}")
         await asyncio.sleep(600)
+
+
+async def daily_hedge_fund_top3_scheduler_loop():
+    """
+    🏆 [매일 자동 갱신] 13인 AI 헤지펀드 엄선 TOP 3 추천 자동 발굴 스케줄러
+    평일 매일 08:40 KST (장전 시초가 대비) · 12:15 KST (점심장 수급 반영) 2회 자동 실행
+    + 서버 재시작 시 오늘 아직 1회도 갱신되지 않았다면 즉시 1회 자동 갱신!
+    """
+    import asyncio
+    from datetime import datetime
+    import pytz
+
+    kst_tz = pytz.timezone("Asia/Seoul")
+    state_file = os.path.join(os.path.dirname(__file__), "top3_scheduler_state.json")
+    logger.info("[TradingAgents TOP3] Daily Auto-Refresh Scheduler Active (08:40 & 12:15 KST).")
+    await asyncio.sleep(45)
+
+    def _load_top3_state():
+        if os.path.exists(state_file):
+            try:
+                with open(state_file, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return {}
+
+    def _save_top3_state(st):
+        try:
+            with open(state_file, "w", encoding="utf-8") as f:
+                json.dump(st, f, ensure_ascii=False)
+        except Exception:
+            pass
+
+    while True:
+        try:
+            now = datetime.now(kst_tz)
+            today_str = now.strftime("%Y-%m-%d")
+            # 평일(월~금) 기준 슬롯 결정
+            slot = None
+            if now.weekday() < 5:
+                if now.hour == 8 and now.minute >= 40:
+                    slot = f"{today_str}_0840"
+                elif now.hour == 12 and now.minute >= 15:
+                    slot = f"{today_str}_1215"
+                elif now.hour >= 9:
+                    # 오늘 한 번도 갱신 안 된 채 장중/오후에 서버가 켜진 경우 즉시 보충 갱신
+                    st_chk = _load_top3_state()
+                    if st_chk.get("last_date") != today_str:
+                        slot = f"{today_str}_catchup"
+
+            if slot:
+                st = _load_top3_state()
+                if st.get("last_slot") != slot:
+                    logger.info(f"[TradingAgents TOP3] Triggering scheduled daily refresh ({slot})...")
+                    try:
+                        from trading_agents_service import scan_hedge_fund_top3_recommendations
+                        res = await asyncio.to_thread(
+                            scan_hedge_fund_top3_recommendations,
+                            100000,
+                            None,
+                            True,
+                        )
+                        if res and res.get("items"):
+                            st["last_slot"] = slot
+                            st["last_date"] = today_str
+                            st["updated_at"] = now.strftime("%Y-%m-%d %H:%M:%S")
+                            _save_top3_state(st)
+                            logger.info(
+                                f"[TradingAgents TOP3] Daily refresh completed ({slot}): "
+                                f"{[x.get('name') for x in res.get('items', [])]}"
+                            )
+                    except Exception as e:
+                        logger.error(f"[TradingAgents TOP3] Daily refresh error: {e}")
+
+            await asyncio.sleep(60)
+        except Exception as e:
+            logger.error(f"[TradingAgents TOP3] Scheduler loop error: {e}")
+            await asyncio.sleep(60)

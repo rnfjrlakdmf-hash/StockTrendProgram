@@ -2392,6 +2392,10 @@ export default function TradingAgentsFloorWidget({
                             fromCache: true,
                         });
                         setTop3Error('');
+                        // 어제 이전 날짜 캐시라면 기존 카드를 먼저 보여주되 백그라운드에서 오늘 날짜 새 TOP 3 자동 발굴!
+                        if (json.is_stale_day) {
+                            scanTop3(true);
+                        }
                         return;
                     }
                     // 서버가 정상 응답했는데 캐시가 아예 비어 있을 때만 1회 스캔
@@ -3954,8 +3958,8 @@ export default function TradingAgentsFloorWidget({
                         </span>
                         <span className="text-[11px] font-bold text-zinc-300">
                             {top3Meta.scannedCount
-                                ? `집무실·사령부·관심종목 ${top3Meta.scannedCount}개 후보 중 실시간 엄선`
-                                : '집무실·사령부·관심종목 후보에서 13인 AI가 최상위 3종목을 자동 선별합니다'}
+                                ? `매일 08:40·12:15 자동 갱신 · 오늘 급등 테마·집무실·사령부·관심종목 ${top3Meta.scannedCount}개 후보 중 엄선`
+                                : '매일 08:40·12:15 자동 갱신 · 오늘 급등 테마·집무실·사령부 후보에서 13인 AI가 최상위 3종목을 선별합니다'}
                         </span>
                         {top3Meta.generatedAt && (
                             <span className="text-[10.5px] font-mono text-zinc-400">

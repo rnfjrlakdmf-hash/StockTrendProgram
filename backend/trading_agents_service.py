@@ -1966,10 +1966,25 @@ def get_cached_top3_recommendations() -> Dict[str, Any]:
     """[0.005초 초고속] 메모리/디스크에 저장된 최신 13인 헤지펀드 엄선 TOP 3 추천을 즉시 반환합니다."""
     global _TOP3_MEM_CACHE, _TOP3_MEM_TS
     now_ts = time.time()
+    today_kst = datetime.now(KST).strftime("%Y-%m-%d")
+
+    def _is_same_day(obj: Dict[str, Any]) -> bool:
+        g_date = str(obj.get("generated_date") or "").strip()
+        if g_date:
+            return g_date == today_kst
+        g_at = str(obj.get("generated_at") or "").strip()
+        if len(g_at) >= 10 and g_at[:10] == today_kst:
+            return True
+        if len(g_at) >= 5 and g_at[:5] == today_kst[5:]:
+            return True
+        return False
+
     if _TOP3_MEM_CACHE and _TOP3_MEM_CACHE.get("items"):
-        stale = (now_ts - _TOP3_MEM_TS) > _TOP3_TTL_SEC
+        is_today = _is_same_day(_TOP3_MEM_CACHE)
+        stale = (not is_today) or ((now_ts - _TOP3_MEM_TS) > _TOP3_TTL_SEC)
         out = dict(_TOP3_MEM_CACHE)
         out["stale"] = stale
+        out["is_stale_day"] = not is_today
         return out
 
     try:
@@ -1980,8 +1995,10 @@ def get_cached_top3_recommendations() -> Dict[str, Any]:
                     saved_ts = float(saved.get("generated_ts") or 0.0)
                     _TOP3_MEM_CACHE = saved
                     _TOP3_MEM_TS = saved_ts
+                    is_today = _is_same_day(saved)
                     out = dict(saved)
-                    out["stale"] = (now_ts - saved_ts) > _TOP3_TTL_SEC
+                    out["stale"] = (not is_today) or ((now_ts - saved_ts) > _TOP3_TTL_SEC)
+                    out["is_stale_day"] = not is_today
                     return out
     except Exception:
         pass
@@ -1991,8 +2008,10 @@ def get_cached_top3_recommendations() -> Dict[str, Any]:
         "items": [],
         "scanned_count": 0,
         "generated_at": "",
+        "generated_date": "",
         "needs_scan": True,
         "stale": True,
+        "is_stale_day": True,
     }
 
 
@@ -2033,6 +2052,36 @@ def scan_hedge_fund_top3_recommendations(
         target_fmt = f"{disp} ({sym})" if disp and disp.upper() != sym.upper() else sym
         raw_pool.append((target_fmt, src_tag, "US" if is_us else "KR"))
 
+    # 전일 TOP 3 종목 파악 (매일 똑같은 3종목 반복 방지를 위해 전일 선정 종목에 소폭 신선도 감점)
+    today_kst = datetime.now(KST).strftime("%Y-%m-%d")
+    prev_day_syms = set()
+    try:
+        prev_cache = get_cached_top3_recommendations()
+        if prev_cache.get("is_stale_day") and prev_cache.get("items"):
+            for it in prev_cache.get("items", []):
+                ps = str(it.get("symbol") or "").split(".")[0].upper()
+                if ps:
+                    prev_day_syms.add(ps)
+    except Exception:
+        pass
+
+    # (A-0) 🔥 오늘 실시간 네이버 금융 급등 테마 1~3위 대장주 자동 수혈 (매일 새로운 주도주 반영!)
+    try:
+        from korea_data import get_top_trending_themes
+        hot_themes = get_top_trending_themes(limit=3) or []
+        for th in hot_themes:
+            th_name = str(th.get("name") or "급등테마").strip()
+            for lead in (th.get("lead_stocks") or [])[:2]:
+                l_sym = str(lead.get("symbol") or lead.get("code") or "").strip()
+                l_name = str(lead.get("name") or "").strip()
+                if l_sym or l_name:
+                    _add_candidate(
+                        f"{l_name} ({l_sym})" if l_name and l_sym else (l_name or l_sym),
+                        f"🔥 오늘 급등({th_name[:8]})",
+                    )
+    except Exception as e:
+        print(f"[TradingAgents TOP3] hot theme pool note: {e}")
+
     # (A) 대표이사 집무실 오늘 상정 종목 스냅샷
     try:
         ceo_prop_path = os.path.join(BASE_DIR, "data", "ceo_proposals_latest.json")
@@ -2064,19 +2113,31 @@ def scan_hedge_fund_top3_recommendations(
         if w and str(w).strip():
             _add_candidate(str(w).strip(), "⭐ 내 관심종목")
 
-    # (D) 최소 후보 보장용 기본 대표 주도주
-    for fb in ["클래시스 (214150)", "두산에너빌리티 (034020)", "실리콘투 (257720)", "삼성중공업 (010140)", "엔비디아 (NVDA)", "브로드컴 (AVGO)"]:
+    # (D) 최소 후보 보장용 일자별 로테이션 대표 주도주 (매일 미국/국내 주도주 순환)
+    day_seed = datetime.now(KST).timetuple().tm_yday
+    kr_fallback = [
+        "클래시스 (214150)", "두산에너빌리티 (034020)", "삼성중공업 (010140)",
+        "HD현대일렉트릭 (267260)", "한화에어로스페이스 (012450)", "실리콘투 (257720)",
+        "알테오젠 (196170)", "SK하이닉스 (000660)",
+    ]
+    us_fallback = [
+        "엔비디아 (NVDA)", "브로드컴 (AVGO)", "마이크로소프트 (MSFT)",
+        "팔란티어 (PLTR)", "아마존 (AMZN)", "테슬라 (TSLA)", "메타 (META)", "애플 (AAPL)",
+    ]
+    kr_rot = kr_fallback[day_seed % len(kr_fallback):] + kr_fallback[:day_seed % len(kr_fallback)]
+    us_rot = us_fallback[day_seed % len(us_fallback):] + us_fallback[:day_seed % len(us_fallback)]
+    for fb in kr_rot[:4] + us_rot[:3]:
         _add_candidate(fb, "🔥 시장 주도주")
 
-    # 한국 4개 + 미국 2개 균형으로 총 6개 선별
-    kr_cands = [x for x in raw_pool if x[2] == "KR"][:4]
+    # 한국 6개 + 미국 2개 균형으로 총 8개 선별
+    kr_cands = [x for x in raw_pool if x[2] == "KR"][:6]
     us_cands = [x for x in raw_pool if x[2] == "US"][:2]
-    selected_pool = (kr_cands + us_cands)[:6]
-    if len(selected_pool) < 6:
+    selected_pool = (kr_cands + us_cands)[:8]
+    if len(selected_pool) < 8:
         for item in raw_pool:
             if item not in selected_pool:
                 selected_pool.append(item)
-            if len(selected_pool) >= 6:
+            if len(selected_pool) >= 8:
                 break
 
     # 2) [1단계 · 0원 병렬 퀀트/차트/뉴스 스캔] 6개 후보를 2~3초 만에 채점
@@ -2107,6 +2168,8 @@ def scan_hedge_fund_top3_recommendations(
             news_an = next((a for a in base.get("analysts", []) if a.get("id") == "news_analyst"), None)
             if news_an and int(news_an.get("score") or 0) >= 65:
                 bonus += 3
+            if sym.upper() in prev_day_syms:
+                bonus -= 6
             return {
                 "target_str": target_str,
                 "source_tag": src_tag,
@@ -2210,11 +2273,13 @@ def scan_hedge_fund_top3_recommendations(
     payload = {
         "status": "success",
         "generated_at": now_kst.strftime("%Y-%m-%d %H:%M:%S"),
+        "generated_date": now_kst.strftime("%Y-%m-%d"),
         "generated_ts": now_ts,
         "elapsed_sec": round(time.time() - t0, 2),
         "scanned_count": len(selected_pool),
         "from_cache": False,
         "stale": False,
+        "is_stale_day": False,
         "items": final_items[:3],
     }
 
