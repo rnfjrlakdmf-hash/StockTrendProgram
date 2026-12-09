@@ -1013,6 +1013,39 @@ async def api_admin_hedge_fund_watchlist_pnl(
     return await loop.run_in_executor(_HF_EXECUTOR, compute_watchlist_live_pnl, items)
 
 
+@app.post("/api/system/admin/auto-trader/hedge-fund/health-check")
+async def api_admin_hedge_fund_health_check(
+    payload: dict = Body(default={}),
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    """[🩺 1클릭 보유·관심종목 전체 신호등 건강검진] 손익·50일선·골든/데드크로스·RSI·손절 여유·DART 공시 일괄 진단"""
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from trading_agents_service import scan_watchlist_health_check
+    items = payload.get("items") or []
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_HF_EXECUTOR, scan_watchlist_health_check, items)
+
+
+@app.get("/api/system/admin/auto-trader/hedge-fund/scorecard")
+async def api_admin_hedge_fund_scorecard(
+    limit: int = 20,
+    x_admin_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_ceo_email: Optional[str] = Header(None),
+):
+    """[🎯 13인 AI 과거 심사 적중률 성적표 자동 채점] 심사 당시 가격 vs 현재가 수익률·목표/손절 도달·애널리스트별 승률"""
+    ceo_ok = str(x_ceo_email or "").strip().lower() in ("rnfjr@gmail.com", "rnfjrlakdmf@gmail.com")
+    if not ceo_ok and not _verify_admin_key(x_admin_key, authorization):
+        raise HTTPException(status_code=403, detail="Admin access only")
+    from trading_agents_service import evaluate_hedge_fund_scorecard
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_HF_EXECUTOR, evaluate_hedge_fund_scorecard, max(5, min(limit, 30)))
+
+
 @app.get("/api/system/admin/auto-trader/hedge-fund/history")
 async def api_admin_hedge_fund_history(
     x_admin_key: Optional[str] = Header(None),

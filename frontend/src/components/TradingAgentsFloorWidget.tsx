@@ -267,6 +267,206 @@ interface Top3PickItem {
     full_result: HedgeFundResult;
 }
 
+interface HealthCheckCrossEvent {
+    type: 'golden' | 'dead';
+    badge: string;
+    date: string;
+    days_ago: number;
+}
+
+interface HealthCheckItem {
+    symbol: string;
+    raw_symbol: string;
+    name: string;
+    is_us: boolean;
+    market_session?: string;
+    current_price: number;
+    current_price_str: string;
+    change_pct: number;
+    has_position: boolean;
+    avg_price: number;
+    avg_price_str: string;
+    quantity: number;
+    pnl_pct: number | null;
+    pnl_krw: number | null;
+    cost_basis_krw: number;
+    ma20: number;
+    ma50: number;
+    ma50_str: string;
+    ma50_gap_pct: number | null;
+    ma50_tag: string;
+    ma50_tone: 'bull' | 'bear' | 'neutral' | string;
+    cross_event?: HealthCheckCrossEvent | null;
+    rsi14: number;
+    rsi_label: string;
+    rsi_tone: 'danger' | 'bull' | 'neutral' | string;
+    vol_ratio: number;
+    stop_loss_price: number;
+    stop_loss_str: string;
+    stop_buffer_pct: number | null;
+    recent_dart_count: number;
+    latest_dart_title?: string | null;
+    latest_dart_date?: string | null;
+    latest_dart_tone?: string | null;
+    traffic_light: 'red' | 'yellow' | 'green';
+    light_badge: string;
+    reasons: string[];
+    action_guide: string;
+}
+
+interface HealthCheckSummary {
+    total: number;
+    holding: number;
+    green: number;
+    yellow: number;
+    red: number;
+    total_pnl_krw: number;
+    total_pnl_pct: number;
+    overall_diagnosis: string;
+}
+
+interface HealthCheckResponse {
+    status: string;
+    checked_at?: string;
+    elapsed_sec?: number;
+    items: HealthCheckItem[];
+    summary: HealthCheckSummary;
+}
+
+interface ScorecardItem {
+    id?: string;
+    symbol: string;
+    name: string;
+    is_us: boolean;
+    analyzed_at: string;
+    action: string;
+    confidence: number;
+    review_price: number;
+    review_price_str: string;
+    live_price: number;
+    live_price_str: string;
+    live_day_chg: number;
+    actual_return_pct: number;
+    target_1_str: string;
+    target_str: string;
+    stop_loss_str: string;
+    outcome_status: 'hit' | 'miss' | 'neutral' | string;
+    outcome_badge: string;
+    easy_note: string;
+}
+
+interface ScorecardAnalystStat {
+    label: string;
+    icon: string;
+    hits: number;
+    total: number;
+    hit_rate_pct: number | null;
+}
+
+interface ScorecardSummary {
+    total_graded: number;
+    buy_count: number;
+    buy_win_count: number;
+    buy_win_rate_pct: number;
+    buy_avg_return_pct: number;
+    hold_count: number;
+    hold_defense_count: number;
+    hold_defense_rate_pct: number;
+    overall_hit_rate_pct: number;
+    best_pick?: { name: string; return_pct: number; action: string } | null;
+    worst_pick?: { name: string; return_pct: number; action: string } | null;
+    easy_verdict: string;
+}
+
+interface ScorecardResponse {
+    status: string;
+    checked_at?: string;
+    elapsed_sec?: number;
+    items: ScorecardItem[];
+    analyst_leaderboard: ScorecardAnalystStat[];
+    summary: ScorecardSummary;
+}
+
+function detectRecentCrossFromBars(bars?: ChartBar[]): { type: 'golden' | 'dead'; badge: string; date: string } | null {
+    if (!bars || bars.length < 3) return null;
+    const tail = bars.slice(-16);
+    for (let i = tail.length - 1; i >= 1; i--) {
+        const prev = tail[i - 1];
+        const curr = tail[i];
+        const p20 = Number(prev?.ma20 || 0);
+        const p50 = Number(prev?.ma50 || prev?.ma60 || 0);
+        const c20 = Number(curr?.ma20 || 0);
+        const c50 = Number(curr?.ma50 || curr?.ma60 || 0);
+        if (p20 > 0 && p50 > 0 && c20 > 0 && c50 > 0) {
+            if (p20 <= p50 && c20 > c50) {
+                return { type: 'golden', badge: '✨ 골든크로스 (상승 전환)', date: curr.date || '' };
+            }
+            if (p20 >= p50 && c20 < c50) {
+                return { type: 'dead', badge: '⚠️ 데드크로스 (하락 전환)', date: curr.date || '' };
+            }
+        }
+    }
+    return null;
+}
+
+function getComparisonMetrics(item: HedgeFundResult) {
+    const analysts = item.analysts || [];
+    const bullAnalysts = analysts.filter((a) => a.stance === 'BULL').length;
+    const bearAnalysts = analysts.filter((a) => a.stance === 'BEAR').length;
+    const avgAnalystScore = analysts.length > 0
+        ? Math.round(analysts.reduce((acc, a) => acc + Number(a.score || 50), 0) / analysts.length)
+        : 50;
+
+    const risks = item.risk_committee || [];
+    const approveRisks = risks.filter((r) => r.vote === 'APPROVE').length;
+    const rejectRisks = risks.filter((r) => r.vote === 'REJECT').length;
+
+    const price = Number(item.tech?.price || item.trade_plan?.current_price || 0);
+    const ma50 = Number(item.tech?.ma50 || item.tech?.ma60 || 0);
+    const ma50Gap = price > 0 && ma50 > 0 ? Number((((price - ma50) / ma50) * 100).toFixed(2)) : null;
+    const cross = detectRecentCrossFromBars(item.chart_bars);
+    const tpFinal = Number(item.trade_plan?.tp_final_pct || 0);
+    const tp1 = Number(item.trade_plan?.tp1_pct || 0);
+    const rr = Number(item.trade_plan?.risk_reward_ratio || 0);
+    const conf = Number(item.pm?.confidence || 0);
+    const rsi = Number(item.tech?.rsi14 || 50);
+    const volRatio = Number(item.tech?.vol_ratio || 1);
+
+    // 13인 기준 찬성 환산 점수 (직관적 비교용)
+    const pmBoost = item.pm?.decision === 'BUY' ? 1 : item.pm?.decision === 'SELL' ? -1 : 0;
+    const debateBoost = item.debate?.manager?.winner === 'BULL' ? 1 : item.debate?.manager?.winner === 'BEAR' ? -1 : 0;
+    const agreeRate = Math.max(
+        5,
+        Math.min(
+            98,
+            Math.round(((bullAnalysts * 1.4 + approveRisks * 1.3 + (pmBoost > 0 ? 2 : 0) + (debateBoost > 0 ? 1 : 0)) / 12.5) * 100)
+        )
+    );
+
+    const rsiEasy =
+        rsi >= 72 ? '🔥 과열 주의' : rsi >= 60 ? '⚡ 강세 탄력' : rsi <= 30 ? '❄️ 과매도 반등권' : '✅ 적정 안정권';
+
+    return {
+        bullAnalysts,
+        bearAnalysts,
+        avgAnalystScore,
+        approveRisks,
+        rejectRisks,
+        agreeRate,
+        price,
+        ma50,
+        ma50Gap,
+        cross,
+        tp1,
+        tpFinal,
+        rr,
+        conf,
+        rsi,
+        rsiEasy,
+        volRatio,
+    };
+}
+
 interface TradingAgentsFloorWidgetProps {
     adminHeaders: Record<string, string>;
     userId?: string;
@@ -1209,6 +1409,136 @@ export default function TradingAgentsFloorWidget({
     const [autoReanalyzeCount, setAutoReanalyzeCount] = useState<number>(0);
     const [smartPassCount, setSmartPassCount] = useState<number>(0);
     const [liveActivityLogs, setLiveActivityLogs] = useState<OfficeConsoleLog[]>([]);
+
+    // 🛠️ 실전 관제 3대 도구함 (신호등 건강검진 · 1:1 정면 대결 · 13인 적중률 성적표)
+    const [activeToolTab, setActiveToolTab] = useState<null | 'health' | 'compare' | 'scorecard'>(null);
+    const [healthLoading, setHealthLoading] = useState<boolean>(false);
+    const [healthData, setHealthData] = useState<HealthCheckResponse | null>(null);
+    const [healthError, setHealthError] = useState<string>('');
+    const [compareSymA, setCompareSymA] = useState<string>('');
+    const [compareSymB, setCompareSymB] = useState<string>('');
+    const [scorecardLoading, setScorecardLoading] = useState<boolean>(false);
+    const [scorecardData, setScorecardData] = useState<ScorecardResponse | null>(null);
+    const [scorecardError, setScorecardError] = useState<string>('');
+
+    // 히스토리 + 현재 결과에서 종목별 최신 1건씩 중복 제거 목록 (1:1 비교용)
+    const uniqueHistoryItems = useMemo(() => {
+        const map = new Map<string, HedgeFundResult>();
+        if (result?.symbol) {
+            map.set(result.symbol, result);
+        }
+        for (const h of historyList) {
+            if (h?.symbol && !map.has(h.symbol)) {
+                map.set(h.symbol, h);
+            }
+        }
+        return Array.from(map.values());
+    }, [historyList, result]);
+
+    // 1:1 비교 패널 열릴 때 기본 2종목 자동 선택
+    useEffect(() => {
+        if (activeToolTab === 'compare' && uniqueHistoryItems.length >= 2) {
+            if (!compareSymA || !uniqueHistoryItems.some((x) => x.symbol === compareSymA)) {
+                setCompareSymA(uniqueHistoryItems[0].symbol);
+            }
+            if (!compareSymB || !uniqueHistoryItems.some((x) => x.symbol === compareSymB) || compareSymB === compareSymA) {
+                const second = uniqueHistoryItems.find((x) => x.symbol !== (compareSymA || uniqueHistoryItems[0].symbol));
+                if (second) setCompareSymB(second.symbol);
+            }
+        }
+    }, [activeToolTab, uniqueHistoryItems, compareSymA, compareSymB]);
+
+    // 🩺 보유·관심종목 전체 1클릭 신호등 건강검진 실행
+    const runHealthCheck = useCallback(async () => {
+        setHealthLoading(true);
+        setHealthError('');
+        try {
+            const merged: { symbol: string; raw_symbol: string; name: string; avg_price: number; quantity: number }[] = [];
+            const seen = new Set<string>();
+            for (const w of watchlistChipsRef.current) {
+                const key = (w.symbol || w.rawSymbol || '').toUpperCase();
+                if (!key || seen.has(key)) continue;
+                seen.add(key);
+                merged.push({
+                    symbol: w.symbol,
+                    raw_symbol: w.rawSymbol || w.symbol,
+                    name: w.name,
+                    avg_price: Number(w.avgPrice || 0),
+                    quantity: Number(w.quantity || 0),
+                });
+            }
+            for (const c of quickCandidates) {
+                const key = (c.symbol || '').toUpperCase();
+                if (!key || seen.has(key)) continue;
+                seen.add(key);
+                merged.push({
+                    symbol: c.symbol,
+                    raw_symbol: c.symbol,
+                    name: c.name,
+                    avg_price: Number(c.avgPrice || 0),
+                    quantity: Number(c.quantity || 0),
+                });
+            }
+            if (merged.length === 0) {
+                setHealthError('점검할 보유·관심종목이 아직 없습니다. 관심종목을 추가하거나 상단에서 종목을 먼저 검색해 보세요.');
+                setHealthLoading(false);
+                return;
+            }
+            const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/health-check`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...adminHeaders },
+                body: JSON.stringify({ items: merged.slice(0, 20) }),
+                cache: 'no-store',
+            });
+            const json = await res.json();
+            if (res.ok && json?.status === 'success') {
+                setHealthData(json as HealthCheckResponse);
+            } else {
+                setHealthError(json?.message || json?.detail || '건강검진 데이터를 불러오지 못했습니다.');
+            }
+        } catch (err: any) {
+            setHealthError(err?.message || '건강검진 요청 중 네트워크 오류가 발생했습니다.');
+        } finally {
+            setHealthLoading(false);
+        }
+    }, [adminHeaders, quickCandidates]);
+
+    // 🎯 13인 AI 과거 심사 적중률 성적표 조회
+    const runScorecard = useCallback(async () => {
+        setScorecardLoading(true);
+        setScorecardError('');
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/scorecard?limit=20`, {
+                headers: adminHeaders,
+                cache: 'no-store',
+            });
+            const json = await res.json();
+            if (res.ok && json?.status === 'success') {
+                setScorecardData(json as ScorecardResponse);
+            } else {
+                setScorecardError(json?.message || json?.detail || '성적표 데이터를 불러오지 못했습니다.');
+            }
+        } catch (err: any) {
+            setScorecardError(err?.message || '성적표 조회 중 네트워크 오류가 발생했습니다.');
+        } finally {
+            setScorecardLoading(false);
+        }
+    }, [adminHeaders]);
+
+    const toggleToolTab = useCallback(
+        (tab: 'health' | 'compare' | 'scorecard') => {
+            setActiveToolTab((prev) => {
+                const next = prev === tab ? null : tab;
+                if (next === 'health' && !healthData && !healthLoading) {
+                    setTimeout(() => runHealthCheck(), 0);
+                } else if (next === 'scorecard' && !scorecardData && !scorecardLoading) {
+                    setTimeout(() => runScorecard(), 0);
+                }
+                return next;
+            });
+        },
+        [healthData, healthLoading, runHealthCheck, scorecardData, scorecardLoading, runScorecard]
+    );
 
     const resultRef = useRef<HedgeFundResult | null>(null);
     const loadingRef = useRef<boolean>(false);
@@ -2409,6 +2739,836 @@ export default function TradingAgentsFloorWidget({
                     ⚠️ {errorMsg}
                 </div>
             )}
+
+            {/* 🛠️ 실전 관제 3대 도구함: 🩺 신호등 건강검진 · ⚖️ 1:1 정면 대결 · 🎯 13인 적중률 성적표 */}
+            <div className="rounded-2xl bg-gradient-to-r from-slate-900/95 via-indigo-950/35 to-slate-900/95 border border-indigo-400/30 p-3 sm:p-3.5 space-y-3 shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-black text-indigo-300 uppercase tracking-wider">⚡ 대표님 실전 관제 3대 도구</span>
+                        <span className="text-[10.5px] text-zinc-400 hidden sm:inline">원하는 버튼을 누르면 아래에 펼쳐집니다</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => toggleToolTab('health')}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                activeToolTab === 'health'
+                                    ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow-md shadow-emerald-500/20'
+                                    : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-400/40'
+                            }`}
+                        >
+                            <span>🩺 보유·관심 신호등 건강검진</span>
+                            {healthData?.summary && (
+                                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                                    activeToolTab === 'health' ? 'bg-slate-950/20 text-slate-950' : 'bg-black/40 text-white'
+                                }`}>
+                                    🔴{healthData.summary.red} 🟡{healthData.summary.yellow} 🟢{healthData.summary.green}
+                                </span>
+                            )}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => toggleToolTab('compare')}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                activeToolTab === 'compare'
+                                    ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow-md shadow-cyan-400/20'
+                                    : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border-cyan-400/40'
+                            }`}
+                        >
+                            <span>⚖️ 두 종목 1:1 정면 대결</span>
+                            <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                                activeToolTab === 'compare' ? 'bg-slate-950/20 text-slate-950' : 'bg-black/40 text-cyan-200'
+                            }`}>
+                                {uniqueHistoryItems.length}종목
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => toggleToolTab('scorecard')}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                activeToolTab === 'scorecard'
+                                    ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-md shadow-amber-400/20'
+                                    : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-400/40'
+                            }`}
+                        >
+                            <span>🎯 13인 적중률 성적표</span>
+                            {scorecardData?.summary && (
+                                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                                    activeToolTab === 'scorecard' ? 'bg-slate-950/20 text-slate-950' : 'bg-black/40 text-amber-200'
+                                }`}>
+                                    {scorecardData.summary.overall_hit_rate_pct}%
+                                </span>
+                            )}
+                        </button>
+                    </div>
+                </div>
+
+                {/* ===================================================================== */}
+                {/* PANEL 1: 🩺 내 보유·관심종목 전체 1클릭 신호등 건강검진                 */}
+                {/* ===================================================================== */}
+                {activeToolTab === 'health' && (
+                    <div className="rounded-2xl bg-slate-950/90 border border-emerald-400/35 p-3.5 sm:p-4 space-y-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h4 className="text-sm font-black text-emerald-300 flex items-center gap-1.5">
+                                    <span>🩺 보유·관심종목 전체 1클릭 신호등 건강검진</span>
+                                    {healthData?.checked_at && (
+                                        <span className="text-[10.5px] font-mono font-semibold text-zinc-400">
+                                            ({healthData.checked_at} · {healthData.elapsed_sec}초 완료)
+                                        </span>
+                                    )}
+                                </h4>
+                                <p className="text-[11px] text-zinc-400 mt-0.5">
+                                    손익 · 50일 큰손선 이탈 · 골든/데드크로스 · RSI 과열/침체 · 손절 여유(%) · 최근 7일 DART 공시를 한 번에 진단합니다.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                disabled={healthLoading}
+                                onClick={runHealthCheck}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            >
+                                <RefreshCw className={`w-3.5 h-3.5 ${healthLoading ? 'animate-spin' : ''}`} />
+                                <span>{healthLoading ? '전체 검진 중...' : '전체 다시 검진'}</span>
+                            </button>
+                        </div>
+
+                        {healthError && (
+                            <div className="rounded-xl bg-rose-950/50 border border-rose-500/40 px-3 py-2 text-xs text-rose-200 font-bold">
+                                ⚠️ {healthError}
+                            </div>
+                        )}
+
+                        {healthLoading && !healthData && (
+                            <div className="py-8 flex flex-col items-center justify-center gap-2 text-emerald-300">
+                                <Loader2 className="w-6 h-6 animate-spin" />
+                                <p className="text-xs font-bold">보유·관심종목의 실시간 시세, 50일선, 골든/데드크로스, DART 공시를 병렬 진단 중입니다...</p>
+                            </div>
+                        )}
+
+                        {healthData && (
+                            <div className="space-y-3">
+                                {/* 상단 종합 KPI 요약 + 1줄 진단 */}
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                    <div className="rounded-xl bg-rose-950/35 border border-rose-500/35 px-3 py-2">
+                                        <div className="text-[10px] font-bold text-rose-300">🔴 위험 · 손절 임박</div>
+                                        <div className="text-lg font-black text-rose-200 font-mono">{healthData.summary.red}종목</div>
+                                        <div className="text-[10px] text-zinc-400">손절선 근접·이탈 / 데드크로스</div>
+                                    </div>
+                                    <div className="rounded-xl bg-amber-950/35 border border-amber-500/35 px-3 py-2">
+                                        <div className="text-[10px] font-bold text-amber-300">🟡 주의 · 점검 필요</div>
+                                        <div className="text-lg font-black text-amber-200 font-mono">{healthData.summary.yellow}종목</div>
+                                        <div className="text-[10px] text-zinc-400">50일선 아래 / 단기 과열·공시</div>
+                                    </div>
+                                    <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/35 px-3 py-2">
+                                        <div className="text-[10px] font-bold text-emerald-300">🟢 안전 · 추세 양호</div>
+                                        <div className="text-lg font-black text-emerald-200 font-mono">{healthData.summary.green}종목</div>
+                                        <div className="text-[10px] text-zinc-400">50일 큰손선 위 안정 흐름</div>
+                                    </div>
+                                    <div className="rounded-xl bg-slate-900/80 border border-white/15 px-3 py-2">
+                                        <div className="text-[10px] font-bold text-zinc-300">💼 보유종목 합산 손익</div>
+                                        <div className={`text-lg font-black font-mono ${
+                                            healthData.summary.total_pnl_krw >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                                        }`}>
+                                            {healthData.summary.holding > 0
+                                                ? `${healthData.summary.total_pnl_pct >= 0 ? '+' : ''}${healthData.summary.total_pnl_pct}%`
+                                                : `${healthData.summary.total}종목`}
+                                        </div>
+                                        <div className="text-[10px] text-zinc-400 font-mono">
+                                            {healthData.summary.holding > 0
+                                                ? `${healthData.summary.total_pnl_krw >= 0 ? '+' : ''}${healthData.summary.total_pnl_krw.toLocaleString()}원 (${healthData.summary.holding}종목 보유)`
+                                                : '관심종목 기준 점검'}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="rounded-xl bg-indigo-950/40 border border-indigo-400/30 px-3.5 py-2.5 text-xs font-bold text-indigo-100">
+                                    💡 종합 진단: {healthData.summary.overall_diagnosis}
+                                </div>
+
+                                {/* 종목별 신호등 정밀 카드 리스트 */}
+                                <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                                    {healthData.items.map((item) => {
+                                        const cardTone =
+                                            item.traffic_light === 'red'
+                                                ? 'border-rose-500/45 bg-rose-950/15'
+                                                : item.traffic_light === 'yellow'
+                                                ? 'border-amber-500/40 bg-amber-950/15'
+                                                : 'border-emerald-500/35 bg-emerald-950/10';
+                                        const badgeTone =
+                                            item.traffic_light === 'red'
+                                                ? 'bg-rose-500/25 border-rose-400/50 text-rose-200'
+                                                : item.traffic_light === 'yellow'
+                                                ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
+                                                : 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200';
+                                        return (
+                                            <div key={`hc-${item.symbol}`} className={`rounded-xl border p-3 space-y-2.5 ${cardTone}`}>
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className={`px-2 py-0.5 rounded-lg border text-[11px] font-black ${badgeTone}`}>
+                                                            {item.light_badge}
+                                                        </span>
+                                                        <span className="text-sm font-black text-white">{item.name}</span>
+                                                        <span className="text-[11px] font-mono text-zinc-400">{item.raw_symbol}</span>
+                                                        <span className="text-xs font-mono font-bold text-zinc-100">
+                                                            {item.current_price_str}
+                                                            <span className={`ml-1 ${item.change_pct >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                                                ({item.change_pct >= 0 ? '+' : ''}{item.change_pct}%)
+                                                            </span>
+                                                        </span>
+                                                        {item.has_position && item.pnl_pct !== null && (
+                                                            <span className={`px-2 py-0.5 rounded-lg text-[11px] font-mono font-black border ${
+                                                                item.pnl_pct >= 0
+                                                                    ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                                                                    : 'bg-rose-500/20 border-rose-400/40 text-rose-200'
+                                                            }`}>
+                                                                내 손익 {item.pnl_pct >= 0 ? '+' : ''}{item.pnl_pct}% ({(item.pnl_krw || 0) >= 0 ? '+' : ''}{(item.pnl_krw || 0).toLocaleString()}원 · {item.quantity}주)
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        disabled={loading}
+                                                        onClick={() => {
+                                                            setActiveToolTab(null);
+                                                            runAnalysis(`${item.name} (${item.raw_symbol})`);
+                                                        }}
+                                                        className="px-2.5 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/45 text-indigo-100 text-[11px] font-black cursor-pointer"
+                                                    >
+                                                        🔍 13인 정밀분석
+                                                    </button>
+                                                </div>
+
+                                                {/* 5대 핵심 건강 지표 그리드 */}
+                                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+                                                    <div className="rounded-lg bg-black/35 border border-white/10 p-2">
+                                                        <div className="text-[10px] text-zinc-400 font-bold">50일 큰손선 추세</div>
+                                                        <div className={`font-black mt-0.5 ${
+                                                            item.ma50_tone === 'bull' ? 'text-emerald-300' : item.ma50_tone === 'bear' ? 'text-rose-300' : 'text-zinc-200'
+                                                        }`}>
+                                                            {item.ma50_tag}
+                                                        </div>
+                                                        <div className="text-[10px] text-zinc-400 font-mono">
+                                                            50일선 {item.ma50_str}{item.ma50_gap_pct !== null ? ` (${item.ma50_gap_pct >= 0 ? '+' : ''}${item.ma50_gap_pct}%)` : ''}
+                                                        </div>
+                                                    </div>
+                                                    <div className="rounded-lg bg-black/35 border border-white/10 p-2">
+                                                        <div className="text-[10px] text-zinc-400 font-bold">골든·데드크로스</div>
+                                                        <div className={`font-black mt-0.5 ${
+                                                            item.cross_event?.type === 'golden'
+                                                                ? 'text-amber-300'
+                                                                : item.cross_event?.type === 'dead'
+                                                                ? 'text-rose-300'
+                                                                : 'text-zinc-300'
+                                                        }`}>
+                                                            {item.cross_event ? item.cross_event.badge : '➖ 특이 교차 없음'}
+                                                        </div>
+                                                        <div className="text-[10px] text-zinc-400">
+                                                            {item.cross_event ? `${item.cross_event.days_ago}거래일 전 발생` : '최근 15거래일 기준'}
+                                                        </div>
+                                                    </div>
+                                                    <div className="rounded-lg bg-black/35 border border-white/10 p-2">
+                                                        <div className="text-[10px] text-zinc-400 font-bold">과열·침체(RSI) & 거래량</div>
+                                                        <div className={`font-black mt-0.5 ${
+                                                            item.rsi_tone === 'danger' ? 'text-rose-300' : item.rsi_tone === 'bull' ? 'text-cyan-300' : 'text-zinc-200'
+                                                        }`}>
+                                                            RSI {item.rsi14} ({item.rsi_label})
+                                                        </div>
+                                                        <div className="text-[10px] text-zinc-400 font-mono">
+                                                            평균 대비 거래량 {item.vol_ratio}배
+                                                        </div>
+                                                    </div>
+                                                    <div className="rounded-lg bg-black/35 border border-white/10 p-2">
+                                                        <div className="text-[10px] text-zinc-400 font-bold">손절 안전벨트 여유</div>
+                                                        <div className={`font-black mt-0.5 font-mono ${
+                                                            item.stop_buffer_pct !== null && item.stop_buffer_pct <= 2.5
+                                                                ? 'text-rose-300'
+                                                                : item.stop_buffer_pct !== null && item.stop_buffer_pct <= 5
+                                                                ? 'text-amber-300'
+                                                                : 'text-emerald-300'
+                                                        }`}>
+                                                            {item.stop_buffer_pct !== null
+                                                                ? (item.stop_buffer_pct <= 0 ? `🚨 이탈 (${item.stop_buffer_pct}%)` : `여유 +${item.stop_buffer_pct}%`)
+                                                                : '-'}
+                                                        </div>
+                                                        <div className="text-[10px] text-zinc-400 font-mono">
+                                                            기준 손절가 {item.stop_loss_str}
+                                                        </div>
+                                                    </div>
+                                                    <div className="rounded-lg bg-black/35 border border-white/10 p-2 col-span-2 sm:col-span-1">
+                                                        <div className="text-[10px] text-zinc-400 font-bold">최근 7일 DART 공시</div>
+                                                        <div className={`font-black mt-0.5 ${
+                                                            item.recent_dart_count > 0 ? 'text-amber-300' : 'text-zinc-400'
+                                                        }`}>
+                                                            {item.recent_dart_count > 0 ? `📢 ${item.recent_dart_count}건 접수` : '✅ 특이 공시 없음'}
+                                                        </div>
+                                                        <div className="text-[10px] text-zinc-400 truncate" title={item.latest_dart_title || ''}>
+                                                            {item.latest_dart_title ? item.latest_dart_title : (item.is_us ? '미국 종목 (SEC 별도)' : '최근 7일 조용함')}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                {/* 감지 사유 + 초보자 맞춤 처방 */}
+                                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px]">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {item.reasons.map((r, rIdx) => (
+                                                            <span key={rIdx} className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-200 font-semibold">
+                                                                • {r}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                    <div className="text-amber-200 font-bold shrink-0">
+                                                        💊 처방: {item.action_guide}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* ===================================================================== */}
+                {/* PANEL 2: ⚖️ 두 종목 1:1 정면 대결 비교 모드                             */}
+                {/* ===================================================================== */}
+                {activeToolTab === 'compare' && (() => {
+                    const itemA = uniqueHistoryItems.find((x) => x.symbol === compareSymA) || uniqueHistoryItems[0];
+                    const itemB = uniqueHistoryItems.find((x) => x.symbol === compareSymB && x.symbol !== itemA?.symbol) || uniqueHistoryItems[1];
+                    const mA = itemA ? getComparisonMetrics(itemA) : null;
+                    const mB = itemB ? getComparisonMetrics(itemB) : null;
+
+                    let scoreA = 0;
+                    let scoreB = 0;
+                    const winReasonsA: string[] = [];
+                    const winReasonsB: string[] = [];
+                    if (mA && mB && itemA && itemB) {
+                        const pmRank = (d: string) => (d === 'BUY' ? 3 : d === 'HOLD' ? 2 : 1);
+                        const pScoreA = pmRank(itemA.pm.decision) * 100 + mA.conf;
+                        const pScoreB = pmRank(itemB.pm.decision) * 100 + mB.conf;
+                        if (pScoreA > pScoreB) { scoreA++; winReasonsA.push('PM 결재·확신도 우세'); }
+                        else if (pScoreB > pScoreA) { scoreB++; winReasonsB.push('PM 결재·확신도 우세'); }
+
+                        if (mA.agreeRate > mB.agreeRate) { scoreA++; winReasonsA.push('13인 찬성률 우세'); }
+                        else if (mB.agreeRate > mA.agreeRate) { scoreB++; winReasonsB.push('13인 찬성률 우세'); }
+
+                        if (mA.tpFinal > mB.tpFinal) { scoreA++; winReasonsA.push('기대수익률 우세'); }
+                        else if (mB.tpFinal > mA.tpFinal) { scoreB++; winReasonsB.push('기대수익률 우세'); }
+
+                        if (mA.rr > mB.rr) { scoreA++; winReasonsA.push('손익비(R:R) 유리'); }
+                        else if (mB.rr > mA.rr) { scoreB++; winReasonsB.push('손익비(R:R) 유리'); }
+
+                        if (mA.avgAnalystScore > mB.avgAnalystScore) { scoreA++; winReasonsA.push('애널리스트 4인 평균점수 우세'); }
+                        else if (mB.avgAnalystScore > mA.avgAnalystScore) { scoreB++; winReasonsB.push('애널리스트 4인 평균점수 우세'); }
+
+                        const trendScore = (m: ReturnType<typeof getComparisonMetrics>) =>
+                            (m.ma50Gap !== null && m.ma50Gap > 0 ? 2 : 0) + (m.cross?.type === 'golden' ? 2 : m.cross?.type === 'dead' ? -2 : 0);
+                        if (trendScore(mA) > trendScore(mB)) { scoreA++; winReasonsA.push('50일선·크로스 추세 양호'); }
+                        else if (trendScore(mB) > trendScore(mA)) { scoreB++; winReasonsB.push('50일선·크로스 추세 양호'); }
+                    }
+
+                    const winnerName = !itemA || !itemB ? '' : scoreA > scoreB ? itemA.name : scoreB > scoreA ? itemB.name : '박빙 무승부';
+                    const winnerReasons = scoreA > scoreB ? winReasonsA : scoreB > scoreA ? winReasonsB : ['두 종목의 강점이 비슷해 분할 진입이나 관심 관찰이 적합합니다'];
+
+                    return (
+                        <div className="rounded-2xl bg-slate-950/90 border border-cyan-400/35 p-3.5 sm:p-4 space-y-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h4 className="text-sm font-black text-cyan-300">⚖️ 두 종목 1:1 정면 대결 비교 모드</h4>
+                                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                                        &ldquo;남은 예산으로 A종목을 살까, B종목을 살까?&rdquo; 13인 심사 기록을 나란히 놓고 10가지 핵심 지표를 쉽게 비교합니다.
+                                    </p>
+                                </div>
+                            </div>
+
+                            {uniqueHistoryItems.length < 2 ? (
+                                <div className="rounded-xl bg-slate-900/80 border border-white/15 p-4 space-y-2.5 text-center">
+                                    <p className="text-xs font-bold text-zinc-200">
+                                        1:1 대결을 하려면 최소 2개 종목의 13인 심사 기록이 필요합니다! (현재 {uniqueHistoryItems.length}종목 완료)
+                                    </p>
+                                    <p className="text-[11px] text-zinc-400">
+                                        아래 관심종목 버튼을 1번만 누르시면 13인 심사가 끝나자마자 바로 대결 화면에 올라옵니다.
+                                    </p>
+                                    {watchlistChips.length > 0 && (
+                                        <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                                            {watchlistChips.slice(0, 6).map((w) => (
+                                                <button
+                                                    key={`cmp-add-${w.symbol}`}
+                                                    type="button"
+                                                    disabled={loading}
+                                                    onClick={() => runAnalysis(`${w.name} (${w.rawSymbol})`)}
+                                                    className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-xs font-bold cursor-pointer"
+                                                >
+                                                    + {w.name} 심사 돌리기
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            ) : itemA && itemB && mA && mB ? (
+                                <div className="space-y-3">
+                                    {/* 종목 A vs B 선택 드롭다운 */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <div className="rounded-xl bg-sky-950/35 border border-sky-400/40 p-2.5">
+                                            <label className="text-[10.5px] font-black text-sky-300 block mb-1">🔵 A 선수 (종목 선택)</label>
+                                            <select
+                                                value={itemA.symbol}
+                                                onChange={(e) => setCompareSymA(e.target.value)}
+                                                className="w-full rounded-lg bg-slate-900 border border-sky-400/35 px-2.5 py-1.5 text-xs font-black text-white outline-none"
+                                            >
+                                                {uniqueHistoryItems.map((h) => (
+                                                    <option key={`selA-${h.symbol}`} value={h.symbol}>
+                                                        {h.name} ({h.symbol}) · {h.pm.decision_badge} ({h.pm.confidence}%)
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="rounded-xl bg-fuchsia-950/35 border border-fuchsia-400/40 p-2.5">
+                                            <label className="text-[10.5px] font-black text-fuchsia-300 block mb-1">🟣 B 선수 (상대 종목 선택)</label>
+                                            <select
+                                                value={itemB.symbol}
+                                                onChange={(e) => setCompareSymB(e.target.value)}
+                                                className="w-full rounded-lg bg-slate-900 border border-fuchsia-400/35 px-2.5 py-1.5 text-xs font-black text-white outline-none"
+                                            >
+                                                {uniqueHistoryItems.map((h) => (
+                                                    <option key={`selB-${h.symbol}`} value={h.symbol}>
+                                                        {h.name} ({h.symbol}) · {h.pm.decision_badge} ({h.pm.confidence}%)
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    {/* 🏆 AI 종합 승자 판정 배너 */}
+                                    <div className="rounded-xl bg-gradient-to-r from-amber-500/20 via-cyan-500/15 to-fuchsia-500/20 border border-amber-400/45 p-3 flex flex-wrap items-center justify-between gap-2">
+                                        <div className="space-y-0.5">
+                                            <div className="text-xs font-black text-amber-200 flex items-center gap-1.5">
+                                                <Trophy className="w-4 h-4 text-amber-300" />
+                                                <span>
+                                                    13인 종합 판정: {winnerName === '박빙 무승부' ? '🤝 박빙 무승부' : `🏆 ${winnerName} 우세`}
+                                                </span>
+                                                <span className="px-2 py-0.5 rounded-md bg-black/40 text-white font-mono text-[11px]">
+                                                    {itemA.name} {scoreA}승 vs {itemB.name} {scoreB}승
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-zinc-200">
+                                                핵심 근거: {winnerReasons.join(' · ')}
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => { setResult(itemA); setActiveToolTab(null); }}
+                                                className="px-2.5 py-1 rounded-lg bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/45 text-sky-100 text-[11px] font-black cursor-pointer"
+                                            >
+                                                🔵 {itemA.name} 보기
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => { setResult(itemB); setActiveToolTab(null); }}
+                                                className="px-2.5 py-1 rounded-lg bg-fuchsia-500/25 hover:bg-fuchsia-500/40 border border-fuchsia-400/45 text-fuchsia-100 text-[11px] font-black cursor-pointer"
+                                            >
+                                                🟣 {itemB.name} 보기
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* 10대 핵심 항목 1:1 정밀 비교표 */}
+                                    <div className="overflow-x-auto rounded-xl border border-white/15">
+                                        <table className="w-full text-left border-collapse text-xs">
+                                            <thead>
+                                                <tr className="bg-slate-900/95 border-b border-white/15 text-[11px]">
+                                                    <th className="py-2.5 px-3 text-zinc-400 font-black w-[28%]">비교 항목 (초보자 설명)</th>
+                                                    <th className="py-2.5 px-3 text-sky-300 font-black w-[36%]">🔵 {itemA.name} ({itemA.symbol})</th>
+                                                    <th className="py-2.5 px-3 text-fuchsia-300 font-black w-[36%]">🟣 {itemB.name} ({itemB.symbol})</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-white/10 bg-slate-950/70">
+                                                {/* 1. PM 최종 결재 & 확신도 */}
+                                                <tr>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-zinc-200">1. PM 최종 결재</div>
+                                                        <div className="text-[10px] text-zinc-400">13인 회의 최종 결론과 확신 정도</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-white flex items-center gap-1.5 flex-wrap">
+                                                            <span>{itemA.pm.decision_badge}</span>
+                                                            <span className="font-mono text-sky-300">확신도 {mA.conf}%</span>
+                                                            {mA.conf > mB.conf && <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px]">👑 우세</span>}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">위험등급: {itemA.pm.risk_level}</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-white flex items-center gap-1.5 flex-wrap">
+                                                            <span>{itemB.pm.decision_badge}</span>
+                                                            <span className="font-mono text-fuchsia-300">확신도 {mB.conf}%</span>
+                                                            {mB.conf > mA.conf && <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px]">👑 우세</span>}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">위험등급: {itemB.pm.risk_level}</div>
+                                                    </td>
+                                                </tr>
+
+                                                {/* 2. 13인 찬성률 & 리스크 위원회 */}
+                                                <tr>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-zinc-200">2. 13인 AI 찬성률</div>
+                                                        <div className="text-[10px] text-zinc-400">애널리스트·토론·리스크 위원회 종합 동의도</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-emerald-300 font-mono flex items-center gap-1.5">
+                                                            <span>찬성도 {mA.agreeRate}%</span>
+                                                            {mA.agreeRate > mB.agreeRate && <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px]">👑 우세</span>}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                                                            애널 강세 {mA.bullAnalysts}/4 · 리스크 승인 {mA.approveRisks}/3 · 토론 {itemA.debate?.manager?.winner === 'BULL' ? '매수파 승' : itemA.debate?.manager?.winner === 'BEAR' ? '매도파 승' : '무승부'}
+                                                        </div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-emerald-300 font-mono flex items-center gap-1.5">
+                                                            <span>찬성도 {mB.agreeRate}%</span>
+                                                            {mB.agreeRate > mA.agreeRate && <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px]">👑 우세</span>}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                                                            애널 강세 {mB.bullAnalysts}/4 · 리스크 승인 {mB.approveRisks}/3 · 토론 {itemB.debate?.manager?.winner === 'BULL' ? '매수파 승' : itemB.debate?.manager?.winner === 'BEAR' ? '매도파 승' : '무승부'}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+
+                                                {/* 3. 기대 수익률 & 목표가 */}
+                                                <tr>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-zinc-200">3. 목표가 · 기대수익률</div>
+                                                        <div className="text-[10px] text-zinc-400">진입가 대비 1차 익절·최종 목표 상승 여력</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 font-mono">
+                                                        <div className="font-black text-emerald-300 flex items-center gap-1.5">
+                                                            <span>최종 +{mA.tpFinal}% (1차 +{mA.tp1}%)</span>
+                                                            {mA.tpFinal > mB.tpFinal && <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px]">👑 우세</span>}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                                                            진입 {itemA.trade_plan.entry_str} → 1차 {itemA.trade_plan.target_1_str} → 최종 {itemA.trade_plan.target_str}
+                                                        </div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 font-mono">
+                                                        <div className="font-black text-emerald-300 flex items-center gap-1.5">
+                                                            <span>최종 +{mB.tpFinal}% (1차 +{mB.tp1}%)</span>
+                                                            {mB.tpFinal > mA.tpFinal && <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px]">👑 우세</span>}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                                                            진입 {itemB.trade_plan.entry_str} → 1차 {itemB.trade_plan.target_1_str} → 최종 {itemB.trade_plan.target_str}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+
+                                                {/* 4. 손절선 & 손익비 (R:R) */}
+                                                <tr>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-zinc-200">4. 손익비 (가성비)</div>
+                                                        <div className="text-[10px] text-zinc-400">1만원 손절 각오 시 기대 수익(높을수록 유리)</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-amber-200 font-mono flex items-center gap-1.5">
+                                                            <span>1 : {mA.rr}</span>
+                                                            {mA.rr > mB.rr && <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px]">👑 우세</span>}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                                                            1만원 위험 시 약 {Math.round(mA.rr * 10000).toLocaleString()}원 수익 기대 · 손절 {itemA.trade_plan.stop_loss_str} ({itemA.trade_plan.sl_pct}%)
+                                                        </div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-amber-200 font-mono flex items-center gap-1.5">
+                                                            <span>1 : {mB.rr}</span>
+                                                            {mB.rr > mA.rr && <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px]">👑 우세</span>}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                                                            1만원 위험 시 약 {Math.round(mB.rr * 10000).toLocaleString()}원 수익 기대 · 손절 {itemB.trade_plan.stop_loss_str} ({itemB.trade_plan.sl_pct}%)
+                                                        </div>
+                                                    </td>
+                                                </tr>
+
+                                                {/* 5. 50일선 추세 & 골든/데드크로스 */}
+                                                <tr>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-zinc-200">5. 50일선 · 크로스</div>
+                                                        <div className="text-[10px] text-zinc-400">기관·외인 큰손 지지선 위 여부 및 최근 추세 전환</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className={`font-black ${mA.ma50Gap !== null && mA.ma50Gap >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                                            {mA.ma50Gap !== null ? `50일선 대비 ${mA.ma50Gap >= 0 ? '+' : ''}${mA.ma50Gap}%` : itemA.tech.trend_state}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                                                            {mA.cross ? mA.cross.badge : `추세: ${itemA.tech.trend_state}`}
+                                                        </div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className={`font-black ${mB.ma50Gap !== null && mB.ma50Gap >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                                            {mB.ma50Gap !== null ? `50일선 대비 ${mB.ma50Gap >= 0 ? '+' : ''}${mB.ma50Gap}%` : itemB.tech.trend_state}
+                                                        </div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                                                            {mB.cross ? mB.cross.badge : `추세: ${itemB.tech.trend_state}`}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+
+                                                {/* 6. RSI & 거래량 에너지 */}
+                                                <tr>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-zinc-200">6. RSI 과열 · 거래량</div>
+                                                        <div className="text-[10px] text-zinc-400">단기 과열(70↑) 여부와 평소 대비 거래 활기</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 font-mono">
+                                                        <div className="font-bold text-zinc-100">RSI {mA.rsi} ({mA.rsiEasy})</div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">거래량 평소 대비 {mA.volRatio}배 · 일간변동(ATR) {itemA.tech.atr_pct}%</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 font-mono">
+                                                        <div className="font-bold text-zinc-100">RSI {mB.rsi} ({mB.rsiEasy})</div>
+                                                        <div className="text-[10.5px] text-zinc-400 mt-0.5">거래량 평소 대비 {mB.volRatio}배 · 일간변동(ATR) {itemB.tech.atr_pct}%</div>
+                                                    </td>
+                                                </tr>
+
+                                                {/* 7. 애널리스트 4인 개별 점수 */}
+                                                <tr>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-zinc-200">7. 애널리스트 4인 점수</div>
+                                                        <div className="text-[10px] text-zinc-400">차트 · 수급 · 뉴스 · 재무 4명의 채점 (100점 만점)</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-sky-200 mb-1">
+                                                            평균 {mA.avgAnalystScore}점 {mA.avgAnalystScore > mB.avgAnalystScore && '👑'}
+                                                        </div>
+                                                        <div className="flex flex-wrap gap-1">
+                                                            {(itemA.analysts || []).map((a) => (
+                                                                <span key={a.id} className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] font-bold text-zinc-200">
+                                                                    {a.icon} {a.role.split(' ')[0]} {a.score}점
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-fuchsia-200 mb-1">
+                                                            평균 {mB.avgAnalystScore}점 {mB.avgAnalystScore > mA.avgAnalystScore && '👑'}
+                                                        </div>
+                                                        <div className="flex flex-wrap gap-1">
+                                                            {(itemB.analysts || []).map((a) => (
+                                                                <span key={a.id} className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] font-bold text-zinc-200">
+                                                                    {a.icon} {a.role.split(' ')[0]} {a.score}점
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+
+                                                {/* 8. 핵심 강점 vs 핵심 주의점 */}
+                                                <tr>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-black text-zinc-200">8. 최대 강점 & 주의점</div>
+                                                        <div className="text-[10px] text-zinc-400">매수파 vs 매도파 끝장토론 핵심 1줄</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 space-y-1 text-[11px]">
+                                                        <div className="text-emerald-200">✅ {itemA.debate?.bull?.points?.[0] || itemA.pm.final_reason}</div>
+                                                        <div className="text-rose-300">⚠️ {itemA.debate?.bear?.points?.[0] || '단기 변동성 유의'}</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 space-y-1 text-[11px]">
+                                                        <div className="text-emerald-200">✅ {itemB.debate?.bull?.points?.[0] || itemB.pm.final_reason}</div>
+                                                        <div className="text-rose-300">⚠️ {itemB.debate?.bear?.points?.[0] || '단기 변동성 유의'}</div>
+                                                    </td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            ) : null}
+                        </div>
+                    );
+                })()}
+
+                {/* ===================================================================== */}
+                {/* PANEL 3: 🎯 13인 AI 과거 심사 적중률 성적표 (자동 채점)                 */}
+                {/* ===================================================================== */}
+                {activeToolTab === 'scorecard' && (
+                    <div className="rounded-2xl bg-slate-950/90 border border-amber-400/35 p-3.5 sm:p-4 space-y-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h4 className="text-sm font-black text-amber-300 flex items-center gap-1.5">
+                                    <span>🎯 13인 AI 과거 심사 적중률 성적표 (실시간 자동 채점)</span>
+                                    {scorecardData?.checked_at && (
+                                        <span className="text-[10.5px] font-mono font-semibold text-zinc-400">
+                                            ({scorecardData.checked_at} · {scorecardData.elapsed_sec}초 채점)
+                                        </span>
+                                    )}
+                                </h4>
+                                <p className="text-[11px] text-zinc-400 mt-0.5">
+                                    과거에 13인 AI가 내린 매수 승인·보류 판정이 실제 현재가 대비 맞았는지 자동으로 채점해 신뢰도를 검증합니다.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                disabled={scorecardLoading}
+                                onClick={runScorecard}
+                                className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            >
+                                <RefreshCw className={`w-3.5 h-3.5 ${scorecardLoading ? 'animate-spin' : ''}`} />
+                                <span>{scorecardLoading ? '실시간 채점 중...' : '최신가로 재채점'}</span>
+                            </button>
+                        </div>
+
+                        {scorecardError && (
+                            <div className="rounded-xl bg-rose-950/50 border border-rose-500/40 px-3 py-2 text-xs text-rose-200 font-bold">
+                                ⚠️ {scorecardError}
+                            </div>
+                        )}
+
+                        {scorecardLoading && !scorecardData && (
+                            <div className="py-8 flex flex-col items-center justify-center gap-2 text-amber-300">
+                                <Loader2 className="w-6 h-6 animate-spin" />
+                                <p className="text-xs font-bold">과거 심사 종목들의 최신 주가를 불러와 13인 AI 성적표를 자동 채점 중입니다...</p>
+                            </div>
+                        )}
+
+                        {scorecardData && (
+                            <div className="space-y-3">
+                                {/* 4대 성적 KPI */}
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                    <div className="rounded-xl bg-amber-950/35 border border-amber-500/40 px-3 py-2">
+                                        <div className="text-[10px] font-bold text-amber-300">🏆 13인 종합 적중률</div>
+                                        <div className="text-lg font-black text-amber-200 font-mono">
+                                            {scorecardData.summary.overall_hit_rate_pct}%
+                                        </div>
+                                        <div className="text-[10px] text-zinc-400">총 {scorecardData.summary.total_graded}건 자동 채점</div>
+                                    </div>
+                                    <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/40 px-3 py-2">
+                                        <div className="text-[10px] font-bold text-emerald-300">📈 매수 승인 승률</div>
+                                        <div className="text-lg font-black text-emerald-200 font-mono">
+                                            {scorecardData.summary.buy_win_rate_pct}%
+                                        </div>
+                                        <div className="text-[10px] text-zinc-400 font-mono">
+                                            {scorecardData.summary.buy_win_count}/{scorecardData.summary.buy_count}승 · 평균 {scorecardData.summary.buy_avg_return_pct >= 0 ? '+' : ''}{scorecardData.summary.buy_avg_return_pct}%
+                                        </div>
+                                    </div>
+                                    <div className="rounded-xl bg-sky-950/35 border border-sky-500/40 px-3 py-2">
+                                        <div className="text-[10px] font-bold text-sky-300">🛡️ 보류 하락 방어율</div>
+                                        <div className="text-lg font-black text-sky-200 font-mono">
+                                            {scorecardData.summary.hold_defense_rate_pct}%
+                                        </div>
+                                        <div className="text-[10px] text-zinc-400 font-mono">
+                                            보류 {scorecardData.summary.hold_count}건 중 {scorecardData.summary.hold_defense_count}건 하락 회피
+                                        </div>
+                                    </div>
+                                    <div className="rounded-xl bg-slate-900/80 border border-white/15 px-3 py-2">
+                                        <div className="text-[10px] font-bold text-zinc-300">🥇 최고 / 📉 최저 종목</div>
+                                        <div className="text-xs font-black text-emerald-300 truncate mt-0.5">
+                                            {scorecardData.summary.best_pick
+                                                ? `🥇 ${scorecardData.summary.best_pick.name} (${scorecardData.summary.best_pick.return_pct >= 0 ? '+' : ''}${scorecardData.summary.best_pick.return_pct}%)`
+                                                : '-'}
+                                        </div>
+                                        <div className="text-[10.5px] font-bold text-rose-300 truncate">
+                                            {scorecardData.summary.worst_pick
+                                                ? `📉 ${scorecardData.summary.worst_pick.name} (${scorecardData.summary.worst_pick.return_pct >= 0 ? '+' : ''}${scorecardData.summary.worst_pick.return_pct}%)`
+                                                : '-'}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* 1줄 쉬운 총평 */}
+                                <div className="rounded-xl bg-indigo-950/40 border border-indigo-400/30 px-3.5 py-2.5 text-xs font-bold text-indigo-100">
+                                    💡 AI 성적표 1줄 요약: {scorecardData.summary.easy_verdict}
+                                </div>
+
+                                {/* 애널리스트 4인별 적중률 리더보드 */}
+                                {scorecardData.analyst_leaderboard.length > 0 && (
+                                    <div className="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-2">
+                                        <div className="text-[11px] font-black text-zinc-300">🏅 애널리스트 4인별 개인 적중률 리더보드</div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                                            {scorecardData.analyst_leaderboard.map((st, idx) => (
+                                                <div key={`lb-${idx}`} className="rounded-lg bg-black/35 border border-white/10 p-2 space-y-1">
+                                                    <div className="flex items-center justify-between text-[11px] font-black">
+                                                        <span className="text-zinc-200">{st.icon} {st.label}</span>
+                                                        <span className="font-mono text-amber-300">
+                                                            {st.hit_rate_pct !== null ? `${st.hit_rate_pct}%` : '표본 수집중'}
+                                                        </span>
+                                                    </div>
+                                                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                                        <div
+                                                            className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400"
+                                                            style={{ width: `${Math.min(100, Math.max(4, st.hit_rate_pct || 0))}%` }}
+                                                        />
+                                                    </div>
+                                                    <div className="text-[10px] text-zinc-400 font-mono">
+                                                        적중 {st.hits}건 / 총 {st.total}건
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* 종목별 과거 심사 자동 채점표 */}
+                                {scorecardData.items.length > 0 ? (
+                                    <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                                        {scorecardData.items.map((row, idx) => {
+                                            const rowTone =
+                                                row.outcome_status === 'hit'
+                                                    ? 'border-emerald-500/35 bg-emerald-950/15'
+                                                    : row.outcome_status === 'miss'
+                                                    ? 'border-rose-500/35 bg-rose-950/15'
+                                                    : 'border-white/10 bg-slate-900/50';
+                                            return (
+                                                <div key={`sc-${row.symbol}-${idx}`} className={`rounded-xl border p-2.5 sm:p-3 space-y-1.5 ${rowTone}`}>
+                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <span className={`px-2 py-0.5 rounded-md text-[10.5px] font-black ${
+                                                                row.action === 'BUY' || row.action === 'STRONG_BUY'
+                                                                    ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                                                                    : 'bg-zinc-700/60 text-zinc-200 border border-white/15'
+                                                            }`}>
+                                                                {row.action === 'BUY' || row.action === 'STRONG_BUY' ? '매수 승인' : '보류·경계'} ({row.confidence}%)
+                                                            </span>
+                                                            <span className="text-xs font-black text-white">{row.name}</span>
+                                                            <span className="text-[10.5px] font-mono text-zinc-400">{row.symbol}</span>
+                                                            <span className="text-[10px] text-zinc-500">{row.analyzed_at}</span>
+                                                        </div>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="text-xs font-black text-white">{row.outcome_badge}</span>
+                                                            <button
+                                                                type="button"
+                                                                disabled={loading}
+                                                                onClick={() => {
+                                                                    setActiveToolTab(null);
+                                                                    runAnalysis(`${row.name} (${row.symbol})`);
+                                                                }}
+                                                                className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-100 text-[10.5px] font-bold cursor-pointer"
+                                                            >
+                                                                🔄 재분석
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                                        <div className="font-mono text-zinc-300">
+                                                            심사 당시 <strong className="text-white">{row.review_price_str}</strong> ➔ 현재 <strong className="text-white">{row.live_price_str}</strong>
+                                                            <span className={`ml-1.5 font-black ${row.actual_return_pct >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                                                ({row.actual_return_pct >= 0 ? '+' : ''}{row.actual_return_pct}%)
+                                                            </span>
+                                                            <span className="text-zinc-500 ml-2">
+                                                                1차목표 {row.target_1_str} · 손절 {row.stop_loss_str}
+                                                            </span>
+                                                        </div>
+                                                        <div className="text-zinc-300 font-semibold">{row.easy_note}</div>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <div className="rounded-xl bg-slate-900/70 border border-white/10 p-4 text-center text-xs text-zinc-400">
+                                        아직 채점할 과거 13인 심사 히스토리가 없습니다. 종목을 분석하면 자동으로 누적·채점됩니다.
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
 
             {/* 💼 내 관심종목 실시간 보유 손익 보드 & 평단가·주수 즉시 관리 (0원 실시간 계산 + 관심종목 DB 100% 동기화) */}
             {watchlistChips.length > 0 && (

@@ -2229,3 +2229,526 @@ def scan_hedge_fund_top3_recommendations(
             print(f"[TradingAgents TOP3] cache save note: {e}")
 
     return payload
+
+
+def _detect_recent_ma_cross(bars: List[Dict[str, Any]], lookback: int = 15) -> Optional[Dict[str, Any]]:
+    """최근 N거래일 내 20일선 × 50일선 실제 골든크로스/데드크로스 발생 여부를 검출합니다."""
+    if not bars or len(bars) < 52:
+        return None
+    closes = [float(b.get("close") or 0.0) for b in bars]
+    dates = [str(b.get("date") or "") for b in bars]
+    n = len(closes)
+    start_i = max(50, n - lookback)
+    latest = None
+    for i in range(start_i, n):
+        ma20_prev = sum(closes[i - 20:i]) / 20.0
+        ma50_prev = sum(closes[i - 50:i]) / 50.0
+        ma20_cur = sum(closes[i - 19:i + 1]) / 20.0
+        ma50_cur = sum(closes[i - 49:i + 1]) / 50.0
+        if ma20_prev <= ma50_prev and ma20_cur > ma50_cur:
+            latest = {"type": "golden", "label": f"⭐ 골든크로스 ({dates[i][-5:]})", "date": dates[i][-5:]}
+        elif ma20_prev >= ma50_prev and ma20_cur < ma50_cur:
+            latest = {"type": "dead", "label": f"🔻 데드크로스 ({dates[i][-5:]})", "date": dates[i][-5:]}
+    return latest
+
+
+def scan_watchlist_health_check(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    [🩺 1클릭 보유·관심종목 전체 신호등 건강검진]
+    보유·관심종목 전체의 실시간 손익 · 20/50일선 이격 · 골든/데드크로스 · RSI · 거래량 ·
+    손절선까지 남은 여유(%) · 최근 7일 DART 공시 유무를 병렬 스캔하여
+    🟢안전 / 🟡주의 / 🔴위험(손절 임박) 신호등과 초보자 눈높이 처방을 반환합니다.
+    """
+    t0 = time.time()
+    now_kst = datetime.now(KST)
+    cutoff_7d = (now_kst - timedelta(days=7)).strftime("%Y.%m.%d")
+
+    clean_items: List[Dict[str, Any]] = []
+    seen = set()
+    for raw in (items or [])[:16]:
+        if not isinstance(raw, dict):
+            continue
+        raw_sym = str(raw.get("raw_symbol") or raw.get("symbol") or "").strip()
+        sym = raw_sym.split(".")[0].upper()
+        if not sym or sym in seen:
+            continue
+        seen.add(sym)
+        name = str(raw.get("name") or sym).strip()
+        avg_p = max(0.0, float(raw.get("avg_price") or raw.get("added_price") or 0.0))
+        qty = max(0.0, float(raw.get("quantity") or 0.0))
+        is_us = not re.match(r"^\d{6}$", sym)
+        clean_items.append({
+            "symbol": sym,
+            "raw_symbol": raw_sym,
+            "name": name,
+            "is_us": is_us,
+            "avg_price": avg_p,
+            "quantity": qty,
+        })
+
+    if not clean_items:
+        return {
+            "status": "success",
+            "checked_at": now_kst.strftime("%H:%M:%S"),
+            "elapsed_sec": 0.0,
+            "items": [],
+            "summary": {
+                "total": 0, "holding": 0, "green": 0, "yellow": 0, "red": 0,
+                "total_pnl_krw": 0, "total_pnl_pct": 0.0,
+                "overall_diagnosis": "점검할 보유·관심종목이 아직 등록되지 않았습니다.",
+            },
+        }
+
+    def _scan_one(it: Dict[str, Any]) -> Dict[str, Any]:
+        sym = it["symbol"]
+        is_us = it["is_us"]
+        avg_p = it["avg_price"]
+        qty = it["quantity"]
+
+        lp, chg, pc, day_amt, session_tag = _fetch_realtime_quote_fast(sym, is_us)
+        bars = _fetch_ohlcv_series(sym, is_us, limit_bars=65)
+        if lp <= 0 and bars:
+            lp = float(bars[-1].get("close") or 0.0)
+        tech = _compute_technicals(bars, live_price=lp, is_us=is_us) if bars else {}
+
+        ma20 = float(tech.get("ma20") or 0.0)
+        ma50 = float(tech.get("ma50") or tech.get("ma60") or 0.0)
+        rsi14 = float(tech.get("rsi14") or 50.0)
+        vol_ratio = float(tech.get("volume_ratio") or 1.0)
+        ma50_gap_pct = round(((lp - ma50) / ma50) * 100.0, 2) if (lp > 0 and ma50 > 0) else None
+        ma50_tag, ma50_tone = _classify_ma50_tag(tech) if tech else ("📊 추세 점검 중", "neutral")
+        cross_ev = _detect_recent_ma_cross(bars, lookback=15)
+
+        # RSI 쉬운 해석
+        if rsi14 >= 72:
+            rsi_label = f"과열 주의 ({rsi14:.0f})"
+            rsi_tone = "warn"
+        elif rsi14 >= 55:
+            rsi_label = f"강세 활력 ({rsi14:.0f})"
+            rsi_tone = "bull"
+        elif rsi14 <= 32:
+            rsi_label = f"과매도 저점 ({rsi14:.0f})"
+            rsi_tone = "oversold"
+        else:
+            rsi_label = f"중립 안정 ({rsi14:.0f})"
+            rsi_tone = "neutral"
+
+        # 보유 손익 및 손절선 여유(%)
+        has_pos = avg_p > 0 and qty > 0 and lp > 0
+        fx = 1350.0 if is_us else 1.0
+        cost_basis = avg_p * qty if has_pos else 0.0
+        eval_val = lp * qty if has_pos else 0.0
+        pnl_krw = int(round((eval_val - cost_basis) * fx)) if has_pos else 0
+        pnl_pct = round(((lp - avg_p) / avg_p) * 100.0, 2) if (has_pos and avg_p > 0) else None
+
+        # 손절 방어선 산출 (보유 중: 평단가 -4.5%, 미보유: 최근 20일 저점 또는 현재가 -4.5%)
+        if has_pos:
+            raw_sl = avg_p * 0.955
+        else:
+            low20 = min((float(b.get("low") or lp) for b in bars[-20:]), default=lp * 0.955) if bars else lp * 0.955
+            raw_sl = max(low20 * 0.99, lp * 0.945) if lp > 0 else 0.0
+        stop_loss_price = float(_krx_tick(raw_sl)) if (not is_us and raw_sl > 0) else round(raw_sl, 2)
+        stop_buffer_pct = round(((lp - stop_loss_price) / lp) * 100.0, 2) if (lp > 0 and stop_loss_price > 0) else None
+
+        # 최근 7일 DART 공시 체크 (국내 6자리 종목)
+        recent_dart_count = 0
+        latest_dart_title = ""
+        latest_dart_date = ""
+        latest_dart_tone = "none"
+        if not is_us:
+            try:
+                from watchlist_research_service import _fetch_dart_disclosures
+                discs = _fetch_dart_disclosures(sym, max_items=4) or []
+                rec = [d for d in discs if (d.get("date") or "") >= cutoff_7d]
+                recent_dart_count = len(rec)
+                if rec:
+                    top_d = rec[0]
+                    latest_dart_title = str(top_d.get("title") or "").strip()
+                    latest_dart_date = str(top_d.get("date") or "").strip()
+                    latest_dart_tone = str(top_d.get("tone") or "neutral").strip()
+            except Exception:
+                pass
+
+        # 신호등 종합 판정 (🔴 위험/손절임박 · 🟡 주의/점검 · 🟢 안전/양호)
+        reasons: List[str] = []
+        red_flags = 0
+        yellow_flags = 0
+
+        if has_pos and pnl_pct is not None:
+            if pnl_pct <= -4.5:
+                red_flags += 2
+                reasons.append(f"보유 손실 {pnl_pct:+.1f}% (손절 기준 -4.5% 도달/이탈)")
+            elif pnl_pct <= -2.0:
+                yellow_flags += 1
+                reasons.append(f"보유 조정 {pnl_pct:+.1f}% (방어선 점검 필요)")
+            elif pnl_pct >= 5.0:
+                reasons.append(f"보유 수익 {pnl_pct:+.1f}% 순항 중 (분할 익절 여유)")
+
+        if stop_buffer_pct is not None:
+            if stop_buffer_pct <= 0.5:
+                red_flags += 2
+                reasons.append(f"손절 방어선({_fmt_price(stop_loss_price, is_us)}) 이탈/임박")
+            elif stop_buffer_pct <= 2.0:
+                yellow_flags += 1
+                reasons.append(f"손절선까지 여유 {stop_buffer_pct:+.1f}% (근접 주의)")
+
+        if ma50_gap_pct is not None:
+            if ma50_gap_pct <= -5.0:
+                red_flags += 1
+                reasons.append(f"50일 큰손선({_fmt_price(ma50, is_us)}) 대비 {ma50_gap_pct:+.1f}% 하회")
+            elif ma50_gap_pct < 0:
+                yellow_flags += 1
+                reasons.append(f"50일 큰손선 아래 ({ma50_gap_pct:+.1f}%)")
+            else:
+                reasons.append(f"50일 큰손선 지지 ({ma50_gap_pct:+.1f}%)")
+
+        if cross_ev:
+            if cross_ev["type"] == "dead":
+                yellow_flags += 1
+                reasons.append(f"최근 {cross_ev['label']} 발생")
+            elif cross_ev["type"] == "golden":
+                reasons.append(f"최근 {cross_ev['label']} 포착")
+
+        if rsi14 >= 74:
+            yellow_flags += 1
+            reasons.append(f"단기 RSI {rsi14:.0f} 과열권 (추격 주의)")
+
+        if latest_dart_tone == "negative":
+            red_flags += 1
+            reasons.append(f"최근 7일 주의 공시: {latest_dart_title[:24]}")
+        elif recent_dart_count > 0:
+            reasons.append(f"최근 7일 DART 공시 {recent_dart_count}건 접수")
+
+        if red_flags >= 2 or (red_flags >= 1 and yellow_flags >= 1):
+            light = "red"
+            light_badge = "🔴 위험·손절 임박"
+            action_guide = (
+                f"손절선({_fmt_price(stop_loss_price, is_us)}) 이탈 여부를 최우선 점검하고, 50일선 회복 전까지 성급한 물타기를 피하세요."
+                if has_pos
+                else f"50일선 아래 약세/경계 구간입니다. 바닥 지지 확인 전까지 신규 진입을 보류하고 관망하세요."
+            )
+        elif red_flags >= 1 or yellow_flags >= 1:
+            light = "yellow"
+            light_badge = "🟡 주의·점검 필요"
+            action_guide = (
+                f"손절 여유({stop_buffer_pct:+.1f}%)와 50일선({_fmt_price(ma50, is_us)}) 지지 여부를 지켜보며 분할 대응하세요."
+                if (stop_buffer_pct is not None and ma50 > 0)
+                else "단기 변동성 점검 구간입니다. 추격 매수보다 지지선 안착을 확인하세요."
+            )
+        else:
+            light = "green"
+            light_badge = "🟢 안전·추세 양호"
+            action_guide = (
+                f"50일 큰손선 위 안정 추세! 손절선({_fmt_price(stop_loss_price, is_us)})만 유지하며 수익을 여유 있게 지켜보세요."
+                if has_pos
+                else f"50일선 지지 양호 구간입니다. 13인 정밀 심사로 눌림목 진입 타점을 확인해 보세요."
+            )
+
+        return {
+            "symbol": sym,
+            "raw_symbol": it["raw_symbol"],
+            "name": it["name"],
+            "is_us": is_us,
+            "market_session": session_tag,
+            "current_price": lp,
+            "current_price_str": _fmt_price(lp, is_us),
+            "change_pct": round(chg, 2) if chg is not None else 0.0,
+            "has_position": has_pos,
+            "avg_price": avg_p,
+            "avg_price_str": _fmt_price(avg_p, is_us) if avg_p > 0 else "-",
+            "quantity": int(qty) if qty % 1 == 0 else round(qty, 4),
+            "pnl_pct": pnl_pct,
+            "pnl_krw": pnl_krw,
+            "cost_basis_krw": int(round(cost_basis * fx)) if has_pos else 0,
+            "ma20": round(ma20, 2),
+            "ma50": round(ma50, 2),
+            "ma50_str": _fmt_price(ma50, is_us) if ma50 > 0 else "-",
+            "ma50_gap_pct": ma50_gap_pct,
+            "ma50_tag": ma50_tag,
+            "ma50_tone": ma50_tone,
+            "cross_event": cross_ev,
+            "rsi14": round(rsi14, 1),
+            "rsi_label": rsi_label,
+            "rsi_tone": rsi_tone,
+            "vol_ratio": round(vol_ratio, 2),
+            "stop_loss_price": stop_loss_price,
+            "stop_loss_str": _fmt_price(stop_loss_price, is_us) if stop_loss_price > 0 else "-",
+            "stop_buffer_pct": stop_buffer_pct,
+            "recent_dart_count": recent_dart_count,
+            "latest_dart_title": latest_dart_title,
+            "latest_dart_date": latest_dart_date,
+            "latest_dart_tone": latest_dart_tone,
+            "traffic_light": light,
+            "light_badge": light_badge,
+            "reasons": reasons[:4],
+            "action_guide": action_guide,
+        }
+
+    scanned: List[Dict[str, Any]] = []
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(clean_items)))
+    try:
+        futs = [ex.submit(_scan_one, it) for it in clean_items]
+        for fut in futs:
+            try:
+                scanned.append(fut.result(timeout=12.0))
+            except Exception:
+                pass
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+
+    # 위험(red) -> 주의(yellow) -> 안전(green) 순, 보유 종목 우선 정렬
+    light_order = {"red": 0, "yellow": 1, "green": 2}
+    scanned.sort(key=lambda x: (light_order.get(x["traffic_light"], 9), not x["has_position"], x.get("pnl_pct") or 0.0))
+
+    green_cnt = sum(1 for x in scanned if x["traffic_light"] == "green")
+    yellow_cnt = sum(1 for x in scanned if x["traffic_light"] == "yellow")
+    red_cnt = sum(1 for x in scanned if x["traffic_light"] == "red")
+    holding_items = [x for x in scanned if x["has_position"]]
+    tot_cost = sum(int(x.get("cost_basis_krw") or 0) for x in holding_items)
+    tot_pnl = sum(int(x.get("pnl_krw") or 0) for x in holding_items)
+    tot_pnl_pct = round((tot_pnl / tot_cost) * 100.0, 2) if tot_cost > 0 else 0.0
+
+    if red_cnt > 0:
+        red_names = ", ".join(x["name"] for x in scanned if x["traffic_light"] == "red")
+        overall = f"🔴 긴급 점검 대상 {red_cnt}종목({red_names})이 포착되었습니다. 손절선과 50일선 이탈 여부를 먼저 확인하세요."
+    elif yellow_cnt > 0:
+        overall = f"🟡 안전 {green_cnt}종목 · 주의 {yellow_cnt}종목입니다. 주의 종목의 50일 큰손선 지지와 거래량 변화를 체크하세요."
+    else:
+        overall = f"🟢 점검한 {len(scanned)}종목 모두 양호한 추세입니다! 기존 손절 안전벨트만 지키며 여유 있게 운용하세요."
+
+    return {
+        "status": "success",
+        "checked_at": now_kst.strftime("%H:%M:%S"),
+        "elapsed_sec": round(time.time() - t0, 2),
+        "items": scanned,
+        "summary": {
+            "total": len(scanned),
+            "holding": len(holding_items),
+            "green": green_cnt,
+            "yellow": yellow_cnt,
+            "red": red_cnt,
+            "total_pnl_krw": tot_pnl,
+            "total_pnl_pct": tot_pnl_pct,
+            "overall_diagnosis": overall,
+        },
+    }
+
+
+def evaluate_hedge_fund_scorecard(limit: int = 20) -> Dict[str, Any]:
+    """
+    [🎯 13인 AI 과거 심사 적중률 성적표 자동 채점]
+    히스토리에 누적된 과거 13인 심사 종목들의 심사 당시 가격 vs 실시간 현재가를 비교하여:
+    - 매수 승인(BUY) 적중률 · 평균 수익률 · 1차익절/최종목표 달성 · 손절 이탈 건수
+    - 보류/매도(HOLD/SELL) 위험 회피 방어 적중률
+    - 애널리스트 4인(차트·수급·뉴스·재무)별 실제 적중률 순위표
+    를 투명하게 자동 채점해 반환합니다.
+    """
+    t0 = time.time()
+    now_kst = datetime.now(KST)
+    hist = _load_history()[:limit]
+    if not hist:
+        return {
+            "status": "success",
+            "checked_at": now_kst.strftime("%H:%M:%S"),
+            "elapsed_sec": 0.0,
+            "items": [],
+            "analyst_leaderboard": [],
+            "summary": {
+                "total_graded": 0,
+                "buy_count": 0, "buy_win_count": 0, "buy_win_rate_pct": 0.0, "buy_avg_return_pct": 0.0,
+                "hold_count": 0, "hold_defense_count": 0, "hold_defense_rate_pct": 0.0,
+                "overall_hit_rate_pct": 0.0,
+                "best_pick": None, "worst_pick": None,
+                "easy_verdict": "아직 채점할 과거 13인 심사 이력이 없습니다. 종목을 분석하면 자동으로 성적표가 누적됩니다.",
+            },
+        }
+
+    # 중복 심볼 시세 호출을 줄이기 위해 고유 심볼만 병렬 조회
+    sym_meta: Dict[str, bool] = {}
+    for h in hist:
+        sym = str(h.get("symbol") or "").split(".")[0].upper()
+        if sym and sym not in sym_meta:
+            sym_meta[sym] = bool(h.get("is_us", not re.match(r"^\d{6}$", sym)))
+
+    live_quotes: Dict[str, Tuple[float, float]] = {}
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(sym_meta))))
+    try:
+        fut_map = {ex.submit(_fetch_realtime_quote_fast, sym, is_us): sym for sym, is_us in sym_meta.items()}
+        for fut, sym in fut_map.items():
+            try:
+                lp, chg, _, _, _ = fut.result(timeout=6.0)
+                if lp > 0:
+                    live_quotes[sym] = (lp, float(chg or 0.0))
+            except Exception:
+                pass
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+
+    graded_items: List[Dict[str, Any]] = []
+    analyst_stats: Dict[str, Dict[str, Any]] = {
+        "technical": {"key": "technical", "name": "차트 애널리스트", "emoji": "📈", "hits": 0, "total": 0},
+        "flow": {"key": "flow", "name": "수급 애널리스트", "emoji": "🐳", "hits": 0, "total": 0},
+        "news": {"key": "news", "name": "뉴스·재료 애널리스트", "emoji": "📰", "hits": 0, "total": 0},
+        "fundamental": {"key": "fundamental", "name": "재무·실적 애널리스트", "emoji": "📊", "hits": 0, "total": 0},
+    }
+
+    for h in hist:
+        sym = str(h.get("symbol") or "").split(".")[0].upper()
+        name = str(h.get("name") or sym)
+        is_us = bool(h.get("is_us", not re.match(r"^\d{6}$", sym)))
+        review_price = float(h.get("price") or 0.0)
+        if review_price <= 0:
+            continue
+
+        live_p, live_chg = live_quotes.get(sym, (review_price, 0.0))
+        ret_pct = round(((live_p - review_price) / review_price) * 100.0, 2)
+
+        pm = h.get("pm_decision") or {}
+        action = str(pm.get("action") or h.get("decision") or "HOLD").upper()
+        conf = int(pm.get("confidence") or h.get("confidence") or 50)
+        plan = h.get("trade_plan") or {}
+        tp1 = float(plan.get("target_1_price") or 0.0)
+        tp_final = float(plan.get("target_price") or 0.0)
+        sl = float(plan.get("stop_loss_price") or 0.0)
+        analyzed_at = str(h.get("analyzed_at") or "")
+
+        is_buy = action in ("BUY", "STRONG_BUY")
+        if is_buy:
+            if tp_final > 0 and live_p >= tp_final:
+                outcome_status = "hit"
+                outcome_badge = f"🏆 최종목표 달성 ({ret_pct:+.2f}%)"
+                easy_note = "13인이 제시한 최종 목표가에 도달한 대성공 판정입니다!"
+            elif tp1 > 0 and live_p >= tp1:
+                outcome_status = "hit"
+                outcome_badge = f"🎯 1차익절 달성 ({ret_pct:+.2f}%)"
+                easy_note = "1차 익절 타점을 돌파해 절반 수익 실현이 가능했던 적중 판정입니다."
+            elif sl > 0 and live_p <= sl:
+                outcome_status = "miss"
+                outcome_badge = f"🛡️ 손절선 이탈 ({ret_pct:+.2f}%)"
+                easy_note = "손절 안전벨트 아래로 내려간 실패 사례입니다. 손절 원칙 준수가 중요했습니다."
+            elif ret_pct > 0:
+                outcome_status = "hit"
+                outcome_badge = f"🟢 수익 진행 중 ({ret_pct:+.2f}%)"
+                easy_note = "매수 승인 이후 플러스 수익 구간에서 순항 중입니다."
+            elif ret_pct == 0:
+                outcome_status = "neutral"
+                outcome_badge = "⚪ 보합 대기 (0.00%)"
+                easy_note = "심사 시점 가격 부근에서 등락 중입니다."
+            else:
+                outcome_status = "miss"
+                outcome_badge = f"🟡 눌림 조정 ({ret_pct:+.2f}%)"
+                easy_note = f"심사 당시보다 소폭 조정 중이며 손절선({_fmt_price(sl, is_us)}) 위에서 관찰 구간입니다."
+        else:
+            if ret_pct < -0.3:
+                outcome_status = "hit"
+                outcome_badge = f"✅ 하락 방어 적중 ({ret_pct:+.2f}%)"
+                easy_note = f"13인이 보류·경계한 뒤 실제로 {abs(ret_pct):.1f}% 하락해 손실을 막아냈습니다!"
+            elif ret_pct >= 3.0:
+                outcome_status = "miss"
+                outcome_badge = f"😅 기회 놓침 (+{ret_pct:.2f}%)"
+                easy_note = f"보수적으로 보류했으나 이후 +{ret_pct:.1f}% 상승한 아쉬운 사례입니다."
+            else:
+                outcome_status = "neutral"
+                outcome_badge = f"⚪ 관망 적정 ({ret_pct:+.2f}%)"
+                easy_note = "큰 방향성 없이 횡보해 관망 판정이 합리적이었습니다."
+
+        # 애널리스트 4인별 적중률 누적 채점
+        for a in (h.get("analysts") or []):
+            role_txt = str(a.get("role") or a.get("title") or a.get("id") or "").lower()
+            stance = str(a.get("stance") or a.get("vote") or a.get("verdict") or "").upper()
+            bucket = None
+            if any(k in role_txt for k in ("차트", "기술", "tech")):
+                bucket = "technical"
+            elif any(k in role_txt for k in ("수급", "외인", "기관", "flow", "quant")):
+                bucket = "flow"
+            elif any(k in role_txt for k in ("뉴스", "재료", "news", "sent")):
+                bucket = "news"
+            elif any(k in role_txt for k in ("재무", "실적", "펀더", "fund")):
+                bucket = "fundamental"
+            if bucket and abs(ret_pct) >= 0.3:
+                is_pos_call = any(k in stance for k in ("BUY", "BULL", "긍정", "강세", "매수", "우호"))
+                is_neg_call = any(k in stance for k in ("SELL", "BEAR", "부정", "약세", "매도", "경계", "주의"))
+                if is_pos_call:
+                    analyst_stats[bucket]["total"] += 1
+                    if ret_pct > 0:
+                        analyst_stats[bucket]["hits"] += 1
+                elif is_neg_call:
+                    analyst_stats[bucket]["total"] += 1
+                    if ret_pct < 0:
+                        analyst_stats[bucket]["hits"] += 1
+
+        graded_items.append({
+            "id": h.get("id"),
+            "symbol": sym,
+            "name": name,
+            "is_us": is_us,
+            "analyzed_at": analyzed_at,
+            "action": action,
+            "confidence": conf,
+            "review_price": review_price,
+            "review_price_str": _fmt_price(review_price, is_us),
+            "live_price": live_p,
+            "live_price_str": _fmt_price(live_p, is_us),
+            "live_day_chg": round(live_chg, 2),
+            "actual_return_pct": ret_pct,
+            "target_1_str": _fmt_price(tp1, is_us) if tp1 > 0 else "-",
+            "target_str": _fmt_price(tp_final, is_us) if tp_final > 0 else "-",
+            "stop_loss_str": _fmt_price(sl, is_us) if sl > 0 else "-",
+            "outcome_status": outcome_status,
+            "outcome_badge": outcome_badge,
+            "easy_note": easy_note,
+        })
+
+    buy_rows = [x for x in graded_items if x["action"] in ("BUY", "STRONG_BUY")]
+    hold_rows = [x for x in graded_items if x["action"] not in ("BUY", "STRONG_BUY")]
+
+    buy_wins = [x for x in buy_rows if x["outcome_status"] == "hit"]
+    buy_win_rate = round((len(buy_wins) / len(buy_rows)) * 100.0, 1) if buy_rows else 0.0
+    buy_avg_ret = round(sum(x["actual_return_pct"] for x in buy_rows) / len(buy_rows), 2) if buy_rows else 0.0
+
+    hold_defs = [x for x in hold_rows if x["outcome_status"] == "hit"]
+    hold_def_rate = round((len(hold_defs) / len(hold_rows)) * 100.0, 1) if hold_rows else 0.0
+
+    decisive_rows = [x for x in graded_items if x["outcome_status"] in ("hit", "miss")]
+    overall_hit_rate = round((sum(1 for x in decisive_rows if x["outcome_status"] == "hit") / len(decisive_rows)) * 100.0, 1) if decisive_rows else 0.0
+
+    best_pick = max(graded_items, key=lambda x: x["actual_return_pct"]) if graded_items else None
+    worst_pick = min(graded_items, key=lambda x: x["actual_return_pct"]) if graded_items else None
+
+    leaderboard = []
+    for st in analyst_stats.values():
+        rate = round((st["hits"] / st["total"]) * 100.0, 1) if st["total"] > 0 else None
+        leaderboard.append({**st, "hit_rate_pct": rate})
+    leaderboard.sort(key=lambda x: (x["hit_rate_pct"] is None, -(x["hit_rate_pct"] or 0.0), -x["total"]))
+
+    if buy_rows and hold_rows:
+        easy_verdict = (
+            f"13인 AI가 '매수 승인'한 {len(buy_rows)}종목 중 {len(buy_wins)}종목 수익(승률 {buy_win_rate:.0f}% · 평균 {buy_avg_ret:+.2f}%), "
+            f"'보류·경계'한 {len(hold_rows)}종목 중 {len(hold_defs)}종목은 실제 하락을 피했습니다(종합 적중률 {overall_hit_rate:.0f}%)."
+        )
+    elif buy_rows:
+        easy_verdict = f"13인 AI '매수 승인' {len(buy_rows)}종목 중 {len(buy_wins)}종목이 수익 구간(승률 {buy_win_rate:.0f}% · 평균 {buy_avg_ret:+.2f}%)입니다."
+    else:
+        easy_verdict = f"최근 심사 {len(graded_items)}건 중 보류·방어 판정 {len(hold_defs)}건이 실제 하락 회피에 적중했습니다."
+
+    return {
+        "status": "success",
+        "checked_at": now_kst.strftime("%H:%M:%S"),
+        "elapsed_sec": round(time.time() - t0, 2),
+        "items": graded_items,
+        "analyst_leaderboard": leaderboard,
+        "summary": {
+            "total_graded": len(graded_items),
+            "buy_count": len(buy_rows),
+            "buy_win_count": len(buy_wins),
+            "buy_win_rate_pct": buy_win_rate,
+            "buy_avg_return_pct": buy_avg_ret,
+            "hold_count": len(hold_rows),
+            "hold_defense_count": len(hold_defs),
+            "hold_defense_rate_pct": hold_def_rate,
+            "overall_hit_rate_pct": overall_hit_rate,
+            "best_pick": {"name": best_pick["name"], "return_pct": best_pick["actual_return_pct"], "action": best_pick["action"]} if best_pick else None,
+            "worst_pick": {"name": worst_pick["name"], "return_pct": worst_pick["actual_return_pct"], "action": worst_pick["action"]} if worst_pick else None,
+            "easy_verdict": easy_verdict,
+        },
+    }
