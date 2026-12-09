@@ -102,9 +102,30 @@ interface RuntimeChar {
     docColor: string;
     speech: string;
     speechTone: 'normal' | 'bull' | 'bear' | 'gold';
+    speechReveal: number; // 0..1 타이핑 애니메이션 진행도
     walkPhase: number;
     facing: number;
     idleTimer: number;
+    blinkPhase: number;
+}
+
+interface Particle {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    color: string;
+    size: number;
+    life: number;
+    maxLife: number;
+}
+
+interface FloatingEmoji {
+    x: number;
+    y: number;
+    emoji: string;
+    life: number;
+    maxLife: number;
 }
 
 interface FlyDoc {
@@ -148,6 +169,17 @@ export default function TradingOfficeAnimation({
     const [hoveredAgent, setHoveredAgent] = useState<string | null>(null);
     const [consoleTab, setConsoleTab] = useState<'all' | 'debate' | 'risk'>('all');
     const [clockStr, setClockStr] = useState<string>('');
+    const [liveSubtitle, setLiveSubtitle] = useState<{
+        speaker: string;
+        role: string;
+        text: string;
+        tone: 'normal' | 'bull' | 'bear' | 'gold';
+    }>({
+        speaker: '권혁진',
+        role: 'PM실장',
+        text: '13인 헤지펀드 관제실 라이브 가동 중 · 종목을 선택하시면 실시간 끝장토론이 시작됩니다.',
+        tone: 'gold',
+    });
 
     const effectiveStage = isAnalyzing ? Math.max(1, activeStage) : replayStage;
 
@@ -227,15 +259,22 @@ export default function TradingOfficeAnimation({
             docColor: '#38bdf8',
             speech: '',
             speechTone: 'normal',
+            speechReveal: 1,
             walkPhase: idx * 0.7,
             facing: 1,
             idleTimer: 1.4 + (idx % 5) * 1.1,
+            blinkPhase: idx * 1.9,
         }))
     );
 
     const docsRef = useRef<FlyDoc[]>([]);
+    const particlesRef = useRef<Particle[]>([]);
+    const emojisRef = useRef<FloatingEmoji[]>([]);
     const prevStageRef = useRef<number>(0);
     const stampPopRef = useRef<number>(0);
+    const clashTimerRef = useRef<number>(0);
+    const relayTimerRef = useRef<number>(1.8);
+    const lastSubTextRef = useRef<string>('');
 
     // 60fps 픽셀 트레이딩 오피스 렌더 루프
     useEffect(() => {
@@ -259,6 +298,29 @@ export default function TradingOfficeAnimation({
                 } else if (stage === 4) {
                     docsRef.current.push({ fromX: 392, fromY: 382, toX: 132, toY: 392, progress: 0, color: '#f59e0b', label: '최종 보고서' });
                     stampPopRef.current = 1.0;
+                    // 🎆 PM 결재 도장 쾅! 황금/에메랄드 컨페티 폭발
+                    const confColors = pmDec === 'BUY' ? ['#10b981', '#34d399', '#fbbf24', '#fef08a'] : ['#f59e0b', '#fbbf24', '#38bdf8', '#f43f5e'];
+                    for (let k = 0; k < 28; k++) {
+                        const ang = (Math.PI * 2 * k) / 28 + Math.random() * 0.25;
+                        const spd = 45 + Math.random() * 85;
+                        particlesRef.current.push({
+                            x: 132,
+                            y: 416,
+                            vx: Math.cos(ang) * spd,
+                            vy: Math.sin(ang) * spd - 35,
+                            color: confColors[k % confColors.length],
+                            size: 3 + Math.floor(Math.random() * 3),
+                            life: 1.1 + Math.random() * 0.5,
+                            maxLife: 1.6,
+                        });
+                    }
+                    emojisRef.current.push({
+                        x: 132,
+                        y: 356,
+                        emoji: pmDec === 'BUY' ? '🎉' : pmDec === 'SELL' ? '🛑' : '🤔',
+                        life: 1.6,
+                        maxLife: 1.6,
+                    });
                     if (pmDec === 'BUY') {
                         setTimeout(() => {
                             docsRef.current.push({ fromX: 160, fromY: 392, toX: 650, toY: 386, progress: 0, color: '#10b981', label: '⚡ 매수 승인!' });
@@ -271,6 +333,7 @@ export default function TradingOfficeAnimation({
                 const sum = sMap[c.def.id];
                 c.carryingDoc = false;
                 c.speechTone = 'normal';
+                c.speechReveal = 0;
 
                 if (stage === 1) {
                     // 1단계: 애널리스트 4명 중 차트·수급 담당이 문을 통해 중앙 회의실로 서류 배달, 뉴스·재무는 자리에서 보고서 완성!
@@ -382,27 +445,120 @@ export default function TradingOfficeAnimation({
                     prevStageRef.current = 0;
                 }
 
-                // 캐릭터 길찾기 이동 & 대기 시 자연스러운 사무실 산책
+                // 캐릭터 길찾기 이동 & 대기 시 살아 움직이는 자율 라이브 회의/산책
+                if (st.effectiveStage === 0) {
+                    relayTimerRef.current -= dt;
+                    if (relayTimerRef.current <= 0) {
+                        relayTimerRef.current = 3.2 + Math.random() * 1.8;
+                        const speakerIdx = Math.floor(Math.random() * charsRef.current.length);
+                        const spChar = charsRef.current[speakerIdx];
+                        const sum = st.summariesMap[spChar.def.id];
+                        const rawLine =
+                            sum?.speech ||
+                            sum?.badge ||
+                            spChar.def.idleSpeech[Math.floor(Math.random() * spChar.def.idleSpeech.length)];
+                        spChar.speech = rawLine.length > 20 ? `${rawLine.slice(0, 19)}…` : rawLine;
+                        spChar.speechTone = sum?.tone === 'bull' ? 'bull' : sum?.tone === 'bear' ? 'bear' : spChar.def.id === 'portfolio_manager' ? 'gold' : 'normal';
+                        spChar.speechReveal = 0;
+
+                        // 동료 반응 이모지 팝업!
+                        const reactionPool = spChar.speechTone === 'bull' ? ['🔥', '👍', '📈'] : spChar.speechTone === 'bear' ? ['⚠️', '🤔', '🛡️'] : ['💡', '📊', '✅'];
+                        emojisRef.current.push({
+                            x: spChar.x + (Math.random() - 0.5) * 16,
+                            y: spChar.y - 34,
+                            emoji: reactionPool[Math.floor(Math.random() * reactionPool.length)],
+                            life: 1.35,
+                            maxLife: 1.35,
+                        });
+
+                        // 가끔 서류 들고 옆 방에 보고하러 걸어가는 생생한 연출!
+                        if (Math.random() < 0.35 && spChar.waypoints.length === 0) {
+                            if (spChar.def.room === 'analysts') {
+                                spChar.waypoints = [DOORS.analystsToDebate, { x: 310, y: 145 }, DOORS.analystsToDebate, { x: spChar.def.homeX, y: spChar.def.homeY }];
+                                spChar.carryingDoc = true;
+                                spChar.docColor = '#38bdf8';
+                            } else if (spChar.def.id === 'trader') {
+                                spChar.waypoints = [{ x: 562, y: 372 }, DOORS.riskToTrading, { x: 440, y: 345 }, DOORS.riskToTrading, { x: spChar.def.homeX, y: spChar.def.homeY }];
+                                spChar.carryingDoc = true;
+                                spChar.docColor = '#fbbf24';
+                            }
+                        }
+
+                        if (rawLine !== lastSubTextRef.current) {
+                            lastSubTextRef.current = rawLine;
+                            setLiveSubtitle({
+                                speaker: spChar.def.name,
+                                role: spChar.def.shortRole,
+                                text: rawLine,
+                                tone: spChar.speechTone,
+                            });
+                        }
+                    }
+                } else {
+                    // 회의 진행 중일 때 단계별 대표 발언자 자막 동기화
+                    const stageRepId =
+                        st.effectiveStage === 1
+                            ? 'chart_analyst'
+                            : st.effectiveStage === 2
+                            ? 'bull_researcher'
+                            : st.effectiveStage === 3
+                            ? 'trader'
+                            : 'portfolio_manager';
+                    const repChar = charsRef.current.find((x) => x.def.id === stageRepId);
+                    if (repChar && repChar.speech && repChar.speech !== lastSubTextRef.current) {
+                        lastSubTextRef.current = repChar.speech;
+                        setLiveSubtitle({
+                            speaker: repChar.def.name,
+                            role: repChar.def.shortRole,
+                            text: repChar.speech,
+                            tone: repChar.speechTone,
+                        });
+                    }
+                }
+
+                // ⚔️ 2단계 매수파 vs 매도파 끝장토론 에너지 불꽃 스파크 생성!
+                if (st.effectiveStage === 2) {
+                    clashTimerRef.current -= dt;
+                    if (clashTimerRef.current <= 0) {
+                        clashTimerRef.current = 0.14;
+                        for (let k = 0; k < 4; k++) {
+                            const isBullSpark = k % 2 === 0;
+                            particlesRef.current.push({
+                                x: 392 + (Math.random() - 0.5) * 14,
+                                y: 158 + (Math.random() - 0.5) * 10,
+                                vx: (Math.random() - 0.5) * 90,
+                                vy: -25 - Math.random() * 55,
+                                color: isBullSpark ? '#10b981' : '#f43f5e',
+                                size: 2.5 + Math.random() * 2,
+                                life: 0.45 + Math.random() * 0.25,
+                                maxLife: 0.7,
+                            });
+                        }
+                    }
+                }
+
                 charsRef.current.forEach((c, idx) => {
+                    // 말풍선 타자기 진행
+                    if (c.speech && c.speechReveal < 1) {
+                        c.speechReveal = Math.min(1, c.speechReveal + dt * 2.4);
+                    }
+                    c.blinkPhase += dt;
+
                     if (st.effectiveStage === 0 && c.waypoints.length === 0) {
                         c.idleTimer -= dt;
                         if (c.idleTimer <= 0) {
-                            c.idleTimer = 3.0 + ((idx * 1.3 + now * 0.001) % 3.5);
-                            if (Math.random() < 0.42) {
+                            c.idleTimer = 3.2 + ((idx * 1.3 + now * 0.001) % 3.5);
+                            if (Math.random() < 0.45) {
                                 c.waypoints = [
                                     {
-                                        x: c.def.homeX + (Math.random() - 0.5) * 28,
-                                        y: c.def.homeY + (Math.random() - 0.5) * 18,
+                                        x: c.def.homeX + (Math.random() - 0.5) * 26,
+                                        y: c.def.homeY + (Math.random() - 0.5) * 16,
                                     },
                                 ];
                             } else {
                                 c.waypoints = [{ x: c.def.homeX, y: c.def.homeY }];
                             }
-                            if (Math.random() < 0.48) {
-                                const sum = st.summariesMap[c.def.id];
-                                c.speech = sum?.badge || c.def.idleSpeech[Math.floor(Math.random() * c.def.idleSpeech.length)];
-                                c.speechTone = 'normal';
-                            } else {
+                            if (Math.random() < 0.35) {
                                 c.speech = '';
                             }
                             c.carryingDoc = false;
@@ -414,12 +570,12 @@ export default function TradingOfficeAnimation({
                         const dx = target.x - c.x;
                         const dy = target.y - c.y;
                         const dist = Math.hypot(dx, dy);
-                        const speed = st.effectiveStage > 0 ? 155 : 44;
+                        const speed = st.effectiveStage > 0 ? 155 : 58;
                         if (dist > 2) {
                             const step = Math.min(dist, speed * dt);
                             c.x += (dx / dist) * step;
                             c.y += (dy / dist) * step;
-                            c.walkPhase += dt * (st.effectiveStage > 0 ? 14 : 7);
+                            c.walkPhase += dt * (st.effectiveStage > 0 ? 14 : 8.5);
                             if (Math.abs(dx) > 0.5) c.facing = dx >= 0 ? 1 : -1;
                         } else {
                             c.x = target.x;
@@ -432,6 +588,26 @@ export default function TradingOfficeAnimation({
                 docsRef.current = docsRef.current
                     .map((d) => ({ ...d, progress: d.progress + dt * 0.95 }))
                     .filter((d) => d.progress <= 1.0);
+
+                // 파티클 물리 업데이트
+                particlesRef.current = particlesRef.current
+                    .map((p) => ({
+                        ...p,
+                        x: p.x + p.vx * dt,
+                        y: p.y + p.vy * dt,
+                        vy: p.vy + 140 * dt,
+                        life: p.life - dt,
+                    }))
+                    .filter((p) => p.life > 0);
+
+                // 떠다니는 리액션 이모지 업데이트
+                emojisRef.current = emojisRef.current
+                    .map((em) => ({
+                        ...em,
+                        y: em.y - 22 * dt,
+                        life: em.life - dt,
+                    }))
+                    .filter((em) => em.life > 0);
 
                 if (stampPopRef.current > 0) {
                     stampPopRef.current = Math.max(0, stampPopRef.current - dt * 1.4);
@@ -617,14 +793,67 @@ export default function TradingOfficeAnimation({
             ctx.fillRect(637, 407, 26, 4);
 
             // 4. AI 직원 13명 픽셀 캐릭터 (Y좌표 정렬)
+            // 3.5 ✨ 활성 회의실 스포트라이트 & 맥동 조명 (지금 회의 중인 방 강조!)
+            if (st.effectiveStage > 0) {
+                const pulse = 0.12 + Math.sin(now * 0.006) * 0.06;
+                const spotMap: Record<number, { x: number; y: number; w: number; h: number; col: string }> = {
+                    1: { x: 12, y: 12, w: 238, h: 294, col: `rgba(56, 189, 248, ${pulse})` },
+                    2: { x: 262, y: 12, w: 260, h: 256, col: `rgba(168, 85, 247, ${pulse})` },
+                    3: { x: 262, y: 280, w: 260, h: 178, col: `rgba(245, 158, 11, ${pulse})` },
+                    4: { x: 12, y: 318, w: 238, h: 140, col: `rgba(16, 185, 129, ${pulse + 0.04})` },
+                };
+                const sp = spotMap[st.effectiveStage];
+                if (sp) {
+                    ctx.fillStyle = sp.col;
+                    ctx.fillRect(sp.x, sp.y, sp.w, sp.h);
+                    ctx.strokeStyle = sp.col.replace(/[\d.]+\)$/, '0.75)');
+                    ctx.lineWidth = 2.5;
+                    ctx.strokeRect(sp.x + 1, sp.y + 1, sp.w - 2, sp.h - 2);
+                }
+            }
+
+            // ⚔️ 2단계 토론실 중앙 매수파 vs 매도파 배틀 마크
+            if (st.effectiveStage === 2) {
+                const vsScale = 1 + Math.sin(now * 0.012) * 0.14;
+                ctx.save();
+                ctx.translate(392, 160);
+                ctx.scale(vsScale, vsScale);
+                drawPixelRect(ctx, -20, -11, 40, 22, '#0f172a', '#f59e0b', 1.8);
+                ctx.fillStyle = '#fef08a';
+                ctx.font = 'bold 11px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('⚔️ VS', 0, 4);
+                ctx.restore();
+            }
+
             const sorted = [...charsRef.current].sort((a, b) => a.y - b.y);
             sorted.forEach((c) => {
                 const isMoving = c.waypoints.length > 0;
-                const bob = isMoving ? Math.abs(Math.sin(c.walkPhase)) * 3.5 : Math.sin(now * 0.004 + c.def.homeX) * 0.7;
+                const isSpeaking = Boolean(c.speech);
+                const bob = isMoving
+                    ? Math.abs(Math.sin(c.walkPhase)) * 3.5
+                    : isSpeaking
+                    ? Math.abs(Math.sin(now * 0.01)) * 2.2
+                    : Math.sin(now * 0.004 + c.def.homeX) * 0.7;
                 const legSwing = isMoving ? Math.sin(c.walkPhase) * 3 : 0;
                 const cx = Math.round(c.x);
                 const cy = Math.round(c.y - bob);
                 const isHover = st.hoveredId === c.def.id;
+
+                // 🎙️ 발언자 발밑 맥동 음파 링
+                if (isSpeaking) {
+                    const ringPhase = (now * 0.0022 + c.def.homeX * 0.01) % 1;
+                    ctx.beginPath();
+                    ctx.ellipse(c.x, c.y + 12, 11 + ringPhase * 12, 4.5 + ringPhase * 5, 0, 0, Math.PI * 2);
+                    ctx.strokeStyle =
+                        c.speechTone === 'bull'
+                            ? `rgba(16, 185, 129, ${0.75 * (1 - ringPhase)})`
+                            : c.speechTone === 'bear'
+                            ? `rgba(244, 63, 94, ${0.75 * (1 - ringPhase)})`
+                            : `rgba(251, 191, 36, ${0.75 * (1 - ringPhase)})`;
+                    ctx.lineWidth = 1.8;
+                    ctx.stroke();
+                }
 
                 // 바닥 그림자
                 ctx.beginPath();
@@ -648,9 +877,14 @@ export default function TradingOfficeAnimation({
                 drawPixelRect(ctx, cx - 8, cy - 6, 16, 13, c.def.shirt, '#1e1b18');
                 // 넥타이
                 drawPixelRect(ctx, cx - 1, cy - 4, 2, 7, '#f8fafc');
-                // 양팔
+                // 양팔 (발언 중일 때 한쪽 팔을 번쩍 들어 제스처!)
+                const gestureLift = isSpeaking ? Math.sin(now * 0.014) * 2.5 : 0;
                 drawPixelRect(ctx, cx - 11, cy - 4, 3, 9, c.def.shirt, '#1e1b18');
-                drawPixelRect(ctx, cx + 8, cy - 4, 3, 9, c.def.shirt, '#1e1b18');
+                if (isSpeaking && !c.carryingDoc) {
+                    drawPixelRect(ctx, cx + 8, cy - 11 + gestureLift, 3, 10, c.def.shirt, '#1e1b18');
+                } else {
+                    drawPixelRect(ctx, cx + 8, cy - 4, 3, 9, c.def.shirt, '#1e1b18');
+                }
 
                 // 들고 이동하는 결재 서류!
                 if (c.carryingDoc) {
@@ -664,11 +898,17 @@ export default function TradingOfficeAnimation({
                 drawPixelRect(ctx, cx - 8, cy - 21, 16, 15, '#fde2c4', '#2e2014');
                 // 머리카락
                 drawPixelRect(ctx, cx - 9, cy - 23, 18, 7, c.def.hair);
-                // 눈 & 안경
+                // 눈 깜빡임(blink) & 안경
                 const es = c.facing;
+                const isBlinking = (c.blinkPhase % 4.2) > 4.08;
                 ctx.fillStyle = '#0f172a';
-                ctx.fillRect(cx - 4 + es, cy - 14, 2, 3);
-                ctx.fillRect(cx + 2 + es, cy - 14, 2, 3);
+                if (isBlinking) {
+                    ctx.fillRect(cx - 4 + es, cy - 13, 3, 1);
+                    ctx.fillRect(cx + 2 + es, cy - 13, 3, 1);
+                } else {
+                    ctx.fillRect(cx - 4 + es, cy - 14, 2, 3);
+                    ctx.fillRect(cx + 2 + es, cy - 14, 2, 3);
+                }
                 if (c.def.glasses) {
                     ctx.strokeStyle = '#334155';
                     ctx.lineWidth = 1;
@@ -686,11 +926,13 @@ export default function TradingOfficeAnimation({
                 ctx.fillText(label, cx, c.y + 24.5);
                 ctx.textAlign = 'left';
 
-                // 사진 속 감성 그대로! 깔끔한 흰색 픽셀 말풍선(검은 1.5px 테두리 + 꼬리)
+                // 사진 속 감성 그대로! 타이핑 애니메이션 말풍선
                 if (c.speech) {
                     ctx.font = 'bold 10px sans-serif';
-                    const sp = c.speech.length > 17 ? `${c.speech.slice(0, 16)}…` : c.speech;
-                    const bw = ctx.measureText(sp).width + 14;
+                    const fullSp = c.speech.length > 18 ? `${c.speech.slice(0, 17)}…` : c.speech;
+                    const visCount = Math.max(2, Math.ceil(fullSp.length * c.speechReveal));
+                    const sp = fullSp.slice(0, visCount);
+                    const bw = ctx.measureText(fullSp).width + 14;
                     const bx = Math.max(8, Math.min(W - bw - 8, cx - bw / 2));
                     const by = cy - 46;
                     const borderCol =
@@ -720,8 +962,36 @@ export default function TradingOfficeAnimation({
                 ctx.textAlign = 'left';
             });
 
-            // 6. PM 최종 결재 도장 '쾅!' 이펙트
+            // 5.5 ✨ 불꽃·컨페티 파티클 & 떠다니는 리액션 이모지 렌더링
+            particlesRef.current.forEach((p) => {
+                ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+                ctx.fillStyle = p.color;
+                ctx.fillRect(Math.round(p.x), Math.round(p.y), Math.round(p.size), Math.round(p.size));
+            });
+            ctx.globalAlpha = 1;
+
+            emojisRef.current.forEach((em) => {
+                ctx.globalAlpha = Math.max(0, Math.min(1, (em.life / em.maxLife) * 1.4));
+                ctx.font = '14px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(em.emoji, Math.round(em.x), Math.round(em.y));
+            });
+            ctx.globalAlpha = 1;
+            ctx.textAlign = 'left';
+
+            // 6. PM 최종 결재 도장 '쾅!' 충격파 + 스탬프 이펙트
             if ((st.effectiveStage === 4 || stampPopRef.current > 0) && st.pmDecision) {
+                if (stampPopRef.current > 0.05) {
+                    const waveR = (1 - stampPopRef.current) * 65 + 16;
+                    ctx.beginPath();
+                    ctx.arc(132, 424, waveR, 0, Math.PI * 2);
+                    ctx.strokeStyle =
+                        st.pmDecision === 'BUY'
+                            ? `rgba(16, 185, 129, ${stampPopRef.current * 0.85})`
+                            : `rgba(245, 158, 11, ${stampPopRef.current * 0.85})`;
+                    ctx.lineWidth = 3;
+                    ctx.stroke();
+                }
                 const scale = 1 + stampPopRef.current * 0.5;
                 ctx.save();
                 ctx.translate(132, 444);
@@ -820,6 +1090,27 @@ export default function TradingOfficeAnimation({
                             hoveredAgent ? 'cursor-pointer' : 'cursor-default'
                         }`}
                     />
+                    {/* 🎙️ 실시간 라이브 회의 중계 자막 바 */}
+                    <div className="mt-2 px-3 py-1.5 rounded-lg bg-[#0d121b] border border-amber-500/30 flex items-center gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[10px] font-black shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping" />
+                            LIVE 회의
+                        </span>
+                        <span className="font-black text-amber-300 shrink-0">
+                            {liveSubtitle.speaker}({liveSubtitle.role}):
+                        </span>
+                        <span
+                            className={`font-bold truncate ${
+                                liveSubtitle.tone === 'bull'
+                                    ? 'text-emerald-300'
+                                    : liveSubtitle.tone === 'bear'
+                                    ? 'text-rose-300'
+                                    : 'text-zinc-100'
+                            }`}
+                        >
+                            &ldquo;{liveSubtitle.text}&rdquo;
+                        </span>
+                    </div>
                 </div>
 
                 {/* 우측 AGENT CONSOLE (사진 속 우측 터미널 패널 그대로 구현!) */}
