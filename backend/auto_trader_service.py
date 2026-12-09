@@ -798,8 +798,8 @@ def _analyze_chart_technicals(symbol: str, current_price: float) -> Dict[str, An
 
     try:
         if not is_us:
-            # 네이버 금융 실시간 일봉 차트 XML API (최근 30봉) — 0.15초 내 초고속 응답
-            url = f"https://fchart.stock.naver.com/sise.nhn?symbol={symbol}&timeframe=day&count=30&requestType=0"
+            # 네이버 금융 실시간 일봉 차트 XML API (최근 60봉 — 50일선·VCP·신고가 정밀 계산)
+            url = f"https://fchart.stock.naver.com/sise.nhn?symbol={symbol}&timeframe=day&count=60&requestType=0"
             r = requests.get(url, timeout=2.5)
             import re
             items = re.findall(r'data="([^"]+)"', r.text)
@@ -812,8 +812,8 @@ def _analyze_chart_technicals(symbol: str, current_price: float) -> Dict[str, An
                         closes.append(c_val)
                         volumes.append(v_val)
         else:
-            # 해외주식/ETF: Yahoo Finance Chart v8 API (최근 1개월 일봉)
-            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1mo"
+            # 해외주식/ETF: Yahoo Finance Chart v8 API (최근 3개월 일봉 — 50일선·VCP·신고가 정밀 계산)
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=3mo"
             r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=2.5)
             res_list = r.json().get("chart", {}).get("result", [])
             if res_list:
@@ -930,15 +930,90 @@ def _analyze_chart_technicals(symbol: str, current_price: float) -> Dict[str, An
     if bt_win_rate >= 70.0:
         chart_score += 2.5
 
+    # (E) [🏛️ 월가 전설 5대 거장(Wall Street Legends) 정량 합의 엔진]
+    # 1) 윌리엄 오닐(CAN SLIM) 2) 마크 미너비니(SEPA 2단계·VCP) 3) 버핏·린치(안전마진 눌림목)
+    # 4) 제시 리버모어(피벗 추세 추종) 5) 레이 달리오(올웨더 변동성 역가중 리스크 방어)
+    ma50 = sum(closes[-50:]) / min(50, len(closes)) if len(closes) >= 25 else ma20
+    ma50_gap_pct = round(((closes[-1] - ma50) / ma50) * 100.0, 2) if ma50 > 0 else 0.0
+    high20 = max(closes[-20:]) if len(closes) >= 20 else max(closes)
+    ret5_pct = round(((closes[-1] - closes[-6]) / closes[-6]) * 100.0, 2) if len(closes) >= 6 and closes[-6] > 0 else 0.0
+
+    # 최근 10거래일 일간 평균 변동폭(ATR% 근사) & VCP 변동성 수축률
+    daily_moves = [
+        abs((closes[i] - closes[i - 1]) / closes[i - 1]) * 100.0
+        for i in range(max(1, len(closes) - 10), len(closes))
+        if closes[i - 1] > 0
+    ]
+    atr_pct = round(sum(daily_moves) / len(daily_moves), 2) if daily_moves else 2.5
+    vcp_ratio = 1.0
+    if len(closes) >= 18:
+        r5 = (max(closes[-5:]) - min(closes[-5:])) / max(1e-6, min(closes[-5:]))
+        r15 = (max(closes[-18:-5]) - min(closes[-18:-5])) / max(1e-6, min(closes[-18:-5]))
+        if r15 > 0:
+            vcp_ratio = round(r5 / r15, 2)
+
+    masters_score = 0.0
+    masters_badges: List[str] = []
+    masters_hits = 0
+
+    # ① 윌리엄 오닐: 20일 신고가 돌파/근접 + 거래량 1.45배 폭증 + 50일선 위
+    if closes[-1] >= high20 * 0.985 and vol_ratio >= 1.45 and closes[-1] >= ma50:
+        masters_score += 5.5
+        masters_hits += 1
+        masters_badges.append("🔥 오닐 신고가돌파")
+
+    # ② 마크 미너비니: SEPA 2단계 정배열(주가>20일선>50일선) + VCP 변동성 수축 / 4단계 하락 역배열 강력 감점
+    if closes[-1] > ma20 and ma20 >= ma50 * 0.995:
+        if vcp_ratio <= 0.88:
+            masters_score += 5.5
+            masters_hits += 1
+            masters_badges.append("⚡ 미너비니 2단계·VCP")
+        else:
+            masters_score += 3.0
+            masters_hits += 1
+            masters_badges.append("⚡ 미너비니 2단계")
+    elif ma50 > 0 and closes[-1] < ma50 * 0.97:
+        masters_score -= 5.5
+        masters_badges.append("⚠️ 미너비니 4단계경계")
+
+    # ③ 워런 버핏 & 피터 린치: 상승추세(50일선 위) 내 건강한 20일선 안전마진 눌림목
+    if ma50 > 0 and closes[-1] >= ma50 and -1.5 <= ma20_gap_pct <= 3.5 and 38.0 <= rsi <= 62.0:
+        masters_score += 4.0
+        masters_hits += 1
+        masters_badges.append("🎯 버핏·린치 눌림목")
+
+    # ④ 제시 리버모어: 5일 피벗 우상향 모멘텀 + 5일선>20일선 추세 추종
+    if 2.5 <= ret5_pct <= 12.0 and ma5 > ma20 and vol_ratio >= 1.1:
+        masters_score += 4.0
+        masters_hits += 1
+        masters_badges.append("📈 리버모어 피벗추세")
+
+    # ⑤ 레이 달리오: 올웨더 안정 변동성 우대 / 투기성 고변동성 폭탄 감점
+    if 1.0 <= atr_pct <= 4.2 and closes[-1] >= ma20:
+        masters_score += 2.5
+        masters_hits += 1
+        masters_badges.append("🛡️ 달리오 안정추세")
+    elif atr_pct >= 7.5:
+        masters_score -= 5.0
+        masters_badges.append("⚠️ 달리오 고변동성")
+
+    masters_score = round(max(-8.0, min(12.0, masters_score)), 1)
+
     summary_str = "📈차트: " + " · ".join(chart_tags[:2]) if chart_tags else f"📈차트: RSI {rsi:.0f} · 20일선 지지"
     res_data = {
         "chart_score": chart_score,
         "chart_summary": summary_str,
         "rsi": rsi,
         "ma20_gap_pct": round(ma20_gap_pct, 2),
+        "ma50_gap_pct": ma50_gap_pct,
         "vol_ratio": round(vol_ratio, 2),
+        "atr_pct": atr_pct,
+        "vcp_ratio": vcp_ratio,
         "bt_win_rate": bt_win_rate,
         "bt_avg_ret": bt_avg_ret,
+        "masters_score": masters_score,
+        "masters_hits": masters_hits,
+        "masters_badges": masters_badges[:3],
     }
     _CHART_CACHE[symbol] = {"ts": now_ts, "data": res_data}
     return res_data
@@ -1347,6 +1422,16 @@ def _compute_ai_quant_score(
     elif sym_bonus <= -5.0:
         reasons.append(f"🚫 과거 손절 반복 회피 ({sym_bonus:.0f}점)")
 
+    # 2-B) [🏛️ 월가 전설 5대 거장 합의 가중치 실제 반영]
+    masters_score = float(chart_info.get("masters_score", 0.0) or 0.0)
+    masters_hits = int(chart_info.get("masters_hits", 0) or 0)
+    masters_badges = list(chart_info.get("masters_badges") or [])
+    base += masters_score
+    if masters_hits >= 2:
+        reasons.insert(0, f"🏛️ 월가거장 {masters_hits}인 합의 ({', '.join(masters_badges[:2])})")
+    elif masters_score <= -5.0 and masters_badges:
+        reasons.append(f"🏛️ {masters_badges[0]} ({masters_score:+.0f}점)")
+
     # 3) [⑤ 스크리닝·펀더멘털부] 섹터 모멘텀 및 1만~5만 원대 고탄력 알짜주 · 해외 유망 신생기업 가산점
     if any(k in sector for k in ["AI", "HBM", "방산", "전력", "로봇", "밸류업", "원전", "수출", "레버리지", "양자", "우주", "해외신생"]):
         base += 7.5
@@ -1381,6 +1466,9 @@ def _compute_ai_quant_score(
         "bt_win_rate": bt_win_rate,
         "bt_avg_ret": bt_avg_ret,
         "learned_bonus": round(learned_bonus, 1),
+        "masters_score": round(masters_score, 1),
+        "masters_hits": masters_hits,
+        "masters_badges": masters_badges,
     }
 
 
@@ -3418,9 +3506,11 @@ def _evaluate_ai_smart_exit(
         else:
             return f"🎯 [AI 목표돌파 익절] 목표 수익률(+{pnl_pct:.2f}%) 달성 전량 수익 확정"
 
-    # 2-B. [고수익 트레일링 락 (Profit-Lock v2)]
-    # 고점 +5.5% 이상 도달 후 고점 대비 2.0%p 이상 밀릴 때만 안전 익절 (최소 +3.5% 이상 고수익 확정!)
-    if peak_pct >= 5.5 and drop_from_peak >= max(2.0, ts_pct) and pnl_pct >= 3.5:
+    # 2-B. [고수익 트레일링 락 (Profit-Lock v2 + 리버모어/미너비니 주도주 랠리 여유 트레일링)]
+    # 월가 거장 2인 이상 합의된 강한 주도주가 +7.5% 이상 랠리 중일 때는 트레일링 폭을 2.5%p로 넓혀 +15~25% 대박 추세 유지!
+    masters_hits_live = int(chart_info.get("masters_hits", 0) or 0)
+    effective_trail = max(2.5, ts_pct) if (masters_hits_live >= 2 and peak_pct >= 7.5) else max(2.0, ts_pct)
+    if peak_pct >= 5.5 and drop_from_peak >= effective_trail and pnl_pct >= 3.5:
         return f"🧠 [AI 고수익 트레일링 익절] 고점(+{peak_pct:.2f}%) 대비 {drop_from_peak:.2f}%p 조정 감지 → +{pnl_pct:.2f}% 고수익 확정"
 
     # 2-C. [본전 방어 락 (Breakeven Shield)]

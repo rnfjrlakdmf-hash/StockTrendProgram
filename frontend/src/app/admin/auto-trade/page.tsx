@@ -1906,6 +1906,21 @@ export default function AdminAutoTradePage() {
                         ))}
                       </div>
                     )}
+
+                    {/* 🏛️ 월가 전설 5대 거장 정량 합의 엔진 실시간 가동 현황 */}
+                    <div className="rounded-xl bg-indigo-950/25 border border-indigo-400/25 p-2.5 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-[10.5px] font-black text-indigo-300">🏛️ 월가 전설 5대 거장(Wall Street Legends) 정량 매매 법칙 자동 적용 중</span>
+                        <span className="text-[10px] font-mono text-gray-400">전 종목 60일 차트 실시간 채점 (-8 ~ +12점)</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                        <span className="px-2 py-0.5 rounded-lg bg-orange-500/15 border border-orange-400/35 text-orange-200 font-bold">🔥 윌리엄 오닐 · 신고가 거래량돌파(+5.5)</span>
+                        <span className="px-2 py-0.5 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 font-bold">⚡ 마크 미너비니 · 2단계 정배열·VCP(+5.5 / 하락4단계 -5.5)</span>
+                        <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 font-bold">🎯 버핏·린치 · 안전마진 눌림목(+4.0)</span>
+                        <span className="px-2 py-0.5 rounded-lg bg-purple-500/15 border border-purple-400/35 text-purple-200 font-bold">📈 리버모어 · 피벗 추세추종(+4.0 · 랠리 트레일링)</span>
+                        <span className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/35 text-sky-200 font-bold">🛡️ 레이 달리오 · 안정변동성(+2.5 / 투기폭탄 -5.0)</span>
+                      </div>
+                    </div>
                   </div>
                 );
               })()}
@@ -3355,6 +3370,18 @@ export default function AdminAutoTradePage() {
                                   }`}
                                 >
                                   ⑨ 자가학습 {Number(cand.learned_bonus) > 0 ? `+${cand.learned_bonus}` : cand.learned_bonus}점
+                                </span>
+                              )}
+                              {Array.isArray(cand.masters_badges) && cand.masters_badges.length > 0 && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
+                                    Number(cand.masters_score || 0) > 0
+                                      ? "bg-indigo-500/20 border border-indigo-400/45 text-indigo-200"
+                                      : "bg-rose-500/15 border border-rose-400/35 text-rose-200"
+                                  }`}
+                                  title={`월가 5대 거장 채점: ${Number(cand.masters_score || 0) > 0 ? "+" : ""}${cand.masters_score || 0}점 (${cand.masters_badges.join(", ")})`}
+                                >
+                                  🏛️ {cand.masters_badges[0]} ({Number(cand.masters_score || 0) > 0 ? `+${cand.masters_score}` : cand.masters_score}점)
                                 </span>
                               )}
                             </div>
