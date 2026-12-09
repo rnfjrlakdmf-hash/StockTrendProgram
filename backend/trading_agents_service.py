@@ -2586,27 +2586,34 @@ def evaluate_hedge_fund_scorecard(limit: int = 20) -> Dict[str, Any]:
 
     graded_items: List[Dict[str, Any]] = []
     analyst_stats: Dict[str, Dict[str, Any]] = {
-        "technical": {"key": "technical", "name": "차트 애널리스트", "emoji": "📈", "hits": 0, "total": 0},
-        "flow": {"key": "flow", "name": "수급 애널리스트", "emoji": "🐳", "hits": 0, "total": 0},
-        "news": {"key": "news", "name": "뉴스·재료 애널리스트", "emoji": "📰", "hits": 0, "total": 0},
-        "fundamental": {"key": "fundamental", "name": "재무·실적 애널리스트", "emoji": "📊", "hits": 0, "total": 0},
+        "technical": {"key": "technical", "label": "차트 애널리스트", "icon": "📈", "name": "차트 애널리스트", "emoji": "📈", "hits": 0, "total": 0},
+        "flow": {"key": "flow", "label": "수급 애널리스트", "icon": "🐳", "name": "수급 애널리스트", "emoji": "🐳", "hits": 0, "total": 0},
+        "news": {"key": "news", "label": "뉴스·재료 애널리스트", "icon": "📰", "name": "뉴스·재료 애널리스트", "emoji": "📰", "hits": 0, "total": 0},
+        "fundamental": {"key": "fundamental", "label": "재무·실적 애널리스트", "icon": "📊", "name": "재무·실적 애널리스트", "emoji": "📊", "hits": 0, "total": 0},
     }
 
     for h in hist:
         sym = str(h.get("symbol") or "").split(".")[0].upper()
         name = str(h.get("name") or sym)
         is_us = bool(h.get("is_us", not re.match(r"^\d{6}$", sym)))
-        review_price = float(h.get("price") or 0.0)
+        tech_obj = h.get("tech") or {}
+        plan = h.get("trade_plan") or {}
+        review_price = float(
+            tech_obj.get("price")
+            or plan.get("current_price")
+            or plan.get("entry_price")
+            or h.get("price")
+            or 0.0
+        )
         if review_price <= 0:
             continue
 
         live_p, live_chg = live_quotes.get(sym, (review_price, 0.0))
         ret_pct = round(((live_p - review_price) / review_price) * 100.0, 2)
 
-        pm = h.get("pm_decision") or {}
-        action = str(pm.get("action") or h.get("decision") or "HOLD").upper()
+        pm = h.get("pm") or h.get("pm_decision") or {}
+        action = str(pm.get("decision") or pm.get("action") or h.get("decision") or "HOLD").upper()
         conf = int(pm.get("confidence") or h.get("confidence") or 50)
-        plan = h.get("trade_plan") or {}
         tp1 = float(plan.get("target_1_price") or 0.0)
         tp_final = float(plan.get("target_price") or 0.0)
         sl = float(plan.get("stop_loss_price") or 0.0)
