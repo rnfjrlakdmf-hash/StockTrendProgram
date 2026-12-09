@@ -410,14 +410,14 @@ def _default_state() -> Dict[str, Any]:
             "initial_capital_krw": 10000000,
             "max_total_invest_krw": 10000000,
             "order_amount_krw": 2500000,
-            "max_positions": 4,  # [스마트 주도주 스윙] 4종목 엄선 집중 투자
-            "take_profit_pct": 7.5,  # [스마트 주도주 스윙] 목표 익절률 +7.5% (추세 추종)
+            "max_positions": 4,  # [스마트 주도주 스윙 v2] 4종목 엄선 집중 투자
+            "take_profit_pct": 8.5,  # [스마트 주도주 스윙 v2] 목표 익절률 +8.5% (강세 추세 시 +12% 이상 추종)
             "use_stop_loss": True,
-            "auto_averaging_down": True,
-            "stop_loss_pct": 3.8,  # [스마트 주도주 스윙] 정상 숨고르기(-2~3%) 수용 후 원칙 손절 -3.8%
+            "auto_averaging_down": False,  # 하락 추세 물타기 금지 (손실 확대 원천 차단)
+            "stop_loss_pct": 3.2,  # [스마트 주도주 스윙 v2] 원칙 손절 -3.2% (손익비 1:2.6+ 확보)
             "min_hold_minutes_for_loss_cut": 20,  # 최소 20분 관망
-            "trailing_stop_pct": 1.8,
-            "min_ai_score": 78,
+            "trailing_stop_pct": 2.0,
+            "min_ai_score": 80,  # AI 점수 80점 이상 최상위 주도주만 엄선 진입
             "allow_off_hours_sim": False,  # 대표님 원칙: 모의투자도 실전과 100% 동일하게 정규장 거래시간만 엄수!
             "telegram_notify": True,
             "kis_order_enabled": True,  # 계좌를 연동해 두었더라도 실제 증권사 주문 전송을 ON/OFF 할 수 있는 안전 스위치
@@ -1918,17 +1918,16 @@ def run_auto_trader_cycle(force_buy: bool = False) -> Dict[str, Any]:
                         )
 
 
-        min_hold_secs = float(cfg.get("min_hold_minutes_for_loss_cut", 5) or 5) * 60.0
+        min_hold_secs = float(cfg.get("min_hold_minutes_for_loss_cut", 20) or 20) * 60.0
         sell_reason = _evaluate_ai_smart_exit(pos, q, tp_pct, sl_pct, ts_pct, use_sl=use_sl, min_hold_seconds=min_hold_secs, state=state)
         if not sell_reason:
-            if pnl_pct >= tp_pct:
-                sell_reason = f"목표 익절가 도달 (+{pnl_pct:.2f}%)"
-            elif peak_pct >= max(1.4, tp_pct * 0.7) and drop_from_peak >= ts_pct and pnl_pct > 0.4:
-                sell_reason = f"트레일링 수익 보존 (+{pnl_pct:.2f}%)"
+            # 목표가 돌파 시에도 _evaluate_ai_smart_exit가 '슈퍼 랠리 추세 지속'으로 홀딩을 허용했다면 강제 매도하지 않음!
+            if peak_pct >= 5.5 and drop_from_peak >= max(2.0, ts_pct) and pnl_pct >= 3.0:
+                sell_reason = f"트레일링 고수익 보존 (고점 +{peak_pct:.2f}% → +{pnl_pct:.2f}%)"
             elif use_sl and pnl_pct <= -abs(sl_pct):
                 holding_secs = _get_position_holding_seconds(pos, state=state)
-                if holding_secs >= min_hold_secs or pnl_pct <= -5.0:
-                    sell_reason = f"손절선 작동 ({pnl_pct:.2f}%)"
+                if holding_secs >= min_hold_secs or pnl_pct <= -max(4.5, abs(sl_pct) * 1.3):
+                    sell_reason = f"원칙 손절선 작동 ({pnl_pct:.2f}%)"
 
         if sell_reason and (cfg.get("enabled") or force_buy):
             # 자동 매도 체결! (국내주식/ETF 및 해외주식/ETF 모두 KIS 주문 지원)
@@ -2108,6 +2107,26 @@ def run_auto_trader_cycle(force_buy: bool = False) -> Dict[str, Any]:
                 continue
             if cand["ai_score"] < min_score and not force_buy:
                 continue
+            # [수익 강화 진입 필터 v2] 고점 추격(+7.5%↑) · 떨어지는 칼날(-3.5%↓) · 당일 손절 종목 재진입 차단!
+            c_chg_pct = float(cand.get("change_pct", 0.0) or 0.0)
+            if not force_buy:
+                if c_chg_pct >= 7.5 or c_chg_pct <= -3.5:
+                    continue
+                today_prefix = datetime.now(KST).strftime("%Y-%m-%d")
+                if any(
+                    lg.get("action") == "SELL"
+                    and lg.get("symbol") == cand["symbol"]
+                    and int(lg.get("pnl_krw") or 0) < 0
+                    and str(lg.get("timestamp", "")).startswith(today_prefix)
+                    for lg in state.get("trade_logs", [])[:40]
+                ):
+                    continue
+                try:
+                    c_chart = _analyze_chart_technicals(cand["symbol"], float(cand.get("price", 0) or 0))
+                    if float(c_chart.get("rsi", 50.0)) >= 74.0:
+                        continue
+                except Exception:
+                    pass
             # [리스크 방어 ②] 동일 섹터 편중(몰빵) 방지: 같은 섹터 종목은 최대 2개까지만 편입 허용
             cand_sec_prefix = (cand.get("sector") or "")[:4]
             same_sector_cnt = sum(
@@ -3125,47 +3144,44 @@ def _evaluate_ai_smart_exit(
     # =========================================================================
     if use_sl:
         # [핵심] 진입 후 최소 관망 시간 가드 (Grace Period Guard)
-        # 매수 체결 직후 3~5분 동안은 호가 잔파도(1~2틱 슬리피지)로 인한 섣부른 조기 손절을 전면 보류합니다.
         if is_in_grace_period:
-            # 단, 시스템 비상사태(-5.0% 초과 비정상 폭락) 시에만 최후의 안전 방어선 작동
-            emergency_sl = max(5.0, abs(sl_pct) * 2.0)
+            # 비상 급락 차단선을 -4.5%(기존 -7.6%)로 조여 대형 손실(-6~8%) 원천 차단!
+            emergency_sl = max(4.5, round(abs(sl_pct) * 1.3, 1))
             if pnl_pct <= -emergency_sl:
                 return f"🚨 [비상 리스크 차단] 진입 직후 비정상 급락(-{emergency_sl:.1f}% 초과) 감지 ({pnl_pct:+.2f}%) 즉시 긴급 탈출"
-            # 일반적인 잔파도 손절은 관망 시간(3~5분) 동안 철저히 보류하고 관망!
             return None
 
-        # 1-A. [지지선 심각 붕괴 & 하락 압력 선제 손절] - 20분 관망 시간 경과 후 발동
-        # 정상적인 -1~2% 잔파도가 아니라, -2.8% 이하로 밀리면서 20일선 이탈 및 당일 급락세가 명백할 때만 발동
-        if pnl_pct <= -2.8 and (ma20_gap < -2.5 or intraday_chg <= -2.0 or drop_from_peak >= 3.0):
-            return f"🛡️ [AI 상황판단 선제탈출] 지지선 이탈·하락압력 가중 ({pnl_pct:+.2f}%) → 손실 최소화를 위해 즉시 현금화"
+        # 1-A. [진짜 지지선 붕괴 선제 손절 v2] - 잔파도 오발동 제거!
+        # -3.0% 이하 하락 + 20일선 하방 이탈(-2.5%↓) + 당일 급락(-2.5%↓) 3박자 동시 충족 시에만 선제탈출
+        if pnl_pct <= -3.0 and ma20_gap < -2.5 and intraday_chg <= -2.5:
+            return f"🛡️ [AI 지지선 붕괴 탈출] 20일선 이탈·당일 급락 동시 감지 ({pnl_pct:+.2f}%) → 손실 확대 차단"
 
-        # 1-B. [최대 허용 손절 방어선] - 20분 관망 시간 경과 후 발동
-        # 급락장 등에서 자산을 보호하기 위한 최종 마지노선 (-3.8%)
-        effective_max_loss = abs(sl_pct) if sl_pct > 0 else 3.8
+        # 1-B. [최대 허용 손절 방어선] - 20분 관망 시간 경과 후 원칙 손절(-3.2%)
+        effective_max_loss = abs(sl_pct) if sl_pct > 0 else 3.2
         if pnl_pct <= -effective_max_loss:
             return f"🛡️ [AI 리스크 방어선 작동] 원칙 손절 기준(-{effective_max_loss:.1f}%) 도달 ({pnl_pct:+.2f}%) 즉시 전량 손절"
 
     # =========================================================================
-    # [2] 🎯 스마트 주도주 스윙 수익 극대화 (Adaptive Profit Maximization)
+    # [2] 🎯 스마트 주도주 스윙 수익 극대화 v2 (Let Winners Run!)
     # =========================================================================
 
-    # 2-A. [목표가 돌파 & 상승 탄력 추세 추종 (Let Profits Run)]
-    # 목표가(기본 +7.5%)에 도달했을 때:
+    # 2-A. [목표가 돌파 & 슈퍼 랠리 추세 추종]
     if pnl_pct >= tp_pct:
-        # 고점 대비 밀림이 0.5%p 미만이고 강한 상승 탄력(RSI < 75, 20일선 상회)이 살아있다면 +10% 이상 추가 질주 허용!
-        if drop_from_peak < 0.5 and rsi < 75.0 and ma20_gap > 0:
-            pass  # 강세 추세 지속 중 -> 계속 홀딩하며 슈퍼 랠리 향유!
+        # 고점 대비 밀림이 1.0%p 미만이고 상승 탄력(RSI < 78, 20일선 위)이 살아있으면 +12~15%까지 계속 추종!
+        if drop_from_peak < 1.0 and rsi < 78.0 and ma20_gap > 0:
+            pass
         else:
             return f"🎯 [AI 목표돌파 익절] 목표 수익률(+{pnl_pct:.2f}%) 달성 전량 수익 확정"
 
-    # 2-B. [수익 보존 락 (Profit-Lock)]
-    # 장중 +4.0% 이상 큰 폭으로 올랐던 종목이 고점에서 1.5%p 이상 밀리고 잔여 수익이 +1.5% 이하로 위협받을 때 안전하게 차익 확정!
-    if peak_pct >= 4.0 and drop_from_peak >= 1.5 and pnl_pct >= 1.5:
-        return f"🧠 [AI 이익보존 안전매도] 고점(+{peak_pct:.2f}%) 대비 차익실현 매물 출회 감지 → +{pnl_pct:.2f}% 수익 보존 안전 매도"
+    # 2-B. [고수익 트레일링 락 (Profit-Lock v2)]
+    # 고점 +5.5% 이상 도달 후 고점 대비 2.0%p 이상 밀릴 때만 안전 익절 (최소 +3.5% 이상 고수익 확정!)
+    if peak_pct >= 5.5 and drop_from_peak >= max(2.0, ts_pct) and pnl_pct >= 3.5:
+        return f"🧠 [AI 고수익 트레일링 익절] 고점(+{peak_pct:.2f}%) 대비 {drop_from_peak:.2f}%p 조정 감지 → +{pnl_pct:.2f}% 고수익 확정"
 
-    # 2-C. [고수익 트레일링 스탑] - 고수익 구간(+5.0% 이상) 진입 후 꺾일 때 확실한 수익 락인
-    if peak_pct >= 5.0 and drop_from_peak >= max(1.5, ts_pct) and pnl_pct >= 2.5:
-        return f"🧠 [AI 트레일링 익절] 고점(+{peak_pct:.2f}%) 대비 {drop_from_peak:.2f}%p 하락 감지 → +{pnl_pct:.2f}% 고수익 보존"
+    # 2-C. [본전 방어 락 (Breakeven Shield)]
+    # 한 번 +3.2% 이상 크게 올랐던 종목이 수익을 다 반납하고 +0.5% 이하로 무너질 때 손실 전환 원천 차단!
+    if peak_pct >= 3.2 and pnl_pct <= 0.5 and drop_from_peak >= 2.7:
+        return f"🛡️ [AI 본전 방어 매도] 고점(+{peak_pct:.2f}%) 상승분 반납 감지 → +{pnl_pct:.2f}% 본전 보존 탈출"
 
     return None
 
@@ -3460,6 +3476,21 @@ def _sync_and_trade_paper_portfolio(state: Dict[str, Any], candidates: List[Dict
             # [실제 시장 운영 시간 100% 엄격 준수]
             if not is_market_open_now(c_sym, is_us=c_is_us):
                 continue
+            # [수익 강화 진입 필터 v2 (가상 포트폴리오 동일 적용)]
+            # AI 점수 커트라인 + 고점 추격(+7.5%↑) 차단 + 떨어지는 칼날(-3.5%↓) 차단 + RSI 74↑ 과열 차단
+            c_score = float(cand.get("ai_score", 0) or 0)
+            c_chg = float(cand.get("change_pct", 0.0) or 0.0)
+            min_paper_score = max(72, int(cfg.get("min_ai_score", 80) or 80) - 4)
+            if c_score > 0 and c_score < min_paper_score:
+                continue
+            if c_chg >= 7.5 or c_chg <= -3.5:
+                continue
+            try:
+                c_chart = _analyze_chart_technicals(c_sym, c_price)
+                if float(c_chart.get("rsi", 50.0)) >= 74.0:
+                    continue
+            except Exception:
+                pass
             unit_krw = c_price * (fx_rate if c_is_us else 1.0)
             qty = max(1, int(round(per_stock_budget_krw / unit_krw))) if per_stock_budget_krw >= unit_krw * 0.7 else int(per_stock_budget_krw // unit_krw)
             if qty <= 0:
