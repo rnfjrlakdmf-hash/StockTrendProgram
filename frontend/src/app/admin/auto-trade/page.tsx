@@ -1817,42 +1817,98 @@ export default function AdminAutoTradePage() {
                 })}
               </div>
 
-              {/* 하단: ⑧·⑨번 자가학습 부서 전략별 성적표 & 가중치 보정 현황 바 */}
-              {data?.firm_pipeline?.self_learning?.strategy_stats && (
-                <div className="p-3.5 rounded-2xl bg-black/60 border border-emerald-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 relative z-10">
-                  <div className="flex items-center gap-2 text-xs font-black text-emerald-300 shrink-0">
-                    <Sparkles className="w-4 h-4 text-emerald-400" />
-                    <span>⑧·⑨ AI 자가학습부 전략별 실시간 가중치 피드백:</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {Object.entries(data.firm_pipeline.self_learning.strategy_stats).map(([code, st]: [string, any]) => {
-                      const bonus = Number(st?.bonus_score || 0);
-                      return (
-                        <div
-                          key={code}
-                          className="px-2.5 py-1 rounded-xl bg-zinc-900 border border-white/10 text-[11px] flex items-center gap-1.5"
-                        >
-                          <span className="font-bold text-gray-200">{st?.label || code}</span>
-                          <span className="text-gray-400 font-mono">
-                            ({st?.total || 0}건 · 승률 {st?.win_rate || 50}%)
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded font-mono font-black text-[10px] ${
-                              bonus > 0
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                                : bonus < 0
-                                ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                                : "bg-white/5 text-gray-400"
-                            }`}
+              {/* 하단: ⑧·⑨번 자가학습 부서 전략별 성적표 · 영구 학습 장부 · 실시간 AI 공부 노트 */}
+              {data?.firm_pipeline?.self_learning?.strategy_stats && (() => {
+                const sl = data.firm_pipeline.self_learning;
+                return (
+                  <div className="p-3.5 sm:p-4 rounded-2xl bg-black/65 border border-emerald-500/30 space-y-3 relative z-10">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2 text-xs font-black text-emerald-300 shrink-0">
+                        <Sparkles className="w-4 h-4 text-emerald-400" />
+                        <span>🧠 ⑧·⑨ AI 자가학습부 v3 (영구 학습 {sl.total_learned || 0}건 누적 · 실시간 진화 중)</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                        <span className={`px-2 py-0.5 rounded-lg border font-black ${
+                          Number(sl.profit_factor || 1) >= 1.15
+                            ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
+                            : Number(sl.profit_factor || 1) < 1.0
+                            ? "bg-rose-500/20 border-rose-400/40 text-rose-200"
+                            : "bg-amber-500/20 border-amber-400/40 text-amber-200"
+                        }`}>
+                          손익비(PF) {Number(sl.profit_factor || 1).toFixed(2)}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-lg border font-black ${
+                          Number(sl.expectancy_krw || 0) >= 0
+                            ? "bg-emerald-500/15 border-emerald-400/30 text-emerald-300"
+                            : "bg-rose-500/15 border-rose-400/30 text-rose-300"
+                        }`}>
+                          1회 기대수익 {Number(sl.expectancy_krw || 0) >= 0 ? "+" : ""}{Number(sl.expectancy_krw || 0).toLocaleString()}원
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-zinc-900 border border-white/10 text-gray-300 font-bold">
+                          평균 익절 <b className="text-emerald-300">+{Number(sl.avg_win_pct || 0).toFixed(2)}%</b> · 손절 <b className="text-rose-300">{Number(sl.avg_loss_pct || 0).toFixed(2)}%</b>
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* 전략별 가중치 피드백 */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {Object.entries(sl.strategy_stats).map(([code, st]: [string, any]) => {
+                        const bonus = Number(st?.bonus_score || 0);
+                        return (
+                          <div
+                            key={code}
+                            className="px-2.5 py-1 rounded-xl bg-zinc-900 border border-white/10 text-[11px] flex items-center gap-1.5"
                           >
-                            {bonus > 0 ? `+${bonus}점 우대` : bonus < 0 ? `${bonus}점 감점` : "기본 0점"}
+                            <span className="font-bold text-gray-200">{st?.label || code}</span>
+                            <span className="text-gray-400 font-mono">
+                              ({st?.total || 0}건 · 승률 {st?.win_rate || 50}%)
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-mono font-black text-[10px] ${
+                                bonus > 0
+                                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                  : bonus < 0
+                                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                                  : "bg-white/5 text-gray-400"
+                              }`}
+                            >
+                              {bonus > 0 ? `+${bonus}점 우대` : bonus < 0 ? `${bonus}점 감점` : "기본 0점"}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* 🏆 효자 종목 우대 & 🚫 손절 반복 종목 자동 회피 */}
+                    {((sl.star_symbols && sl.star_symbols.length > 0) || (sl.avoid_symbols && sl.avoid_symbols.length > 0)) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/10 text-[11px]">
+                        {(sl.star_symbols || []).map((st: any) => (
+                          <span key={`star-${st.symbol}`} className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 font-bold">
+                            🏆 우대 {st.name} (+4점 · 승률 {st.win_rate}%)
                           </span>
-                        </div>
-                      );
-                    })}
+                        ))}
+                        {(sl.avoid_symbols || []).map((av: any) => (
+                          <span key={`avoid-${av.symbol}`} className="px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-400/35 text-rose-200 font-bold">
+                            🚫 회피 {av.name} (-10점 · 승률 {av.win_rate}%)
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* 📝 AI 자가학습 실시간 공부 노트 */}
+                    {Array.isArray(sl.study_notes) && sl.study_notes.length > 0 && (
+                      <div className="rounded-xl bg-emerald-950/25 border border-emerald-500/20 p-2.5 space-y-1">
+                        <div className="text-[10.5px] font-black text-emerald-300">📝 AI 자가학습 실시간 공부 노트 (데이터 기반 자동 개선)</div>
+                        {sl.study_notes.map((note: string, nIdx: number) => (
+                          <div key={nIdx} className="text-[11px] text-gray-200 font-semibold leading-snug">
+                            {note}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </>
           )}
         </div>

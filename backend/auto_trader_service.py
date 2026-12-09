@@ -944,31 +944,168 @@ def _analyze_chart_technicals(symbol: str, current_price: float) -> Dict[str, An
     return res_data
 
 
+LEARNING_LEDGER_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "auto_trader_learning_ledger.json")
+_LEARNING_LEDGER_CACHE: Optional[List[Dict[str, Any]]] = None
+
+
+def _load_learning_ledger() -> List[Dict[str, Any]]:
+    """영구 매매 학습 장부(최대 500건)를 로드합니다."""
+    global _LEARNING_LEDGER_CACHE
+    if _LEARNING_LEDGER_CACHE is not None:
+        return list(_LEARNING_LEDGER_CACHE)
+    try:
+        if os.path.exists(LEARNING_LEDGER_FILE):
+            with open(LEARNING_LEDGER_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    _LEARNING_LEDGER_CACHE = data[:500]
+                    return list(_LEARNING_LEDGER_CACHE)
+    except Exception:
+        pass
+    _LEARNING_LEDGER_CACHE = []
+    return []
+
+
+def _save_learning_ledger(entries: List[Dict[str, Any]]) -> None:
+    global _LEARNING_LEDGER_CACHE
+    trimmed = entries[:500]
+    _LEARNING_LEDGER_CACHE = trimmed
+    try:
+        os.makedirs(os.path.dirname(LEARNING_LEDGER_FILE), exist_ok=True)
+        with open(LEARNING_LEDGER_FILE, "w", encoding="utf-8") as f:
+            json.dump(trimmed, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"[SelfLearning] ledger save note: {e}")
+
+
+def _infer_strategy_code_from_text(text: str, default: str = "SMART_FLOW") -> str:
+    rsn = str(text or "")
+    if any(k in rsn for k in ("거래량 급증", "돌파 모멘텀", "거래량 폭증", "BREAKOUT")):
+        return "BREAKOUT"
+    if any(k in rsn for k in ("눌림목", "저점", "PULLBACK")):
+        return "PULLBACK"
+    if any(k in rsn for k in ("과매도", "볼린저", "바닥권", "OVERSOLD")):
+        return "OVERSOLD"
+    if any(k in rsn for k in ("수급", "초동", "SMART_FLOW")):
+        return "SMART_FLOW"
+    return default
+
+
+def _sync_ledger_with_trade_logs(trade_logs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """현재 state.trade_logs의 매도 체결 기록을 영구 학습 장부에 누락 없이 동기화합니다."""
+    ledger = _load_learning_ledger()
+    seen_ids = {str(e.get("id") or "") for e in ledger if e.get("id")}
+
+    # 최근 BUY 로그에서 종목별 진입 전략·진입 시간 역추적 맵 구성
+    buy_meta_by_sym: Dict[str, Dict[str, Any]] = {}
+    for lg in (trade_logs or []):
+        if str(lg.get("action", "")).upper() == "BUY":
+            sym = str(lg.get("symbol") or "").upper()
+            if sym and sym not in buy_meta_by_sym:
+                ts_b = str(lg.get("timestamp") or "")
+                hr = -1
+                if len(ts_b) >= 13 and ts_b[11:13].isdigit():
+                    hr = int(ts_b[11:13])
+                buy_meta_by_sym[sym] = {
+                    "strategy": str(lg.get("entry_strategy") or _infer_strategy_code_from_text(lg.get("reason", ""), "SMART_FLOW")),
+                    "hour": hr,
+                }
+
+    added = False
+    for lg in (trade_logs or []):
+        if str(lg.get("action", "")).upper() != "SELL":
+            continue
+        lid = str(lg.get("id") or f"{lg.get('timestamp','')}-{lg.get('symbol','')}-{lg.get('pnl_krw',0)}")
+        if lid in seen_ids:
+            continue
+        sym = str(lg.get("symbol") or "").upper()
+        bmeta = buy_meta_by_sym.get(sym, {})
+        ts = str(lg.get("timestamp") or "")
+        hr = bmeta.get("hour", -1)
+        if hr < 0 and len(ts) >= 13 and ts[11:13].isdigit():
+            hr = int(ts[11:13])
+        strat = str(
+            lg.get("entry_strategy")
+            or bmeta.get("strategy")
+            or _infer_strategy_code_from_text(lg.get("reason", ""), "SMART_FLOW")
+        )
+        entry = {
+            "id": lid,
+            "timestamp": ts,
+            "symbol": sym,
+            "name": str(lg.get("name") or sym),
+            "sector": str(lg.get("sector") or get_stock_sector(sym, str(lg.get("name") or sym))),
+            "pnl_krw": int(lg.get("pnl_krw", 0) or 0),
+            "pnl_pct": round(float(lg.get("pnl_pct", 0.0) or 0.0), 2),
+            "strategy": strat,
+            "hour": hr,
+            "reason": str(lg.get("reason") or "")[:90],
+        }
+        ledger.insert(0, entry)
+        seen_ids.add(lid)
+        added = True
+
+    if added:
+        ledger.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
+        _save_learning_ledger(ledger)
+    return ledger
+
+
 def _analyze_self_learning_feedback(trade_logs: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
-    [⑧ 감사실 거래복기 & ⑨ AI 자가학습부 전략 개선 엔진]
-    매매 내역(trade_logs)을 전수 복기하여 전략별·섹터별 실제 승률과 손익을 채점하고,
-    성공한 전략에는 가산점(+1.5~+4.0점)을, 실패한 패턴에는 감점 및 진입 룰 강화(피드백 루프)를 적용합니다.
+    [⑧ 감사실 거래복기 & ⑨ AI 자가학습부 v3 — 영구 학습 장부 기반 4차원 다각도 진화 엔진]
+    매도 체결 데이터를 영구 장부(최대 500건)에 누적 기록하고:
+    1) 전략별 승률·기대값 학습 (strategy_boosts: -3.5 ~ +4.0점)
+    2) 종목별 학습 (효자 종목 +4.0점 우대 / 손절 반복 종목 -10.0점 자동 회피)
+    3) 섹터별 학습 (강세 수익 섹터 +3.5점 / 손실 섹터 -4.0점)
+    4) 시간대별 학습 (오전장·점심장·오후장·미국장 수익 효율 추적)
+    5) 손익비(Profit Factor) · 1회 기대수익 · 초보자용 AI 공부 노트(study_notes) 자동 생성
     """
-    sell_logs = [lg for lg in (trade_logs or []) if str(lg.get("action", "")).upper() == "SELL"]
+    ledger = _sync_ledger_with_trade_logs(trade_logs)
+
     strat_stats: Dict[str, Dict[str, Any]] = {
-        "BREAKOUT": {"name": "거래량 폭증 돌파 전략", "wins": 0, "losses": 0, "pnl": 0},
-        "SMART_FLOW": {"name": "외인·기관 수급 초동 돌파", "wins": 0, "losses": 0, "pnl": 0},
-        "PULLBACK": {"name": "20일선 눌림목 지지 반등", "wins": 0, "losses": 0, "pnl": 0},
-        "OVERSOLD": {"name": "RSI·볼린저 과매도 반등", "wins": 0, "losses": 0, "pnl": 0},
+        "BREAKOUT": {"name": "거래량 폭증 돌파", "wins": 0, "losses": 0, "pnl": 0},
+        "SMART_FLOW": {"name": "외인·기관 수급 돌파", "wins": 0, "losses": 0, "pnl": 0},
+        "PULLBACK": {"name": "20일선 눌림목 반등", "wins": 0, "losses": 0, "pnl": 0},
+        "OVERSOLD": {"name": "과매도 바닥 반등", "wins": 0, "losses": 0, "pnl": 0},
+    }
+    sym_stats: Dict[str, Dict[str, Any]] = {}
+    sec_stats: Dict[str, Dict[str, Any]] = {}
+    hour_buckets: Dict[str, Dict[str, Any]] = {
+        "오전장(09~11시)": {"wins": 0, "losses": 0, "pnl": 0},
+        "점심장(11~13시)": {"wins": 0, "losses": 0, "pnl": 0},
+        "오후장(13~16시)": {"wins": 0, "losses": 0, "pnl": 0},
+        "미국·야간장": {"wins": 0, "losses": 0, "pnl": 0},
     }
 
     today_prefix = datetime.now(KST).strftime("%Y-%m-%d")
     today_pnl_krw = 0
     today_wins = 0
     today_losses = 0
-    recent_streak = 0  # 양수: 연승, 음수: 연패
+    recent_streak = 0
+    gross_win_krw = 0
+    gross_loss_krw = 0
+    win_pcts: List[float] = []
+    loss_pcts: List[float] = []
 
-    for idx, lg in enumerate(sell_logs):
+    for idx, lg in enumerate(ledger):
         pnl = int(lg.get("pnl_krw", 0) or 0)
-        rsn = str(lg.get("reason", ""))
+        pct = float(lg.get("pnl_pct", 0.0) or 0.0)
         ts = str(lg.get("timestamp", ""))
+        sym = str(lg.get("symbol", "")).upper()
+        name = str(lg.get("name", sym))
+        sec = str(lg.get("sector", "기타"))
+        k = str(lg.get("strategy", "SMART_FLOW"))
+        if k not in strat_stats:
+            k = "SMART_FLOW"
         is_win = pnl >= 0
+
+        if is_win:
+            gross_win_krw += pnl
+            win_pcts.append(pct)
+        else:
+            gross_loss_krw += abs(pnl)
+            loss_pcts.append(pct)
 
         if ts.startswith(today_prefix):
             today_pnl_krw += pnl
@@ -982,54 +1119,150 @@ def _analyze_self_learning_feedback(trade_logs: List[Dict[str, Any]]) -> Dict[st
         elif (recent_streak > 0 and is_win) or (recent_streak < 0 and not is_win):
             recent_streak += 1 if is_win else -1
 
-        if "거래량 급증" in rsn or "돌파 모멘텀" in rsn:
-            k = "BREAKOUT"
-        elif "눌림목" in rsn or "저점" in rsn:
-            k = "PULLBACK"
-        elif "과매도" in rsn or "볼린저" in rsn:
-            k = "OVERSOLD"
-        else:
-            k = "SMART_FLOW"
-
-        if is_win:
-            strat_stats[k]["wins"] += 1
-        else:
-            strat_stats[k]["losses"] += 1
+        # 1) 전략별
+        strat_stats[k]["wins" if is_win else "losses"] += 1
         strat_stats[k]["pnl"] += pnl
 
-    strategy_boosts: Dict[str, float] = {}
-    best_strat_name = "외인·기관 수급 초동 돌파"
-    best_boost = 2.0
+        # 2) 종목별
+        if sym:
+            st_s = sym_stats.setdefault(sym, {"symbol": sym, "name": name, "wins": 0, "losses": 0, "pnl": 0})
+            st_s["wins" if is_win else "losses"] += 1
+            st_s["pnl"] += pnl
 
+        # 3) 섹터별
+        if sec:
+            st_sec = sec_stats.setdefault(sec, {"sector": sec, "wins": 0, "losses": 0, "pnl": 0})
+            st_sec["wins" if is_win else "losses"] += 1
+            st_sec["pnl"] += pnl
+
+        # 4) 시간대별
+        hr = int(lg.get("hour", -1) if lg.get("hour") is not None else -1)
+        if 9 <= hr < 11:
+            hb = "오전장(09~11시)"
+        elif 11 <= hr < 13:
+            hb = "점심장(11~13시)"
+        elif 13 <= hr < 16:
+            hb = "오후장(13~16시)"
+        else:
+            hb = "미국·야간장"
+        hour_buckets[hb]["wins" if is_win else "losses"] += 1
+        hour_buckets[hb]["pnl"] += pnl
+
+    # 전략별 가중치 계산
+    strategy_boosts: Dict[str, float] = {}
+    best_strat_name = "외인·기관 수급 돌파"
+    best_boost = 1.5
     for k, st in strat_stats.items():
         tot = st["wins"] + st["losses"]
         if tot == 0:
-            strategy_boosts[k] = 1.5
+            strategy_boosts[k] = 1.0
         else:
             wr = st["wins"] / tot
-            if wr >= 0.70:
-                strategy_boosts[k] = 3.5
-            elif wr >= 0.55:
+            if wr >= 0.65 and st["pnl"] > 0:
+                strategy_boosts[k] = 4.0
+            elif wr >= 0.52 and st["pnl"] >= 0:
                 strategy_boosts[k] = 2.0
-            elif wr >= 0.40:
-                strategy_boosts[k] = 0.5
+            elif wr >= 0.42:
+                strategy_boosts[k] = 0.0
             else:
-                strategy_boosts[k] = -2.0
+                strategy_boosts[k] = -3.0
         if strategy_boosts[k] >= best_boost:
             best_boost = strategy_boosts[k]
             best_strat_name = st["name"]
 
+    # 종목별 학습 가중치 (효자 종목 우대 / 손절 반복 종목 자동 회피)
+    symbol_boosts: Dict[str, float] = {}
+    star_symbols: List[Dict[str, Any]] = []
+    avoid_symbols: List[Dict[str, Any]] = []
+    for sym, st_s in sym_stats.items():
+        tot = st_s["wins"] + st_s["losses"]
+        if tot < 2:
+            continue
+        wr = round((st_s["wins"] / tot) * 100, 1)
+        if wr >= 65.0 and st_s["pnl"] > 0:
+            symbol_boosts[sym] = 4.0
+            star_symbols.append({"symbol": sym, "name": st_s["name"], "win_rate": wr, "total": tot, "pnl": st_s["pnl"]})
+        elif wr <= 35.0 and st_s["pnl"] < 0:
+            symbol_boosts[sym] = -10.0
+            avoid_symbols.append({"symbol": sym, "name": st_s["name"], "win_rate": wr, "total": tot, "pnl": st_s["pnl"]})
+    star_symbols.sort(key=lambda x: x["pnl"], reverse=True)
+    avoid_symbols.sort(key=lambda x: x["pnl"])
+
+    # 섹터별 학습 가중치
+    sector_boosts: Dict[str, float] = {}
+    hot_sectors: List[Dict[str, Any]] = []
+    weak_sectors: List[Dict[str, Any]] = []
+    for sec, st_sec in sec_stats.items():
+        tot = st_sec["wins"] + st_sec["losses"]
+        if tot < 2:
+            continue
+        wr = round((st_sec["wins"] / tot) * 100, 1)
+        if wr >= 60.0 and st_sec["pnl"] > 0:
+            sector_boosts[sec] = 3.5
+            hot_sectors.append({"sector": sec, "win_rate": wr, "total": tot, "pnl": st_sec["pnl"]})
+        elif wr <= 35.0 and st_sec["pnl"] < 0:
+            sector_boosts[sec] = -4.0
+            weak_sectors.append({"sector": sec, "win_rate": wr, "total": tot, "pnl": st_sec["pnl"]})
+    hot_sectors.sort(key=lambda x: x["pnl"], reverse=True)
+    weak_sectors.sort(key=lambda x: x["pnl"])
+
+    # 최고/최저 시간대
+    best_hour_label = ""
+    best_hour_pnl = -10**9
+    for hb, hst in hour_buckets.items():
+        if (hst["wins"] + hst["losses"]) >= 2 and hst["pnl"] > best_hour_pnl:
+            best_hour_pnl = hst["pnl"]
+            best_hour_label = f"{hb} ({hst['wins']}승 {hst['losses']}패 · {hst['pnl']:+,}원)"
+
+    total_learned = len(ledger)
+    profit_factor = round(gross_win_krw / gross_loss_krw, 2) if gross_loss_krw > 0 else (2.0 if gross_win_krw > 0 else 1.0)
+    expectancy_krw = int(round((gross_win_krw - gross_loss_krw) / total_learned)) if total_learned > 0 else 0
+    avg_win_pct = round(sum(win_pcts) / len(win_pcts), 2) if win_pcts else 0.0
+    avg_loss_pct = round(sum(loss_pcts) / len(loss_pcts), 2) if loss_pcts else 0.0
+
     adaptive_cutline_offset = 0
-    learning_rule_note = f"승률 우수 [{best_strat_name}] 가중치 +{best_boost:.1f}점 강화 적용 중"
+    learning_rule_note = f"누적 {total_learned}건 학습 완료 · 손익비(PF) {profit_factor:.2f} · [{best_strat_name}] 우대"
     if recent_streak <= -2:
         adaptive_cutline_offset = 3
-        learning_rule_note = f"최근 {abs(recent_streak)}연속 손절 감지 → 진입 커트라인 +{adaptive_cutline_offset}점 상향 및 고점 추격매수 차단 강화"
+        learning_rule_note = f"최근 {abs(recent_streak)}연속 손절 감지 → 진입 커트라인 +{adaptive_cutline_offset}점 상향 · 손실 종목 자동 회피 가동"
     elif recent_streak >= 2:
         learning_rule_note = f"최근 {recent_streak}연속 익절 적중 → [{best_strat_name}] 가중치 +{best_boost:.1f}점 집중 배정"
+
+    # 초보자도 쉽게 읽는 AI 자가학습 실시간 공부 노트 (최대 4줄)
+    study_notes: List[str] = []
+    if total_learned > 0:
+        pf_tag = "수익 우위 구조" if profit_factor >= 1.15 else ("손익비 개선 필요" if profit_factor < 1.0 else "균형 구간")
+        study_notes.append(
+            f"📊 영구 학습 {total_learned}건 집계: 평균 익절 +{avg_win_pct:.2f}% vs 평균 손절 {avg_loss_pct:.2f}% · 손익비(PF) {profit_factor:.2f} ({pf_tag}) · 1회 기대수익 {expectancy_krw:+,}원"
+        )
+    if star_symbols:
+        top_stars = ", ".join(f"{x['name']}(+{x['pnl']:,}원)" for x in star_symbols[:3])
+        study_notes.append(f"🏆 AI가 기억한 효자 종목(+4점 우대): {top_stars}")
+    if avoid_symbols:
+        top_avoids = ", ".join(f"{x['name']}({x['pnl']:,}원)" for x in avoid_symbols[:3])
+        study_notes.append(f"🚫 손절 반복 종목 자동 회피(-10점 감점): {top_avoids}")
+    if hot_sectors:
+        top_hs = ", ".join(f"{x['sector']}(승률 {x['win_rate']}%)" for x in hot_sectors[:2])
+        study_notes.append(f"🔥 강세 수익 섹터(+3.5점 우대): {top_hs}")
+    if best_hour_label:
+        study_notes.append(f"⏰ 가장 잘 버는 황금 시간대: {best_hour_label}")
 
     return {
         "strategy_boosts": strategy_boosts,
         "strat_stats": strat_stats,
+        "symbol_boosts": symbol_boosts,
+        "sector_boosts": sector_boosts,
+        "star_symbols": star_symbols[:5],
+        "avoid_symbols": avoid_symbols[:5],
+        "hot_sectors": hot_sectors[:4],
+        "weak_sectors": weak_sectors[:4],
+        "hour_buckets": hour_buckets,
+        "best_hour_label": best_hour_label,
+        "profit_factor": profit_factor,
+        "expectancy_krw": expectancy_krw,
+        "avg_win_pct": avg_win_pct,
+        "avg_loss_pct": avg_loss_pct,
+        "study_notes": study_notes[:4],
         "best_strategy_name": best_strat_name,
         "best_strategy_boost": best_boost,
         "today_pnl_krw": today_pnl_krw,
@@ -1038,7 +1271,7 @@ def _analyze_self_learning_feedback(trade_logs: List[Dict[str, Any]]) -> Dict[st
         "recent_streak": recent_streak,
         "adaptive_cutline_offset": adaptive_cutline_offset,
         "learning_rule_note": learning_rule_note,
-        "total_reviewed_sells": len(sell_logs),
+        "total_reviewed_sells": total_learned,
     }
 
 
@@ -1094,15 +1327,27 @@ def _compute_ai_quant_score(
         base += 5.0
         reasons.append("바닥권 거래량 유입 포착")
 
-    # 2) [⑨ AI 자가학습부] 과거 매매 복기 기반 전략별 가중치 실시간 피드백 반영
-    learned_bonus = 1.5
-    if learning_feedback and isinstance(learning_feedback.get("strategy_boosts"), dict):
-        learned_bonus = float(learning_feedback["strategy_boosts"].get(strategy_code, 1.5))
-    base += learned_bonus
-
-    # 3) [⑤ 스크리닝·펀더멘털부] 섹터 모멘텀 및 1만~5만 원대 고탄력 알짜주 · 해외 유망 신생기업 가산점
+    # 2) [⑨ AI 자가학습부 v3] 영구 학습 장부 기반 3중(전략 + 종목 + 섹터) 실시간 가중치 피드백 반영
     sector = item.get("sector", "")
     tier = item.get("tier", "BLUECHIP")
+    strat_bonus = 1.0
+    sym_bonus = 0.0
+    sec_bonus = 0.0
+    if learning_feedback:
+        if isinstance(learning_feedback.get("strategy_boosts"), dict):
+            strat_bonus = float(learning_feedback["strategy_boosts"].get(strategy_code, 1.0))
+        if isinstance(learning_feedback.get("symbol_boosts"), dict):
+            sym_bonus = float(learning_feedback["symbol_boosts"].get(str(item["symbol"]).upper(), 0.0))
+        if isinstance(learning_feedback.get("sector_boosts"), dict) and sector:
+            sec_bonus = float(learning_feedback["sector_boosts"].get(sector, 0.0))
+    learned_bonus = strat_bonus + sym_bonus + sec_bonus
+    base += learned_bonus
+    if sym_bonus >= 3.0:
+        reasons.append(f"🏆 AI 학습 효자종목 (+{sym_bonus:.0f}점)")
+    elif sym_bonus <= -5.0:
+        reasons.append(f"🚫 과거 손절 반복 회피 ({sym_bonus:.0f}점)")
+
+    # 3) [⑤ 스크리닝·펀더멘털부] 섹터 모멘텀 및 1만~5만 원대 고탄력 알짜주 · 해외 유망 신생기업 가산점
     if any(k in sector for k in ["AI", "HBM", "방산", "전력", "로봇", "밸류업", "원전", "수출", "레버리지", "양자", "우주", "해외신생"]):
         base += 7.5
         reasons.append(f"[{sector}] 스마트머니 집중")
@@ -1112,11 +1357,11 @@ def _compute_ai_quant_score(
     elif tier in ("MID_MOMENTUM", "SMALL_STRONG", "ETF_FAST"):
         base += 4.0
 
-    # 4) 시간대별 결정론적 미세 가중치 (매 사이클마다 자연스러운 순위 갱신)
-    now_min = int(time.time() // 60)
+    # 4) 미세 동점 타이브레이커 (±1점 이내로 축소해 학습 점수가 순위를 주도하도록 함)
+    now_min = int(time.time() // 15)
     symbol_hash = sum(ord(c) for c in item["symbol"])
-    jitter = ((now_min + symbol_hash) % 7) - 2
-    final_score = int(max(45, min(98, round(base + jitter))))
+    jitter = ((now_min + symbol_hash) % 3) - 1
+    final_score = int(max(40, min(98, round(base + jitter))))
 
     return {
         "symbol": item["symbol"],
@@ -3874,12 +4119,42 @@ def get_dashboard_summary(state: Optional[Dict[str, Any]] = None) -> Dict[str, A
         review_headline = "보유 종목 실시간 감시 중 · 매도 체결 즉시 자동 채점 기록"
 
     s_boosts = learning_fb.get("strategy_boosts", {})
+    raw_s_stats = learning_fb.get("strat_stats", {})
+    formatted_strat_stats: Dict[str, Any] = {}
+    for code, st_item in raw_s_stats.items():
+        tot_s = int(st_item.get("wins", 0)) + int(st_item.get("losses", 0))
+        wr_s = round((int(st_item.get("wins", 0)) / tot_s) * 100, 1) if tot_s > 0 else 50.0
+        formatted_strat_stats[code] = {
+            "label": st_item.get("name", code),
+            "total": tot_s,
+            "wins": int(st_item.get("wins", 0)),
+            "losses": int(st_item.get("losses", 0)),
+            "win_rate": wr_s,
+            "pnl_krw": int(st_item.get("pnl", 0)),
+            "bonus_score": round(float(s_boosts.get(code, 0.0)), 1),
+        }
+
     firm_pipeline = {
         "updated_at": datetime.now(KST).strftime("%H:%M:%S"),
         "active_market": active_mkt,
         "regime_name": regime_name,
         "effective_cutline": eff_cutline,
         "learning_feedback": learning_fb,
+        "self_learning": {
+            "summary_text": learning_fb.get("learning_rule_note", ""),
+            "total_learned": int(learning_fb.get("total_reviewed_sells", 0)),
+            "profit_factor": float(learning_fb.get("profit_factor", 1.0)),
+            "expectancy_krw": int(learning_fb.get("expectancy_krw", 0)),
+            "avg_win_pct": float(learning_fb.get("avg_win_pct", 0.0)),
+            "avg_loss_pct": float(learning_fb.get("avg_loss_pct", 0.0)),
+            "best_hour_label": learning_fb.get("best_hour_label", ""),
+            "star_symbols": learning_fb.get("star_symbols", []),
+            "avoid_symbols": learning_fb.get("avoid_symbols", []),
+            "hot_sectors": learning_fb.get("hot_sectors", []),
+            "weak_sectors": learning_fb.get("weak_sectors", []),
+            "study_notes": learning_fb.get("study_notes", []),
+            "strategy_stats": formatted_strat_stats,
+        },
         "departments": [
             {
                 "step": 1,
