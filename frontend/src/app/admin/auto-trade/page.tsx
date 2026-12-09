@@ -1353,6 +1353,47 @@ export default function AdminAutoTradePage() {
                   {Math.max(0, 100 + Number(summary.total_return_pct || 0)).toFixed(1)}%
                 </span>
               </div>
+
+              {!isRealView && (
+                <div className="pt-1.5 border-t border-amber-500/20 flex items-center justify-between gap-2">
+                  <div className="text-[10px] leading-tight">
+                    <div className="font-black text-amber-300">
+                      {cfg.paper_profit_vault_enabled !== false ? "🔒 수익금 안전금고" : "♻️ 복리 재투자 모드"}
+                    </div>
+                    <div className="font-mono text-gray-300 font-bold">
+                      {cfg.paper_profit_vault_enabled !== false
+                        ? `보존 ₩${Number(summary.profit_vault_krw || 0).toLocaleString()} (원금만 운용)`
+                        : "수익금까지 합산 재투자 중"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextVault = !(cfg.paper_profit_vault_enabled !== false);
+                      try {
+                        const hdrs = await getAdminHeaders(true);
+                        const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/config`, {
+                          method: "POST",
+                          headers: hdrs,
+                          body: JSON.stringify({ paper_profit_vault_enabled: nextVault }),
+                        });
+                        const json = await res.json();
+                        if (json.status === "success" && json.data) {
+                          setData(json.data);
+                        }
+                      } catch {}
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-black border transition-all cursor-pointer shrink-0 ${
+                      cfg.paper_profit_vault_enabled !== false
+                        ? "bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200"
+                        : "bg-zinc-800 hover:bg-zinc-700 border-white/15 text-gray-300"
+                    }`}
+                    title="ON: 원금(1,000만원) 한도 안에서만 매매하고 확정 수익금은 별도 금고에 분리 보관합니다"
+                  >
+                    {cfg.paper_profit_vault_enabled !== false ? "🔒 금고 ON" : "금고 OFF"}
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* 2) 가용 예수금 & 자산 배분 비중 */}

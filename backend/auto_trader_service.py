@@ -406,6 +406,7 @@ def _default_state() -> Dict[str, Any]:
             "mode": "AI_PAPER",  # AI_PAPER | KIS_VIRTUAL | KIS_REAL
             "market_target": "ALL",  # ALL(국내주식+해외주식+국내외ETF 24시간 풀가동) | KR | US
             "paper_seed_krw": 10000000,  # 모의투자 시드머니 1,000만원
+            "paper_profit_vault_enabled": True,  # 🔒 수익금 안전금고 (원금만 고정 운용, 확정 수익금은 별도 보존)
             "initial_capital_krw": 10000000,
             "max_total_invest_krw": 10000000,
             "order_amount_krw": 2500000,
@@ -2027,7 +2028,13 @@ def run_auto_trader_cycle(force_buy: bool = False) -> Dict[str, Any]:
     if cfg.get("mode", "AI_PAPER") == "AI_PAPER":
         base_paper_seed = max(50000, int(cfg.get("paper_seed_krw", 10000000) or 10000000))
         realized_pnl_val = int(acct.get("realized_pnl_krw", 0) or 0)
-        max_invest_cap = max(50000, base_paper_seed + realized_pnl_val)
+        vault_on = bool(cfg.get("paper_profit_vault_enabled", True))
+        # 🔒 수익금 안전금고 ON: 원금(1,000만원)만 고정 운용, 확정 수익(+)은 별도 금고에 분리 보존 (재투자 차단!)
+        max_invest_cap = (
+            min(base_paper_seed, max(50000, base_paper_seed + realized_pnl_val))
+            if vault_on
+            else max(50000, base_paper_seed + realized_pnl_val)
+        )
         cfg_max = int(cfg.get("max_positions", 5) or 5)
         if max_invest_cap <= 1000000 or cfg_max <= 3:
             total_allowed_pos = cfg_max
@@ -2915,6 +2922,11 @@ def update_auto_trader_config(new_cfg: Dict[str, Any]) -> Dict[str, Any]:
     elif not state["config"].get("paper_seed_krw"):
         state["config"]["paper_seed_krw"] = 20000000
 
+    if "paper_profit_vault_enabled" in new_cfg and new_cfg["paper_profit_vault_enabled"] is not None:
+        state["config"]["paper_profit_vault_enabled"] = bool(new_cfg["paper_profit_vault_enabled"])
+    else:
+        state["config"].setdefault("paper_profit_vault_enabled", True)
+
     if "min_hold_minutes_for_loss_cut" in new_cfg and new_cfg["min_hold_minutes_for_loss_cut"] is not None:
         state["config"]["min_hold_minutes_for_loss_cut"] = max(1, int(new_cfg["min_hold_minutes_for_loss_cut"]))
 
@@ -2978,7 +2990,13 @@ def update_auto_trader_config(new_cfg: Dict[str, Any]) -> Dict[str, Any]:
             for p in paper_pos
         )
         realized_pnl = int(state.get("account", {}).get("realized_pnl_krw", 0) or 0)
-        state["account"]["cash_krw"] = max(0, effective_cap + realized_pnl - current_invested)
+        vault_on = bool(state["config"].get("paper_profit_vault_enabled", True))
+        trading_cap = (
+            min(effective_cap, max(50000, effective_cap + realized_pnl))
+            if vault_on
+            else max(50000, effective_cap + realized_pnl)
+        )
+        state["account"]["cash_krw"] = max(0, trading_cap - current_invested)
 
     # [실시간 목표가·손절가 즉시 재계산] 대표님이 익절률/손절률을 변경하는 즉시 보유 종목 전체에 반영
     cur_tp = float(state["config"].get("take_profit_pct", 2.0))
@@ -3165,8 +3183,13 @@ def _sync_and_trade_paper_portfolio(state: Dict[str, Any], candidates: List[Dict
     acct = state.setdefault("account", {})
     base_paper_seed_krw = max(50000, int(cfg.get("paper_seed_krw", 20000000) or 20000000))
     realized_pnl = int(acct.get("realized_pnl_krw", 0) or 0)
-    # 시드머니 변경 또는 매매 손익으로 총 운용 금액이 변동되면 변동된 총금액(effective_seed_krw)에 맞춰 자동 스케일링!
-    effective_seed_krw = max(50000, base_paper_seed_krw + realized_pnl)
+    vault_on = bool(cfg.get("paper_profit_vault_enabled", True))
+    # 🔒 수익금 안전금고 ON: 원금(1,000만원) 한도 안에서만 매매하고 확정 수익금은 금고에 분리 보관!
+    effective_seed_krw = (
+        min(base_paper_seed_krw, max(50000, base_paper_seed_krw + realized_pnl))
+        if vault_on
+        else max(50000, base_paper_seed_krw + realized_pnl)
+    )
 
     cfg_max = int(cfg.get("max_positions", 5) or 5)
     mkt_target = str(cfg.get("market_target", "ALL"))
@@ -3661,7 +3684,13 @@ def get_dashboard_summary(state: Optional[Dict[str, Any]] = None) -> Dict[str, A
         if p.get("kis_order_confirmed") is True or "[한투주문 완료" in str(p.get("reason", ""))
     ]
 
-    def _calc_group_metrics(pos_list: List[Dict[str, Any]], cap_krw: int, cash_override: Optional[int] = None, realized_krw: int = 0) -> Dict[str, Any]:
+    def _calc_group_metrics(
+        pos_list: List[Dict[str, Any]],
+        cap_krw: int,
+        cash_override: Optional[int] = None,
+        realized_krw: int = 0,
+        profit_vault_enabled: bool = False,
+    ) -> Dict[str, Any]:
         ev_krw = 0
         inv_krw = 0
         unr_krw = 0
@@ -3670,9 +3699,14 @@ def get_dashboard_summary(state: Optional[Dict[str, Any]] = None) -> Dict[str, A
             ev_krw += int(round(p.get("current_price", 0) * p.get("qty", 0) * um))
             inv_krw += int(round(p.get("avg_price", 0) * p.get("qty", 0) * um))
             unr_krw += int(p.get("pnl_krw", 0))
-        effective_cap_krw = max(50000, cap_krw + realized_krw)
+        vault_krw = max(0, realized_krw) if profit_vault_enabled else 0
+        effective_cap_krw = (
+            min(cap_krw, max(50000, cap_krw + realized_krw))
+            if profit_vault_enabled
+            else max(50000, cap_krw + realized_krw)
+        )
         c_krw = cash_override if cash_override is not None else max(0, effective_cap_krw - inv_krw)
-        eq_krw = c_krw + ev_krw
+        eq_krw = c_krw + ev_krw + vault_krw
         ret_krw = eq_krw - cap_krw
         ret_pct = round((ret_krw / cap_krw) * 100, 2) if cap_krw > 0 else 0.0
         return {
@@ -3684,15 +3718,25 @@ def get_dashboard_summary(state: Optional[Dict[str, Any]] = None) -> Dict[str, A
             "remaining_invest_limit_krw": max(0, effective_cap_krw - inv_krw),
             "unrealized_pnl_krw": unr_krw,
             "realized_pnl_krw": realized_krw,
+            "profit_vault_krw": vault_krw,
+            "profit_vault_enabled": profit_vault_enabled,
             "total_return_krw": ret_krw,
             "total_return_pct": ret_pct,
         }
 
     paper_seed_krw = max(50000, int(cfg.get("paper_seed_krw", 20000000) or 20000000))
     cfg["paper_seed_krw"] = paper_seed_krw
+    paper_vault_on = bool(cfg.get("paper_profit_vault_enabled", True))
+    cfg["paper_profit_vault_enabled"] = paper_vault_on
     if isinstance(state.get("config"), dict):
         state["config"]["paper_seed_krw"] = paper_seed_krw
-    paper_summary = _calc_group_metrics(paper_positions, paper_seed_krw, realized_krw=int(acct.get("realized_pnl_krw", 0)))
+        state["config"]["paper_profit_vault_enabled"] = paper_vault_on
+    paper_summary = _calc_group_metrics(
+        paper_positions,
+        paper_seed_krw,
+        realized_krw=int(acct.get("realized_pnl_krw", 0)),
+        profit_vault_enabled=paper_vault_on,
+    )
 
     real_plan = _calc_real_allocation_plan(max_total_invest_krw, int(acct.get("cash_krw", 20000000) or 20000000))
     cfg["real_max_positions"] = real_plan["real_max_positions"]
