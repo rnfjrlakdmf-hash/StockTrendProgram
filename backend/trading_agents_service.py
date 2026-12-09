@@ -2265,17 +2265,22 @@ def scan_watchlist_health_check(items: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     clean_items: List[Dict[str, Any]] = []
     seen = set()
-    for raw in (items or [])[:16]:
+    for raw in (items or [])[:24]:
         if not isinstance(raw, dict):
             continue
         raw_sym = str(raw.get("raw_symbol") or raw.get("symbol") or "").strip()
         sym = raw_sym.split(".")[0].upper()
-        if not sym or sym in seen:
+        source_group = str(raw.get("source_group") or "watchlist").strip().lower()
+        if source_group not in ("watchlist", "paper"):
+            source_group = "watchlist"
+        dedup_key = (sym, source_group)
+        if not sym or dedup_key in seen:
             continue
-        seen.add(sym)
+        seen.add(dedup_key)
         name = str(raw.get("name") or sym).strip()
         avg_p = max(0.0, float(raw.get("avg_price") or raw.get("added_price") or 0.0))
         qty = max(0.0, float(raw.get("quantity") or 0.0))
+        source_badge = str(raw.get("source_badge") or ("⭐ 내 관심·보유" if source_group == "watchlist" else "🤖 가상자동매매")).strip()
         is_us = not re.match(r"^\d{6}$", sym)
         clean_items.append({
             "symbol": sym,
@@ -2284,6 +2289,8 @@ def scan_watchlist_health_check(items: List[Dict[str, Any]]) -> Dict[str, Any]:
             "is_us": is_us,
             "avg_price": avg_p,
             "quantity": qty,
+            "source_group": source_group,
+            "source_badge": source_badge,
         })
 
     if not clean_items:
@@ -2449,6 +2456,8 @@ def scan_watchlist_health_check(items: List[Dict[str, Any]]) -> Dict[str, Any]:
             "raw_symbol": it["raw_symbol"],
             "name": it["name"],
             "is_us": is_us,
+            "source_group": it.get("source_group", "watchlist"),
+            "source_badge": it.get("source_badge", "⭐ 내 관심·보유"),
             "market_session": session_tag,
             "current_price": lp,
             "current_price_str": _fmt_price(lp, is_us),

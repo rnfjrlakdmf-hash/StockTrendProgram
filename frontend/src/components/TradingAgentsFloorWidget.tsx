@@ -279,6 +279,8 @@ interface HealthCheckItem {
     raw_symbol: string;
     name: string;
     is_us: boolean;
+    source_group?: 'watchlist' | 'paper' | string;
+    source_badge?: string;
     market_session?: string;
     current_price: number;
     current_price_str: string;
@@ -1415,6 +1417,7 @@ export default function TradingAgentsFloorWidget({
     const [healthLoading, setHealthLoading] = useState<boolean>(false);
     const [healthData, setHealthData] = useState<HealthCheckResponse | null>(null);
     const [healthError, setHealthError] = useState<string>('');
+    const [healthScope, setHealthScope] = useState<'watchlist' | 'paper' | 'all'>('watchlist');
     const [compareSymA, setCompareSymA] = useState<string>('');
     const [compareSymB, setCompareSymB] = useState<string>('');
     const [scorecardLoading, setScorecardLoading] = useState<boolean>(false);
@@ -1448,35 +1451,51 @@ export default function TradingAgentsFloorWidget({
         }
     }, [activeToolTab, uniqueHistoryItems, compareSymA, compareSymB]);
 
-    // 🩺 보유·관심종목 전체 1클릭 신호등 건강검진 실행
+    // 🩺 보유·관심종목 전체 1클릭 신호등 건강검진 실행 (내 실제 관심·보유 vs 가상자동매매 분리 태그 포함)
     const runHealthCheck = useCallback(async () => {
         setHealthLoading(true);
         setHealthError('');
         try {
-            const merged: { symbol: string; raw_symbol: string; name: string; avg_price: number; quantity: number }[] = [];
-            const seen = new Set<string>();
+            const merged: {
+                symbol: string;
+                raw_symbol: string;
+                name: string;
+                avg_price: number;
+                quantity: number;
+                source_group: 'watchlist' | 'paper';
+                source_badge: string;
+            }[] = [];
+            const seenWatch = new Set<string>();
+            const seenPaper = new Set<string>();
+
             for (const w of watchlistChipsRef.current) {
                 const key = (w.symbol || w.rawSymbol || '').toUpperCase();
-                if (!key || seen.has(key)) continue;
-                seen.add(key);
+                if (!key || seenWatch.has(key)) continue;
+                seenWatch.add(key);
+                const hasHold = Number(w.avgPrice || 0) > 0 && Number(w.quantity || 0) > 0;
                 merged.push({
                     symbol: w.symbol,
                     raw_symbol: w.rawSymbol || w.symbol,
                     name: w.name,
                     avg_price: Number(w.avgPrice || 0),
                     quantity: Number(w.quantity || 0),
+                    source_group: 'watchlist',
+                    source_badge: hasHold ? '⭐ 내 실제 보유' : '⭐ 내 실제 관심',
                 });
             }
             for (const c of quickCandidates) {
                 const key = (c.symbol || '').toUpperCase();
-                if (!key || seen.has(key)) continue;
-                seen.add(key);
+                if (!key || seenPaper.has(key)) continue;
+                seenPaper.add(key);
+                const hasHold = Number(c.avgPrice || 0) > 0 && Number(c.quantity || 0) > 0;
                 merged.push({
                     symbol: c.symbol,
                     raw_symbol: c.symbol,
                     name: c.name,
                     avg_price: Number(c.avgPrice || 0),
                     quantity: Number(c.quantity || 0),
+                    source_group: 'paper',
+                    source_badge: c.badge ? `🤖 ${c.badge}` : hasHold ? '🤖 가상 보유' : '🤖 가상 후보',
                 });
             }
             if (merged.length === 0) {
@@ -1484,10 +1503,14 @@ export default function TradingAgentsFloorWidget({
                 setHealthLoading(false);
                 return;
             }
+            // 실제 관심종목이 없으면 가상자동매매 탭으로 자동 전환
+            if (seenWatch.size === 0 && seenPaper.size > 0) {
+                setHealthScope('paper');
+            }
             const res = await fetch(`${API_BASE_URL}/api/system/admin/auto-trader/hedge-fund/health-check`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...adminHeaders },
-                body: JSON.stringify({ items: merged.slice(0, 20) }),
+                body: JSON.stringify({ items: merged.slice(0, 24) }),
                 cache: 'no-store',
             });
             const json = await res.json();
@@ -2846,49 +2869,154 @@ export default function TradingAgentsFloorWidget({
                             </div>
                         )}
 
-                        {healthData && (
+                        {healthData && (() => {
+                            const allItems = healthData.items || [];
+                            const watchItems = allItems.filter((x) => (x.source_group || 'watchlist') === 'watchlist');
+                            const paperItems = allItems.filter((x) => x.source_group === 'paper');
+                            const visibleItems =
+                                healthScope === 'watchlist'
+                                    ? watchItems
+                                    : healthScope === 'paper'
+                                    ? paperItems
+                                    : allItems;
+
+                            const vRed = visibleItems.filter((x) => x.traffic_light === 'red').length;
+                            const vYellow = visibleItems.filter((x) => x.traffic_light === 'yellow').length;
+                            const vGreen = visibleItems.filter((x) => x.traffic_light === 'green').length;
+                            const vHoldings = visibleItems.filter((x) => x.has_position);
+                            const vCost = vHoldings.reduce((acc, x) => acc + Number(x.cost_basis_krw || 0), 0);
+                            const vPnl = vHoldings.reduce((acc, x) => acc + Number(x.pnl_krw || 0), 0);
+                            const vPnlPct = vCost > 0 ? Number(((vPnl / vCost) * 100).toFixed(2)) : 0;
+
+                            const scopeTitle =
+                                healthScope === 'watchlist'
+                                    ? '⭐ 내 실제 관심·보유종목'
+                                    : healthScope === 'paper'
+                                    ? '🤖 가상자동매매(사령부) 종목'
+                                    : '📊 전체 통합 종목';
+
+                            const scopedDiagnosis =
+                                visibleItems.length === 0
+                                    ? `${scopeTitle}에 등록된 종목이 아직 없습니다.`
+                                    : vRed > 0
+                                    ? `🔴 [${scopeTitle}] 긴급 점검 대상 ${vRed}종목(${visibleItems.filter((x) => x.traffic_light === 'red').map((x) => x.name).join(', ')})이 포착되었습니다. 손절선과 50일선 이탈 여부를 최우선 확인하세요.`
+                                    : vYellow > 0
+                                    ? `🟡 [${scopeTitle}] 안전 ${vGreen}종목 · 주의 ${vYellow}종목입니다. 주의 종목의 50일 큰손선 지지와 거래량 변화를 체크하세요.`
+                                    : `🟢 [${scopeTitle}] 점검한 ${visibleItems.length}종목 모두 양호한 추세입니다! 기존 손절 안전벨트만 지키며 여유 있게 운용하세요.`;
+
+                            return (
                             <div className="space-y-3">
-                                {/* 상단 종합 KPI 요약 + 1줄 진단 */}
+                                {/* 🔀 내 실제 관심·보유 vs 가상자동매매 분리 필터 탭 */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/80 border border-white/10 p-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => setHealthScope('watchlist')}
+                                            className={`px-3 py-1.5 rounded-lg text-xs font-black border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                                healthScope === 'watchlist'
+                                                    ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-sm'
+                                                    : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 border-amber-400/30'
+                                            }`}
+                                        >
+                                            <span>⭐ 내 실제 관심·보유</span>
+                                            <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                                                healthScope === 'watchlist' ? 'bg-slate-950/20 text-slate-950' : 'bg-black/40 text-amber-200'
+                                            }`}>
+                                                {watchItems.length}
+                                            </span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setHealthScope('paper')}
+                                            className={`px-3 py-1.5 rounded-lg text-xs font-black border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                                healthScope === 'paper'
+                                                    ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow-sm'
+                                                    : 'bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200 border-cyan-400/30'
+                                            }`}
+                                        >
+                                            <span>🤖 가상자동매매</span>
+                                            <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                                                healthScope === 'paper' ? 'bg-slate-950/20 text-slate-950' : 'bg-black/40 text-cyan-200'
+                                            }`}>
+                                                {paperItems.length}
+                                            </span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setHealthScope('all')}
+                                            className={`px-3 py-1.5 rounded-lg text-xs font-black border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                                healthScope === 'all'
+                                                    ? 'bg-indigo-400 text-slate-950 border-indigo-200 shadow-sm'
+                                                    : 'bg-white/5 hover:bg-white/10 text-zinc-200 border-white/15'
+                                            }`}
+                                        >
+                                            <span>📊 전체 합산</span>
+                                            <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                                                healthScope === 'all' ? 'bg-slate-950/20 text-slate-950' : 'bg-black/40 text-zinc-300'
+                                            }`}>
+                                                {allItems.length}
+                                            </span>
+                                        </button>
+                                    </div>
+                                    <span className="text-[10.5px] text-zinc-400 font-semibold">
+                                        {healthScope === 'watchlist'
+                                            ? '가상자동매매를 제외하고 대표님 실제 관심·보유종목만 따로 집계합니다.'
+                                            : healthScope === 'paper'
+                                            ? 'AI 가상자동매매(사령부) 보유·후보 종목만 따로 모아 진단합니다.'
+                                            : '내 실제 관심·보유와 가상자동매매 종목을 한 화면에 함께 표시합니다.'}
+                                    </span>
+                                </div>
+
+                                {/* 상단 종합 KPI 요약 + 1줄 진단 (선택된 탭 기준 실시간 집계) */}
                                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                     <div className="rounded-xl bg-rose-950/35 border border-rose-500/35 px-3 py-2">
                                         <div className="text-[10px] font-bold text-rose-300">🔴 위험 · 손절 임박</div>
-                                        <div className="text-lg font-black text-rose-200 font-mono">{healthData.summary.red}종목</div>
+                                        <div className="text-lg font-black text-rose-200 font-mono">{vRed}종목</div>
                                         <div className="text-[10px] text-zinc-400">손절선 근접·이탈 / 데드크로스</div>
                                     </div>
                                     <div className="rounded-xl bg-amber-950/35 border border-amber-500/35 px-3 py-2">
                                         <div className="text-[10px] font-bold text-amber-300">🟡 주의 · 점검 필요</div>
-                                        <div className="text-lg font-black text-amber-200 font-mono">{healthData.summary.yellow}종목</div>
+                                        <div className="text-lg font-black text-amber-200 font-mono">{vYellow}종목</div>
                                         <div className="text-[10px] text-zinc-400">50일선 아래 / 단기 과열·공시</div>
                                     </div>
                                     <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/35 px-3 py-2">
                                         <div className="text-[10px] font-bold text-emerald-300">🟢 안전 · 추세 양호</div>
-                                        <div className="text-lg font-black text-emerald-200 font-mono">{healthData.summary.green}종목</div>
+                                        <div className="text-lg font-black text-emerald-200 font-mono">{vGreen}종목</div>
                                         <div className="text-[10px] text-zinc-400">50일 큰손선 위 안정 흐름</div>
                                     </div>
                                     <div className="rounded-xl bg-slate-900/80 border border-white/15 px-3 py-2">
-                                        <div className="text-[10px] font-bold text-zinc-300">💼 보유종목 합산 손익</div>
+                                        <div className="text-[10px] font-bold text-zinc-300">
+                                            {healthScope === 'paper' ? '🤖 가상 보유 합산 손익' : '💼 보유종목 합산 손익'}
+                                        </div>
                                         <div className={`text-lg font-black font-mono ${
-                                            healthData.summary.total_pnl_krw >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                                            vPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'
                                         }`}>
-                                            {healthData.summary.holding > 0
-                                                ? `${healthData.summary.total_pnl_pct >= 0 ? '+' : ''}${healthData.summary.total_pnl_pct}%`
-                                                : `${healthData.summary.total}종목`}
+                                            {vHoldings.length > 0
+                                                ? `${vPnlPct >= 0 ? '+' : ''}${vPnlPct}%`
+                                                : `${visibleItems.length}종목`}
                                         </div>
                                         <div className="text-[10px] text-zinc-400 font-mono">
-                                            {healthData.summary.holding > 0
-                                                ? `${healthData.summary.total_pnl_krw >= 0 ? '+' : ''}${healthData.summary.total_pnl_krw.toLocaleString()}원 (${healthData.summary.holding}종목 보유)`
-                                                : '관심종목 기준 점검'}
+                                            {vHoldings.length > 0
+                                                ? `${vPnl >= 0 ? '+' : ''}${vPnl.toLocaleString()}원 (${vHoldings.length}종목 보유)`
+                                                : '관심·후보 기준 점검'}
                                         </div>
                                     </div>
                                 </div>
 
                                 <div className="rounded-xl bg-indigo-950/40 border border-indigo-400/30 px-3.5 py-2.5 text-xs font-bold text-indigo-100">
-                                    💡 종합 진단: {healthData.summary.overall_diagnosis}
+                                    💡 종합 진단: {scopedDiagnosis}
                                 </div>
 
                                 {/* 종목별 신호등 정밀 카드 리스트 */}
+                                {visibleItems.length === 0 ? (
+                                    <div className="rounded-xl bg-slate-900/70 border border-white/10 p-6 text-center text-xs text-zinc-400">
+                                        {healthScope === 'watchlist'
+                                            ? '등록된 실제 관심·보유종목이 아직 없습니다. 상단에서 관심종목을 등록하거나 🤖 가상자동매매 탭을 확인해 보세요.'
+                                            : '현재 가상자동매매(사령부)에 등록된 보유·후보 종목이 없습니다.'}
+                                    </div>
+                                ) : (
                                 <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
-                                    {healthData.items.map((item) => {
+                                    {visibleItems.map((item) => {
                                         const cardTone =
                                             item.traffic_light === 'red'
                                                 ? 'border-rose-500/45 bg-rose-950/15'
@@ -2901,12 +3029,20 @@ export default function TradingAgentsFloorWidget({
                                                 : item.traffic_light === 'yellow'
                                                 ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
                                                 : 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200';
+                                        const isPaperItem = item.source_group === 'paper';
                                         return (
-                                            <div key={`hc-${item.symbol}`} className={`rounded-xl border p-3 space-y-2.5 ${cardTone}`}>
+                                            <div key={`hc-${item.source_group || 'watchlist'}-${item.symbol}`} className={`rounded-xl border p-3 space-y-2.5 ${cardTone}`}>
                                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                                     <div className="flex flex-wrap items-center gap-2">
                                                         <span className={`px-2 py-0.5 rounded-lg border text-[11px] font-black ${badgeTone}`}>
                                                             {item.light_badge}
+                                                        </span>
+                                                        <span className={`px-1.5 py-0.5 rounded-md border text-[10px] font-black ${
+                                                            isPaperItem
+                                                                ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
+                                                                : 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                                                        }`}>
+                                                            {item.source_badge || (isPaperItem ? '🤖 가상자동매매' : '⭐ 내 실제 관심')}
                                                         </span>
                                                         <span className="text-sm font-black text-white">{item.name}</span>
                                                         <span className="text-[11px] font-mono text-zinc-400">{item.raw_symbol}</span>
@@ -3025,8 +3161,10 @@ export default function TradingAgentsFloorWidget({
                                         );
                                     })}
                                 </div>
+                                )}
                             </div>
-                        )}
+                            );
+                        })()}
                     </div>
                 )}
 
