@@ -869,9 +869,22 @@ function PriceOverlayCandleChart({
     const positionedLevels = levelLines
         .map((lv) => ({ ...lv, y: yOf(lv.price), labelY: yOf(lv.price) }))
         .sort((a, b) => a.y - b.y);
-    for (let i = 1; i < positionedLevels.length; i++) {
-        if (positionedLevels[i].labelY - positionedLevels[i - 1].labelY < 20) {
-            positionedLevels[i].labelY = positionedLevels[i - 1].labelY + 20;
+    // 우측 가격표 배지 겹침 완전 방지 (최소 23px 간격 확보 + 상·하단 경계 안쪽 정렬)
+    const minLabelGap = 23;
+    const minLabelY = padT + 10;
+    const maxLabelY = padT + plotH - 6;
+    for (let i = 0; i < positionedLevels.length; i++) {
+        positionedLevels[i].labelY = Math.max(minLabelY, Math.min(maxLabelY, positionedLevels[i].labelY));
+        if (i > 0 && positionedLevels[i].labelY - positionedLevels[i - 1].labelY < minLabelGap) {
+            positionedLevels[i].labelY = positionedLevels[i - 1].labelY + minLabelGap;
+        }
+    }
+    if (positionedLevels.length > 0 && positionedLevels[positionedLevels.length - 1].labelY > maxLabelY) {
+        positionedLevels[positionedLevels.length - 1].labelY = maxLabelY;
+        for (let i = positionedLevels.length - 2; i >= 0; i--) {
+            if (positionedLevels[i + 1].labelY - positionedLevels[i].labelY < minLabelGap) {
+                positionedLevels[i].labelY = Math.max(minLabelY, positionedLevels[i + 1].labelY - minLabelGap);
+            }
         }
     }
 
@@ -908,10 +921,13 @@ function PriceOverlayCandleChart({
                     </button>
                 </div>
                 {hovered && (
-                    <div className="flex items-center gap-2 font-mono text-[10.5px] text-zinc-300 flex-wrap">
+                    <div className="flex items-center gap-2.5 font-mono text-[10.5px] text-zinc-300 flex-wrap bg-white/[0.04] border border-white/10 rounded-lg px-2.5 py-1">
                         <span>시 <strong className="text-white">{fmt(hovered.open)}</strong></span>
+                        <span className="text-white/15">|</span>
                         <span>고 <strong className="text-rose-300">{fmt(hovered.high)}</strong></span>
+                        <span className="text-white/15">|</span>
                         <span>저 <strong className="text-sky-300">{fmt(hovered.low)}</strong></span>
+                        <span className="text-white/15">|</span>
                         <span>종 <strong className="text-amber-300">{fmt(hovered.close)}</strong></span>
                     </div>
                 )}
@@ -1177,9 +1193,20 @@ function PriceOverlayCandleChart({
                                     y1={lv.y}
                                     y2={lv.y}
                                     stroke={lv.color}
-                                    strokeWidth={isFocused ? 2.6 : lv.dash ? 1.4 : 1.8}
+                                    strokeWidth={isFocused ? 2.4 : lv.dash ? 1.3 : 1.7}
                                     strokeDasharray={lv.dash || undefined}
-                                    strokeOpacity={isFocused ? 1 : 0.88}
+                                    strokeOpacity={isFocused ? 1 : 0.85}
+                                    pointerEvents="none"
+                                />
+                                {/* 가격선 끝과 우측 정렬 배지를 깔끔하게 이어주는 지시선 */}
+                                <line
+                                    x1={padL + plotW}
+                                    y1={lv.y}
+                                    x2={padL + plotW + 6}
+                                    y2={lv.labelY}
+                                    stroke={lv.color}
+                                    strokeWidth={isFocused ? 1.6 : 1}
+                                    strokeOpacity={0.7}
                                     pointerEvents="none"
                                 />
                                 <g
@@ -1192,17 +1219,18 @@ function PriceOverlayCandleChart({
                                     }}
                                 >
                                     <rect
-                                        x={padL + plotW + 4}
-                                        y={lv.labelY - 9}
-                                        width={114}
-                                        height={18}
-                                        rx={4}
+                                        x={padL + plotW + 6}
+                                        y={lv.labelY - 9.5}
+                                        width={112}
+                                        height={19}
+                                        rx={5}
                                         fill={lv.bg}
+                                        fillOpacity={0.95}
                                         stroke={lv.color}
-                                        strokeWidth={isFocused ? 1.8 : 0.9}
+                                        strokeWidth={isFocused ? 1.8 : 1}
                                     />
                                     <text
-                                        x={padL + plotW + 9}
+                                        x={padL + plotW + 12}
                                         y={lv.labelY + 3.5}
                                         fill="#ffffff"
                                         fontSize={9.5}
@@ -1270,21 +1298,27 @@ function PriceOverlayCandleChart({
                 )}
             </div>
 
-            {/* 차트 하단 범례 (1줄: 매매 가격선 4개 / 2줄: 추세 곡선 2개 + 골든크로스 요약 — 혼자 떨어짐 방지!) */}
-            <div className="space-y-1.5 px-1 pt-1.5 border-t border-white/5 text-[10px] font-bold text-zinc-300">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {/* 차트 하단 범례 (균등 그리드 카드 정렬 — 줄바꿈 어긋남 없이 반듯하게!) */}
+            <div className="space-y-2 px-1 pt-2 border-t border-white/10 text-[10px] font-bold text-zinc-300">
+                <div className={`grid gap-1.5 ${
+                    userPosition?.has_position && userPosition.avg_price > 0
+                        ? 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-5'
+                        : 'grid-cols-2 sm:grid-cols-4'
+                }`}>
                     {[
-                        { key: 'target' as const, cls: 'text-amber-300', activeBg: 'bg-amber-500/20 border-amber-400/50', text: `━ 🏆 목표 ${plan.target_str} (+${plan.tp_final_pct}%)` },
-                        { key: 'target1' as const, cls: 'text-emerald-300', activeBg: 'bg-emerald-500/20 border-emerald-400/50', text: `━ 🎯 1차 ${plan.target_1_str} (+${plan.tp1_pct}%)` },
-                        { key: 'entry' as const, cls: 'text-sky-300', activeBg: 'bg-sky-500/20 border-sky-400/50', text: `━ 🟢 진입 ${plan.entry_str}` },
-                        { key: 'stop' as const, cls: 'text-rose-300', activeBg: 'bg-rose-500/20 border-rose-400/50', text: `━ 🛡️ 손절 ${plan.stop_loss_str} (${plan.sl_pct}%)` },
+                        { key: 'target' as const, cls: 'text-amber-300', idleBg: 'bg-amber-950/20 border-amber-500/25', activeBg: 'bg-amber-500/25 border-amber-400/60', title: '🏆 목표', val: `${plan.target_str} (+${plan.tp_final_pct}%)` },
+                        { key: 'target1' as const, cls: 'text-emerald-300', idleBg: 'bg-emerald-950/20 border-emerald-500/25', activeBg: 'bg-emerald-500/25 border-emerald-400/60', title: '🎯 1차 반팔기', val: `${plan.target_1_str} (+${plan.tp1_pct}%)` },
+                        { key: 'entry' as const, cls: 'text-sky-300', idleBg: 'bg-sky-950/20 border-sky-500/25', activeBg: 'bg-sky-500/25 border-sky-400/60', title: '🟢 진입가', val: plan.entry_str },
+                        { key: 'stop' as const, cls: 'text-rose-300', idleBg: 'bg-rose-950/20 border-rose-500/25', activeBg: 'bg-rose-500/25 border-rose-400/60', title: '🛡️ 손절선', val: `${plan.stop_loss_str} (${plan.sl_pct}%)` },
                         ...(userPosition?.has_position && userPosition.avg_price > 0
                             ? [
                                   {
                                       key: 'myavg' as const,
                                       cls: 'text-fuchsia-300',
-                                      activeBg: 'bg-fuchsia-500/25 border-fuchsia-400/55',
-                                      text: `━ 📍 내평단 ${userPosition.avg_price_str} (${userPosition.total_pnl_pct >= 0 ? '+' : ''}${userPosition.total_pnl_pct}%)`,
+                                      idleBg: 'bg-fuchsia-950/25 border-fuchsia-500/30',
+                                      activeBg: 'bg-fuchsia-500/30 border-fuchsia-400/65',
+                                      title: '📍 내 평단가',
+                                      val: `${userPosition.avg_price_str} (${userPosition.total_pnl_pct >= 0 ? '+' : ''}${userPosition.total_pnl_pct}%)`,
                                   },
                               ]
                             : []),
@@ -1297,11 +1331,12 @@ function PriceOverlayCandleChart({
                                 onMouseEnter={() => setHoveredTarget(item.key)}
                                 onMouseLeave={() => setHoveredTarget((prev) => (prev === item.key ? null : prev))}
                                 onClick={() => togglePin(item.key)}
-                                className={`whitespace-nowrap px-1.5 py-0.5 rounded border transition-all cursor-pointer ${item.cls} ${
-                                    isAct ? item.activeBg : 'border-transparent hover:bg-white/5'
+                                className={`text-left px-2 py-1.5 rounded-lg border transition-all cursor-pointer ${item.cls} ${
+                                    isAct ? item.activeBg : `${item.idleBg} hover:brightness-125`
                                 }`}
                             >
-                                {item.text}
+                                <div className="text-[9.5px] opacity-90">{item.title}</div>
+                                <div className="font-mono font-black text-[10.5px] text-white truncate mt-0.5">{item.val}</div>
                             </button>
                         );
                     })}
