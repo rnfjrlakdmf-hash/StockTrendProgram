@@ -227,6 +227,59 @@ interface HedgeFundResult {
     };
     news_articles?: NewsArticleItem[];
     news_scan_stats?: NewsScanStats;
+    intelligence?: {
+        updated_at?: string;
+        investor_flow?: {
+            is_us?: boolean;
+            foreign_5d_eok?: number;
+            inst_5d_eok?: number;
+            foreign_streak?: number;
+            inst_streak?: number;
+            foreign_hold_ratio?: string;
+            is_twin_buy?: boolean;
+            flow_badge?: string;
+            flow_tone?: string;
+            easy_note?: string;
+            daily_rows?: { date: string; foreign_qty: number; inst_qty: number }[];
+        };
+        events_dart?: {
+            dart_count_7d?: number;
+            latest_disclosures?: { date: string; title: string }[];
+            dividend_yield_pct?: number;
+            market_cap_str?: string;
+            event_badges?: string[];
+            easy_event_note?: string;
+        };
+        valuation?: {
+            per?: number | null;
+            pbr?: number | null;
+            industry_per?: number | null;
+            per_gap_pct?: number | null;
+            val_light?: 'green' | 'yellow' | 'red' | string;
+            val_badge?: string;
+            easy_val_note?: string;
+            peers?: { symbol: string; name: string; price_str: string; change_pct: number }[];
+        };
+        orderbook?: {
+            buy_power_pct?: number;
+            strength_pct?: number;
+            total_buy_qty?: number;
+            total_sell_qty?: number;
+            strength_badge?: string;
+            strength_tone?: string;
+            easy_note?: string;
+        };
+        us_butterfly?: {
+            theme_label?: string;
+            leaders?: { symbol: string; name: string; price_str: string; change_pct: number }[];
+            avg_us_chg_pct?: number;
+            fx_rate?: number;
+            fx_chg_pct?: number;
+            wind_badge?: string;
+            wind_tone?: string;
+            easy_note?: string;
+        };
+    } | null;
     ai_powered?: boolean;
     ai_model?: string;
 }
@@ -4744,6 +4797,173 @@ export default function TradingAgentsFloorWidget({
                             </div>
                         </div>
                     </div>
+
+                    {/* 📡 5대 실시간 인텔리전스 보드 (수급 · 공시/배당 · 업종 밸류/경쟁사 · 체결강도 · 미국 나비효과) */}
+                    {result.intelligence && (() => {
+                        const intel = result.intelligence;
+                        const flow = intel.investor_flow;
+                        const ev = intel.events_dart;
+                        const val = intel.valuation;
+                        const ob = intel.orderbook;
+                        const us = intel.us_butterfly;
+                        const buyPct = Math.max(5, Math.min(95, Number(ob?.buy_power_pct ?? 50)));
+                        const sellPct = Math.round((100 - buyPct) * 10) / 10;
+
+                        return (
+                            <div className="rounded-2xl bg-gradient-to-br from-slate-950 via-indigo-950/25 to-slate-950 border border-cyan-400/30 p-3.5 sm:p-4 space-y-3 shadow-xl">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <span className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-cyan-400 to-indigo-400 text-slate-950 text-[11px] font-black">
+                                            📡 5대 실시간 심층 인텔리전스
+                                        </span>
+                                        <span className="text-xs font-bold text-zinc-300">
+                                            외인·기관 수급 · D-Day/DART · 업종 밸류 · 실시간 힘겨루기 · 미국 나비효과
+                                        </span>
+                                    </div>
+                                    {intel.updated_at && (
+                                        <span className="text-[10.5px] font-mono text-zinc-400">실시간 집계 {intel.updated_at} · 0원</span>
+                                    )}
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                                    {/* 1) 🐳 외국인·기관 5일 수급 */}
+                                    {flow && (
+                                        <div className="rounded-xl bg-black/45 border border-white/10 p-3 space-y-2">
+                                            <div className="flex items-center justify-between gap-1">
+                                                <span className="text-[11px] font-black text-cyan-300">① 🐳 외국인·기관 5일 수급</span>
+                                                {flow.foreign_hold_ratio && (
+                                                    <span className="text-[10px] font-mono text-zinc-400">외인지분 {flow.foreign_hold_ratio}</span>
+                                                )}
+                                            </div>
+                                            <div className={`text-xs font-black ${
+                                                flow.flow_tone === 'bull' ? 'text-emerald-300' : flow.flow_tone === 'bear' ? 'text-rose-300' : 'text-zinc-200'
+                                            }`}>
+                                                {flow.flow_badge}
+                                            </div>
+                                            {Array.isArray(flow.daily_rows) && flow.daily_rows.length > 0 && (
+                                                <div className="grid grid-cols-5 gap-1 text-center font-mono text-[9.5px]">
+                                                    {flow.daily_rows.slice(0, 5).map((r, i) => (
+                                                        <div key={i} className="rounded bg-white/5 border border-white/5 py-1 px-0.5">
+                                                            <div className="text-zinc-400">{r.date}</div>
+                                                            <div className={r.foreign_qty >= 0 ? 'text-emerald-300 font-bold' : 'text-rose-300 font-bold'}>
+                                                                외{r.foreign_qty >= 0 ? '+' : ''}{Math.abs(r.foreign_qty) >= 10000 ? `${Math.round(r.foreign_qty / 10000)}만` : r.foreign_qty}
+                                                            </div>
+                                                            <div className={r.inst_qty >= 0 ? 'text-sky-300 font-bold' : 'text-amber-300 font-bold'}>
+                                                                기{r.inst_qty >= 0 ? '+' : ''}{Math.abs(r.inst_qty) >= 10000 ? `${Math.round(r.inst_qty / 10000)}만` : r.inst_qty}
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            <p className="text-[11px] text-zinc-300 leading-snug">{flow.easy_note}</p>
+                                        </div>
+                                    )}
+
+                                    {/* 2) 📅 D-Day 이벤트 · 배당 · DART 공시 */}
+                                    {ev && (
+                                        <div className="rounded-xl bg-black/45 border border-white/10 p-3 space-y-2">
+                                            <span className="text-[11px] font-black text-amber-300 block">② 📅 이벤트 · 배당 · DART 공시</span>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {(ev.event_badges || []).map((b, i) => (
+                                                    <span key={i} className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10.5px] font-bold">
+                                                        {b}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                            {Array.isArray(ev.latest_disclosures) && ev.latest_disclosures.length > 0 && (
+                                                <div className="space-y-1 text-[10.5px]">
+                                                    {ev.latest_disclosures.slice(0, 2).map((d, i) => (
+                                                        <div key={i} className="truncate text-zinc-200 bg-white/5 rounded px-2 py-0.5" title={d.title}>
+                                                            <span className="text-zinc-400 font-mono mr-1">{d.date.slice(5)}</span>
+                                                            {d.title}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            <p className="text-[11px] text-zinc-300 leading-snug">{ev.easy_event_note}</p>
+                                        </div>
+                                    )}
+
+                                    {/* 3) ⚖️ 업종 대비 저평가/고평가 & 경쟁사 비교 */}
+                                    {val && (
+                                        <div className="rounded-xl bg-black/45 border border-white/10 p-3 space-y-2">
+                                            <span className="text-[11px] font-black text-emerald-300 block">③ ⚖️ 업종 밸류 & 경쟁사 비교</span>
+                                            <div className={`text-xs font-black ${
+                                                val.val_light === 'green' ? 'text-emerald-300' : val.val_light === 'red' ? 'text-rose-300' : 'text-amber-200'
+                                            }`}>
+                                                {val.val_badge}
+                                            </div>
+                                            {Array.isArray(val.peers) && val.peers.length > 0 && (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {val.peers.map((p, i) => (
+                                                        <span key={i} className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[10.5px] font-mono text-zinc-200">
+                                                            {p.name}{' '}
+                                                            <b className={p.change_pct >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                                                                {p.change_pct >= 0 ? '+' : ''}{p.change_pct}%
+                                                            </b>
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            <p className="text-[11px] text-zinc-300 leading-snug">{val.easy_val_note}</p>
+                                        </div>
+                                    )}
+
+                                    {/* 4) ⚡ 실시간 매수/매도 힘겨루기 & 체결강도 */}
+                                    {ob && (
+                                        <div className="rounded-xl bg-black/45 border border-white/10 p-3 space-y-2">
+                                            <span className="text-[11px] font-black text-fuchsia-300 block">④ ⚡ 실시간 매수·매도 힘겨루기</span>
+                                            <div className={`text-xs font-black ${
+                                                ob.strength_tone === 'bull' ? 'text-emerald-300' : ob.strength_tone === 'bear' ? 'text-rose-300' : 'text-zinc-200'
+                                            }`}>
+                                                {ob.strength_badge}
+                                            </div>
+                                            <div className="space-y-1">
+                                                <div className="h-2.5 w-full rounded-full bg-rose-500/40 overflow-hidden flex border border-white/10">
+                                                    <div className="h-full bg-gradient-to-r from-emerald-400 to-cyan-400" style={{ width: `${buyPct}%` }} />
+                                                </div>
+                                                <div className="flex justify-between text-[10px] font-mono font-bold">
+                                                    <span className="text-emerald-300">매수 힘 {buyPct}%</span>
+                                                    <span className="text-rose-300">매도 벽 {sellPct}%</span>
+                                                </div>
+                                            </div>
+                                            <p className="text-[11px] text-zinc-300 leading-snug">{ob.easy_note}</p>
+                                        </div>
+                                    )}
+
+                                    {/* 5) 🌍 어젯밤 미국 대장주 & 환율 나비효과 */}
+                                    {us && (
+                                        <div className="rounded-xl bg-black/45 border border-white/10 p-3 space-y-2 md:col-span-1 lg:col-span-2">
+                                            <div className="flex flex-wrap items-center justify-between gap-1">
+                                                <span className="text-[11px] font-black text-sky-300">⑤ 🌍 어젯밤 미국 연관 대장주 & 환율 나비효과</span>
+                                                {us.fx_rate && (
+                                                    <span className="text-[10.5px] font-mono font-bold text-amber-200">
+                                                        원/달러 {Number(us.fx_rate).toLocaleString()}원 ({Number(us.fx_chg_pct || 0) >= 0 ? '+' : ''}{us.fx_chg_pct}%)
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className={`text-xs font-black ${
+                                                    us.wind_tone === 'bull' ? 'text-emerald-300' : us.wind_tone === 'bear' ? 'text-rose-300' : 'text-zinc-200'
+                                                }`}>
+                                                    {us.wind_badge}
+                                                </span>
+                                                {(us.leaders || []).map((ld, i) => (
+                                                    <span key={i} className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/35 text-[10.5px] font-mono text-sky-100">
+                                                        🇺🇸 {ld.name}({ld.symbol}) {ld.price_str}{' '}
+                                                        <b className={ld.change_pct >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                                                            {ld.change_pct >= 0 ? '+' : ''}{ld.change_pct}%
+                                                        </b>
+                                                    </span>
+                                                ))}
+                                            </div>
+                                            <p className="text-[11px] text-zinc-300 leading-snug">{us.easy_note}</p>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        );
+                    })()}
 
                     {/* 하단 13인 부서별 상세 회의록 (4개 탭) */}
                     <div className="bg-black/45 border border-white/10 rounded-2xl p-3.5 space-y-3">

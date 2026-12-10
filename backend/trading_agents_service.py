@@ -1499,6 +1499,31 @@ def run_trading_agents_council(
         },
     }
 
+    # [🚀 5대 실시간 인텔리전스 병렬 보강] 외인·기관 5일 수급 + D-Day/DART + 업종 대비 저평가/경쟁사 + 체결강도 + 미국 나비효과
+    intel_pack: Optional[Dict[str, Any]] = None
+    if not fast_gate:
+        try:
+            from market_intel_enrichment import fetch_full_stock_intelligence
+            intel_pack = fetch_full_stock_intelligence(
+                symbol=fact["symbol"],
+                name=fact["name"],
+                sector=str(fact.get("sector") or ""),
+                is_us=bool(fact["is_us"]),
+                current_price=float((fact.get("tech") or {}).get("price") or 0.0),
+            )
+            # 수급·재무 애널리스트 리포트에 실제 수급/밸류 팩트 1줄 보강
+            if intel_pack and isinstance(final_council.get("analysts"), list):
+                flow_b = (intel_pack.get("investor_flow") or {}).get("flow_badge")
+                val_b = (intel_pack.get("valuation") or {}).get("val_badge")
+                for an in final_council["analysts"]:
+                    aid = str(an.get("id") or "")
+                    if aid == "sentiment_analyst" and flow_b and flow_b not in str(an.get("summary") or ""):
+                        an["summary"] = f"[{flow_b}] {an.get('summary') or ''}".strip()
+                    elif aid == "fundamental_analyst" and val_b and val_b not in str(an.get("summary") or ""):
+                        an["summary"] = f"[{val_b}] {an.get('summary') or ''}".strip()
+        except Exception as e:
+            print(f"[TradingAgents] intelligence enrich note: {e}")
+
     result = {
         "status": "success",
         "id": f"TA-{fact['symbol']}-{int(now_ts)}",
@@ -1512,6 +1537,7 @@ def run_trading_agents_council(
         "market_badge": "🇺🇸 미국주식" if fact["is_us"] else "🇰🇷 한국주식",
         "tech": fact["tech"],
         "financials": fact["financials"],
+        "intelligence": intel_pack,
         "news_titles": fact["news_titles"],
         "news_articles": fact.get("news_articles", []),
         "news_scan_stats": fact.get("news_scan_stats", {}),

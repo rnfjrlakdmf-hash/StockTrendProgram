@@ -3384,6 +3384,18 @@ export default function AdminAutoTradePage() {
                                   🏛️ {cand.masters_badges[0]} ({Number(cand.masters_score || 0) > 0 ? `+${cand.masters_score}` : cand.masters_score}점)
                                 </span>
                               )}
+                              {cand.flow_badge && Number(cand.flow_delta || 0) !== 0 && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
+                                    Number(cand.flow_delta || 0) > 0
+                                      ? "bg-cyan-500/15 border border-cyan-400/40 text-cyan-200"
+                                      : "bg-rose-500/15 border border-rose-400/35 text-rose-200"
+                                  }`}
+                                  title={cand.flow_badge}
+                                >
+                                  🐳 수급 {Number(cand.flow_delta || 0) > 0 ? `+${cand.flow_delta}` : cand.flow_delta}점
+                                </span>
+                              )}
                             </div>
 
                             <span className="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-black flex items-center gap-1.5 shrink-0 shadow-sm tracking-wide">

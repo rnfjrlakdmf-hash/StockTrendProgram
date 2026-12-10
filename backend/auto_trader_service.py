@@ -1432,6 +1432,21 @@ def _compute_ai_quant_score(
     elif masters_score <= -5.0 and masters_badges:
         reasons.append(f"🏛️ {masters_badges[0]} ({masters_score:+.0f}점)")
 
+    # 2-C) [🐳 외국인·기관 5일 연속 수급 & 쌍끌이 매집 실제 반영 (상위 유망 후보만 초고속 3분 캐시 조회)]
+    flow_badge = ""
+    flow_delta = 0.0
+    if base >= 68.0:
+        try:
+            from market_intel_enrichment import fetch_investor_flow_5d
+            fl = fetch_investor_flow_5d(item["symbol"], bool(quote.get("is_us")), float(price or 0.0))
+            flow_delta = max(-4.0, min(5.0, float(fl.get("flow_score_delta", 0.0) or 0.0)))
+            flow_badge = str(fl.get("flow_badge") or "")
+            base += flow_delta
+            if flow_delta >= 3.5:
+                reasons.insert(0, f"🐳 {flow_badge[:24]}")
+        except Exception:
+            pass
+
     # 3) [⑤ 스크리닝·펀더멘털부] 섹터 모멘텀 및 1만~5만 원대 고탄력 알짜주 · 해외 유망 신생기업 가산점
     if any(k in sector for k in ["AI", "HBM", "방산", "전력", "로봇", "밸류업", "원전", "수출", "레버리지", "양자", "우주", "해외신생"]):
         base += 7.5
@@ -1469,6 +1484,8 @@ def _compute_ai_quant_score(
         "masters_score": round(masters_score, 1),
         "masters_hits": masters_hits,
         "masters_badges": masters_badges,
+        "flow_badge": flow_badge,
+        "flow_delta": round(flow_delta, 1),
     }
 
 
