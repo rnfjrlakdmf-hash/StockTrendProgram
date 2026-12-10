@@ -4355,8 +4355,23 @@ export default function TradingAgentsFloorWidget({
                 agentSummaries={(() => {
                     if (!result) return [] as OfficeAgentSummary[];
                     const list: OfficeAgentSummary[] = [];
+                    const sName = result.name;
+                    const cleanLine = (txt?: string, maxLen = 78) => {
+                        const t = String(txt || '').replace(/\s+/g, ' ').trim();
+                        if (!t) return '';
+                        return t.length > maxLen ? `${t.slice(0, maxLen - 1)}…` : t;
+                    };
+
+                    // 1) 애널리스트 4인 보고 대화체
+                    const analystPrefixes: Record<string, string> = {
+                        chart_analyst: `${sName} 차트 브리핑드립니다.`,
+                        sentiment_analyst: `수급 쪽 확인해 봤는데요,`,
+                        news_analyst: `방금 뜬 실시간 기사 보고드립니다!`,
+                        fundamental_analyst: `재무·밸류 기준으로 말씀드리면,`,
+                    };
                     (result.analysts || []).forEach((an) => {
                         const stTxt = an.stance === 'BULL' ? '🟢 긍정' : an.stance === 'BEAR' ? '🔴 주의' : '🟡 중립';
+                        const pref = analystPrefixes[an.id] || `${sName} 분석 보고드립니다.`;
                         list.push({
                             id: an.id,
                             name: an.name,
@@ -4364,8 +4379,38 @@ export default function TradingAgentsFloorWidget({
                             icon: an.icon,
                             stage: 1,
                             badge: `${stTxt} ${an.score}점`,
+                            speech: `${pref} ${cleanLine(an.summary, 68)}`,
+                            tone: an.stance === 'BULL' ? 'bull' : an.stance === 'BEAR' ? 'bear' : 'neutral',
                         });
                     });
+
+                    // 2) 매수파 vs 매도파 끝장토론 & 팀장 정리
+                    if (result.debate?.bull) {
+                        const bullPt = cleanLine(result.debate.bull.points?.[0], 68);
+                        list.push({
+                            id: 'bull_researcher',
+                            name: result.debate.bull.name,
+                            role: result.debate.bull.role,
+                            icon: result.debate.bull.icon,
+                            stage: 2,
+                            badge: '🐂 매수 찬성!',
+                            speech: bullPt ? `저는 ${sName} 매수 찬성입니다! ${bullPt}` : `${sName} 상승 여력이 충분해 매수 기회로 봅니다!`,
+                            tone: 'bull',
+                        });
+                    }
+                    if (result.debate?.bear) {
+                        const bearPt = cleanLine(result.debate.bear.points?.[0], 68);
+                        list.push({
+                            id: 'bear_researcher',
+                            name: result.debate.bear.name,
+                            role: result.debate.bear.role,
+                            icon: result.debate.bear.icon,
+                            stage: 2,
+                            badge: '🐻 리스크 경계!',
+                            speech: bearPt ? `잠깐만요, 리스크도 짚고 가야죠! ${bearPt}` : `${sName} 단기 변동성 위험을 먼저 체크해야 합니다!`,
+                            tone: 'bear',
+                        });
+                    }
                     if (result.debate?.manager) {
                         const w = result.debate.manager.winner;
                         list.push({
@@ -4375,9 +4420,26 @@ export default function TradingAgentsFloorWidget({
                             icon: result.debate.manager.icon,
                             stage: 2,
                             badge: w === 'BULL' ? '🐂 매수파 승리!' : w === 'BEAR' ? '🐻 매도파 승리!' : '⚖️ 팽팽(관망)',
+                            speech: `양측 의견 잘 들었습니다. ${cleanLine(result.debate.manager.verdict, 68)}`,
+                            tone: w === 'BULL' ? 'bull' : w === 'BEAR' ? 'bear' : 'neutral',
+                        });
+                    }
+
+                    // 3) 트레이더 타점 제안 & 리스크 위원회 3인 심사
+                    if (result.trader) {
+                        list.push({
+                            id: 'trader',
+                            name: result.trader.name,
+                            role: result.trader.role,
+                            icon: result.trader.icon,
+                            stage: 3,
+                            badge: `진입 ${result.trade_plan.entry_str}`,
+                            speech: `실전 매매안 올립니다! 진입 ${result.trade_plan.entry_str}, 1차 익절 ${result.trade_plan.target_1_str}, 손절 ${result.trade_plan.stop_loss_str} (손익비 1:${result.trade_plan.risk_reward_ratio}) 제안드립니다.`,
+                            tone: 'neutral',
                         });
                     }
                     (result.risk_committee || []).forEach((rc) => {
+                        const vLabel = rc.vote === 'APPROVE' ? '승인 의견입니다.' : rc.vote === 'REJECT' ? '보수적으로 반대합니다.' : '분할 접근이 안전합니다.';
                         list.push({
                             id: rc.id,
                             name: rc.name,
@@ -4385,8 +4447,38 @@ export default function TradingAgentsFloorWidget({
                             icon: rc.icon,
                             stage: 3,
                             badge: rc.vote === 'APPROVE' ? '✅ 승인' : rc.vote === 'REJECT' ? '⛔ 반대' : '⚠️ 신중',
+                            speech: `${vLabel} ${cleanLine(rc.comment, 65)}`,
+                            tone: rc.vote === 'APPROVE' ? 'bull' : rc.vote === 'REJECT' ? 'bear' : 'neutral',
                         });
                     });
+
+                    // 4) PM 최종 결재 & 집행봇 복명
+                    if (result.pm) {
+                        list.push({
+                            id: 'portfolio_manager',
+                            name: result.pm.name,
+                            role: result.pm.role,
+                            icon: result.pm.icon,
+                            stage: 4,
+                            badge: `${result.pm.decision_badge} (${result.pm.confidence}점)`,
+                            speech: `최종 결재 내리겠습니다! ${cleanLine(result.pm.final_reason, 72)}`,
+                            tone: result.pm.decision === 'BUY' ? 'bull' : result.pm.decision === 'SELL' ? 'bear' : 'neutral',
+                        });
+                    }
+                    list.push({
+                        id: 'execution_engine',
+                        name: '집행봇',
+                        role: '자동매매',
+                        icon: '🤖',
+                        stage: 4,
+                        badge: result.pm?.decision === 'BUY' ? '⚡ 매수 준비' : '🛡️ 안전 대기',
+                        speech:
+                            result.pm?.decision === 'BUY'
+                                ? `네 PM실장님! ${sName} 진입가 ${result.trade_plan.entry_str}·손절선 ${result.trade_plan.stop_loss_str} 감시하며 자동매매 투입 준비 완료했습니다!`
+                                : `알겠습니다 실장님! ${sName} 손절 방어선(${result.trade_plan.stop_loss_str}) 이탈 여부 실시간 감시하며 안전 대기하겠습니다!`,
+                        tone: result.pm?.decision === 'BUY' ? 'bull' : 'neutral',
+                    });
+
                     return list;
                 })()}
                 consoleLogs={(() => {

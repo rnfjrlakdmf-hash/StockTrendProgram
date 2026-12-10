@@ -273,7 +273,8 @@ export default function TradingOfficeAnimation({
     const prevStageRef = useRef<number>(0);
     const stampPopRef = useRef<number>(0);
     const clashTimerRef = useRef<number>(0);
-    const relayTimerRef = useRef<number>(1.8);
+    const relayTimerRef = useRef<number>(0.8);
+    const relayStepRef = useRef<number>(0);
     const lastSubTextRef = useRef<string>('');
 
     // 60fps 픽셀 트레이딩 오피스 렌더 루프
@@ -445,30 +446,70 @@ export default function TradingOfficeAnimation({
                     prevStageRef.current = 0;
                 }
 
-                // 캐릭터 길찾기 이동 & 대기 시 살아 움직이는 자율 라이브 회의/산책
+                // 캐릭터 길찾기 이동 & 대기 시 순서대로 진행되는 진짜 회사 회의 대화 릴레이!
                 if (st.effectiveStage === 0) {
                     relayTimerRef.current -= dt;
                     if (relayTimerRef.current <= 0) {
-                        relayTimerRef.current = 3.2 + Math.random() * 1.8;
-                        const speakerIdx = Math.floor(Math.random() * charsRef.current.length);
-                        const spChar = charsRef.current[speakerIdx];
+                        relayTimerRef.current = 4.2;
+                        // 13인 회의 순서: 애널리스트 4인 -> 매수파 -> 매도파 -> 팀장 -> 트레이더 -> 리스크 3인 -> PM -> 집행봇
+                        const speakerOrder = [
+                            'chart_analyst',
+                            'sentiment_analyst',
+                            'news_analyst',
+                            'fundamental_analyst',
+                            'bull_researcher',
+                            'bear_researcher',
+                            'research_manager',
+                            'trader',
+                            'risk_aggressive',
+                            'risk_neutral',
+                            'risk_conservative',
+                            'portfolio_manager',
+                            'execution_engine',
+                        ];
+                        const targetId = speakerOrder[relayStepRef.current % speakerOrder.length];
+                        relayStepRef.current += 1;
+                        const spChar = charsRef.current.find((x) => x.def.id === targetId) || charsRef.current[0];
                         const sum = st.summariesMap[spChar.def.id];
-                        const rawLine =
+                        const fullDialog =
                             sum?.speech ||
                             sum?.badge ||
                             spChar.def.idleSpeech[Math.floor(Math.random() * spChar.def.idleSpeech.length)];
-                        spChar.speech = rawLine.length > 20 ? `${rawLine.slice(0, 19)}…` : rawLine;
-                        spChar.speechTone = sum?.tone === 'bull' ? 'bull' : sum?.tone === 'bear' ? 'bear' : spChar.def.id === 'portfolio_manager' ? 'gold' : 'normal';
+                        const shortBubble =
+                            sum?.badge ||
+                            (fullDialog.length > 18 ? `${fullDialog.slice(0, 17)}…` : fullDialog);
+
+                        // 이전 발언자 말풍선은 자연스럽게 정리하고 현재 발언자 강조
+                        charsRef.current.forEach((other) => {
+                            if (other.def.id !== spChar.def.id && Math.random() < 0.6) {
+                                other.speech = '';
+                            }
+                        });
+
+                        spChar.speech = shortBubble;
+                        spChar.speechTone =
+                            sum?.tone === 'bull'
+                                ? 'bull'
+                                : sum?.tone === 'bear'
+                                ? 'bear'
+                                : spChar.def.id === 'portfolio_manager'
+                                ? 'gold'
+                                : 'normal';
                         spChar.speechReveal = 0;
 
                         // 동료 반응 이모지 팝업!
-                        const reactionPool = spChar.speechTone === 'bull' ? ['🔥', '👍', '📈'] : spChar.speechTone === 'bear' ? ['⚠️', '🤔', '🛡️'] : ['💡', '📊', '✅'];
+                        const reactionPool =
+                            spChar.speechTone === 'bull'
+                                ? ['🔥', '👍', '📈']
+                                : spChar.speechTone === 'bear'
+                                ? ['⚠️', '🤔', '🛡️']
+                                : ['💡', '📊', '✅'];
                         emojisRef.current.push({
                             x: spChar.x + (Math.random() - 0.5) * 16,
                             y: spChar.y - 34,
                             emoji: reactionPool[Math.floor(Math.random() * reactionPool.length)],
-                            life: 1.35,
-                            maxLife: 1.35,
+                            life: 1.4,
+                            maxLife: 1.4,
                         });
 
                         // 가끔 서류 들고 옆 방에 보고하러 걸어가는 생생한 연출!
@@ -484,12 +525,12 @@ export default function TradingOfficeAnimation({
                             }
                         }
 
-                        if (rawLine !== lastSubTextRef.current) {
-                            lastSubTextRef.current = rawLine;
+                        if (fullDialog !== lastSubTextRef.current) {
+                            lastSubTextRef.current = fullDialog;
                             setLiveSubtitle({
                                 speaker: spChar.def.name,
                                 role: spChar.def.shortRole,
-                                text: rawLine,
+                                text: fullDialog,
                                 tone: spChar.speechTone,
                             });
                         }
@@ -1090,17 +1131,17 @@ export default function TradingOfficeAnimation({
                             hoveredAgent ? 'cursor-pointer' : 'cursor-default'
                         }`}
                     />
-                    {/* 🎙️ 실시간 라이브 회의 중계 자막 바 */}
-                    <div className="mt-2 px-3 py-1.5 rounded-lg bg-[#0d121b] border border-amber-500/30 flex items-center gap-2 text-xs">
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[10px] font-black shrink-0">
+                    {/* 🎙️ 실시간 라이브 회의 중계 자막 바 (전체 대화 문장 깔끔하게 표시) */}
+                    <div className="mt-2 px-3 py-2 rounded-lg bg-[#0d121b] border border-amber-500/30 flex items-start sm:items-center gap-2 text-xs min-h-[40px]">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[10px] font-black shrink-0 mt-0.5 sm:mt-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping" />
                             LIVE 회의
                         </span>
-                        <span className="font-black text-amber-300 shrink-0">
+                        <span className="font-black text-amber-300 shrink-0 mt-0.5 sm:mt-0">
                             {liveSubtitle.speaker}({liveSubtitle.role}):
                         </span>
                         <span
-                            className={`font-bold truncate ${
+                            className={`font-bold leading-snug break-keep line-clamp-2 ${
                                 liveSubtitle.tone === 'bull'
                                     ? 'text-emerald-300'
                                     : liveSubtitle.tone === 'bear'
