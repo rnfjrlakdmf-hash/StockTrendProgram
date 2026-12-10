@@ -4649,6 +4649,202 @@ export default function TradingAgentsFloorWidget({
                                     </span>
                                 )}
                             </div>
+
+                            {/* 💎 보유자 전용 5대 심층 전략 브리핑 (위치 게이지 · 물타기 시뮬레이터 · 평단 기준 익절표 · 50일선 비교 · 세후 실수령/배당) */}
+                            {(() => {
+                                const up = result.user_position;
+                                const isUs = Boolean(up.is_us || result.is_us);
+                                const fx = Number(up.fx_rate || (isUs ? 1355 : 1));
+                                const avgP = Number(up.avg_price || 0);
+                                const curP = Number(up.current_price || result.tech?.price || 0);
+                                const qty = Number(up.quantity || 0);
+                                const slP = Number(result.trade_plan?.stop_loss_price || 0);
+                                const tpP = Number(result.trade_plan?.target_price || 0);
+                                const ma50 = Number(result.tech?.ma50 || result.tech?.ma60 || 0);
+                                const divYield = Number(result.intelligence?.events_dart?.dividend_yield_pct || 0);
+
+                                if (avgP <= 0 || curP <= 0 || qty <= 0) return null;
+
+                                const fmtP = (v: number) =>
+                                    isUs ? `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `${Math.round(v).toLocaleString()}원`;
+
+                                // 1) 시각적 위치 게이지 범위 계산
+                                const pts = [slP, curP, avgP, tpP].filter((x) => x > 0);
+                                const minV = Math.min(...pts) * 0.985;
+                                const maxV = Math.max(...pts) * 1.015;
+                                const span = Math.max(1e-6, maxV - minV);
+                                const pctOf = (v: number) => Math.max(2, Math.min(98, ((v - minV) / span) * 100));
+                                const stopDistPct = slP > 0 ? Number((((slP - curP) / curP) * 100).toFixed(2)) : null;
+
+                                // 2) 물타기 / 추가매수 시뮬레이션 (+5만원, +10만원, 1:1 동일 주수)
+                                const unitKrw = curP * fx;
+                                const rawScenarios = [
+                                    { label: '+5만원 추매', addQty: unitKrw > 0 ? Math.max(1, Math.floor(50000 / unitKrw)) : 0 },
+                                    { label: '+10만원 추매', addQty: unitKrw > 0 ? Math.max(1, Math.floor(100000 / unitKrw)) : 0 },
+                                    { label: `1:1 동일 (${qty}주)`, addQty: qty },
+                                ].filter((s) => s.addQty > 0);
+
+                                const simRows = rawScenarios.map((s) => {
+                                    const newQty = qty + s.addQty;
+                                    const newAvg = (avgP * qty + curP * s.addQty) / newQty;
+                                    const needPct = newAvg > curP ? Number((((newAvg - curP) / curP) * 100).toFixed(2)) : 0;
+                                    const addKrw = Math.round(s.addQty * unitKrw);
+                                    return {
+                                        label: s.label,
+                                        addQty: s.addQty,
+                                        addKrw,
+                                        newQty,
+                                        newAvg,
+                                        needPct,
+                                    };
+                                });
+
+                                // 3) 내 평단 기준 맞춤 익절가표
+                                const exitTargets = [
+                                    { label: '본전(0%)', mult: 1.0 },
+                                    { label: '+5% 익절', mult: 1.05 },
+                                    { label: '+10% 익절', mult: 1.1 },
+                                    { label: '+20% 익절', mult: 1.2 },
+                                ].map((t) => {
+                                    const targetP = avgP * t.mult;
+                                    const profitKrw = Math.round((targetP - avgP) * qty * fx);
+                                    const fromCurPct = Number((((targetP - curP) / curP) * 100).toFixed(1));
+                                    return { ...t, targetP, profitKrw, fromCurPct };
+                                });
+
+                                // 4) 내 평단 vs 50일 큰손선 비교
+                                const avgVsMa50Pct = ma50 > 0 ? Number((((avgP - ma50) / ma50) * 100).toFixed(2)) : null;
+
+                                // 5) 수수료·세금 제외 실제 통장 순손익 & 예상 연간 배당금
+                                const evalKrw = Number(up.eval_value_krw || Math.round(curP * qty * fx));
+                                const costKrw = Number(up.cost_basis_krw || Math.round(avgP * qty * fx));
+                                const feeRate = isUs ? 0.0025 : 0.002;
+                                const estFeeKrw = Math.round(evalKrw * feeRate);
+                                const netPnlKrw = evalKrw - costKrw - estFeeKrw;
+                                const estAnnualDivKrw = divYield > 0 ? Math.round((evalKrw * divYield) / 100) : 0;
+
+                                return (
+                                    <div className="pt-2.5 border-t border-fuchsia-400/25 space-y-2.5">
+                                        {/* ① 시각적 가격 위치 게이지 바 */}
+                                        <div className="rounded-xl bg-black/45 border border-white/10 p-3 space-y-2">
+                                            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                                                <span className="font-black text-fuchsia-300">📍 내 평단가 위치 한눈에 보기</span>
+                                                <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px]">
+                                                    {stopDistPct !== null && (
+                                                        <span className={stopDistPct >= -3 ? 'text-rose-300 font-black' : 'text-zinc-300'}>
+                                                            🛡️ 손절까지 {stopDistPct}%
+                                                        </span>
+                                                    )}
+                                                    {avgVsMa50Pct !== null && (
+                                                        <span className={avgVsMa50Pct > 5 ? 'text-amber-300 font-bold' : 'text-emerald-300 font-bold'}>
+                                                            🏦 내 평단 vs 50일 큰손선 {avgVsMa50Pct >= 0 ? `+${avgVsMa50Pct}%` : `${avgVsMa50Pct}%`}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className="relative h-3 rounded-full bg-slate-800 border border-white/10">
+                                                {slP > 0 && (
+                                                    <div
+                                                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-rose-400 border border-slate-950"
+                                                        style={{ left: `${pctOf(slP)}%` }}
+                                                        title={`손절선 ${fmtP(slP)}`}
+                                                    />
+                                                )}
+                                                <div
+                                                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-cyan-400 border-2 border-white shadow"
+                                                    style={{ left: `${pctOf(curP)}%` }}
+                                                    title={`현재가 ${fmtP(curP)}`}
+                                                />
+                                                <div
+                                                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-fuchsia-400 border-2 border-slate-950"
+                                                    style={{ left: `${pctOf(avgP)}%` }}
+                                                    title={`내 평단가 ${fmtP(avgP)}`}
+                                                />
+                                                {tpP > 0 && (
+                                                    <div
+                                                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-amber-400 border border-slate-950"
+                                                        style={{ left: `${pctOf(tpP)}%` }}
+                                                        title={`최종목표 ${fmtP(tpP)}`}
+                                                    />
+                                                )}
+                                            </div>
+                                            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-zinc-300">
+                                                {slP > 0 && <span className="text-rose-300">🔴 손절 {fmtP(slP)}</span>}
+                                                <span className="text-cyan-300 font-black">🔵 현재가 {fmtP(curP)}</span>
+                                                <span className="text-fuchsia-300 font-black">🟣 내 평단 {fmtP(avgP)}</span>
+                                                {tpP > 0 && <span className="text-amber-300">🟡 최종목표 {fmtP(tpP)}</span>}
+                                            </div>
+                                        </div>
+
+                                        {/* ② 물타기(추가매수) 시뮬레이터 + ③ 평단 기준 맞춤 익절표 (2단 그리드) */}
+                                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                                            {/* 물타기 / 추가매수 평단가 자동 시뮬레이터 */}
+                                            <div className="rounded-xl bg-black/45 border border-cyan-400/25 p-3 space-y-2">
+                                                <div className="flex items-center justify-between gap-1">
+                                                    <span className="text-[11px] font-black text-cyan-300">
+                                                        {curP < avgP ? '💧 지금 가격 물타기 시뮬레이터 (평단 낮추기)' : '📈 지금 가격 추가매수(불타기) 시뮬레이터'}
+                                                    </span>
+                                                    <span className="text-[10px] font-mono text-zinc-400">현재가 {fmtP(curP)} 기준</span>
+                                                </div>
+                                                <div className="space-y-1.5">
+                                                    {simRows.map((row, idx) => (
+                                                        <div key={idx} className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-white/[0.04] border border-white/10 px-2.5 py-1.5 text-[11px] font-mono">
+                                                            <span className="font-sans font-bold text-zinc-200">
+                                                                {row.label} <span className="text-zinc-400 font-mono">(+{row.addQty}주 · {row.addKrw.toLocaleString()}원)</span>
+                                                            </span>
+                                                            <span className="text-cyan-200 font-black">
+                                                                신평단 {fmtP(row.newAvg)}
+                                                                {curP < avgP && (
+                                                                    <span className="ml-1.5 text-emerald-300 font-bold">
+                                                                        (본전 +{row.needPct}%)
+                                                                    </span>
+                                                                )}
+                                                            </span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            {/* 내 평단 기준 맞춤 탈출·익절가표 + 세후 실수령/배당 */}
+                                            <div className="rounded-xl bg-black/45 border border-emerald-400/25 p-3 space-y-2">
+                                                <span className="text-[11px] font-black text-emerald-300 block">
+                                                    🎯 내 평단({fmtP(avgP)}) 기준 맞춤 탈출·익절 가격표
+                                                </span>
+                                                <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-mono">
+                                                    {exitTargets.map((t, idx) => (
+                                                        <div key={idx} className="rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1.5">
+                                                            <div className="flex items-center justify-between">
+                                                                <span className="font-sans font-bold text-zinc-300">{t.label}</span>
+                                                                <span className="text-zinc-400">({t.fromCurPct >= 0 ? `+${t.fromCurPct}%` : `${t.fromCurPct}%`})</span>
+                                                            </div>
+                                                            <div className="font-black text-white mt-0.5">
+                                                                {fmtP(t.targetP)}{' '}
+                                                                <span className={t.profitKrw > 0 ? 'text-emerald-300' : 'text-zinc-400'}>
+                                                                    {t.profitKrw > 0 ? `+${t.profitKrw.toLocaleString()}원` : '본전'}
+                                                                </span>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                {/* ⑤ 세후 실수령 순손익 & 예상 연간 배당금 */}
+                                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10 text-[10.5px] font-mono">
+                                                    <span className="text-zinc-300">
+                                                        🧾 수수료·세금({isUs ? '0.25%' : '0.2%'}) 제외 실수령:{' '}
+                                                        <b className={netPnlKrw >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                                                            {netPnlKrw >= 0 ? `+${netPnlKrw.toLocaleString()}원` : `${netPnlKrw.toLocaleString()}원`}
+                                                        </b>
+                                                    </span>
+                                                    {estAnnualDivKrw > 0 && (
+                                                        <span className="text-amber-300 font-bold">
+                                                            💰 보유 {qty}주 예상 연배당 약 {estAnnualDivKrw.toLocaleString()}원 ({divYield}%)
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
                         </div>
                     ) : (
                         <div className="rounded-xl bg-fuchsia-950/20 border border-dashed border-fuchsia-400/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
