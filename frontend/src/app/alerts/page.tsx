@@ -2839,6 +2839,194 @@ function formatUsdToKrwInText(text: string): string {
             defaultCta = { href: "/premium", label: "VIP 프리미엄 리포트 열람", icon: Crown, style: "bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border-purple-500/30" };
         }
 
+        const isQuantScannerAlert =
+            alert.type === 'quant_scanner' ||
+            titleText.includes('퀀트 시세') ||
+            titleText.includes('퀀트 통계');
+
+        const renderQuantScannerCardContent = (item: any) => {
+            const rawBody = String(item.body || '');
+            const rawTitle = String(item.title || '');
+            const parseNum = (v: any): number | null => {
+                if (v === undefined || v === null || v === '') return null;
+                const n = Number(String(v).replace(/,/g, '').replace(/[^0-9.-]/g, ''));
+                return Number.isFinite(n) && n !== 0 ? n : null;
+            };
+            const parsePct = (v: any): number | null => {
+                if (v === undefined || v === null || v === '') return null;
+                const n = Number(String(v).replace(/,/g, '').replace(/[^0-9.+-]/g, ''));
+                return Number.isFinite(n) ? n : null;
+            };
+
+            // 1) 구조화 메타데이터 우선, 없으면 구버전/신규 텍스트에서 정규식 자동 추출
+            let entryPrice = parseNum(item.entry_price);
+            let currentPrice = parseNum(item.current_price);
+            let highPrice = parseNum(item.high_price);
+            let currentRet = parsePct(item.current_return);
+            let highRet = parsePct(item.high_return);
+            let resistancePrice = parseNum(item.resistance_price);
+            let captureDate = String(item.capture_date || '').trim();
+
+            if (!entryPrice) {
+                const m =
+                    rawBody.match(/포착가\(([\d,]+)원\)/) ||
+                    rawBody.match(/(\d{2}\.\d{2})\s*포착:\s*([\d,]+)원/) ||
+                    rawBody.match(/포착가:\s*([\d,]+)원/);
+                if (m) {
+                    if (m[2]) {
+                        captureDate = captureDate || m[1];
+                        entryPrice = parseNum(m[2]);
+                    } else {
+                        entryPrice = parseNum(m[1]);
+                    }
+                }
+            }
+            if (!currentPrice) {
+                const m =
+                    rawBody.match(/현재가?\(([\d,]+)원,\s*([+-]?[\d.]+)%\)/) ||
+                    rawBody.match(/현재\s*([\d,]+)원\s*\(([+-]?[\d.]+)%\)/) ||
+                    rawBody.match(/현재가\s*([\d,]+)원/);
+                if (m) {
+                    currentPrice = parseNum(m[1]);
+                    if (m[2] && currentRet === null) currentRet = parsePct(m[2]);
+                }
+            }
+            if (!highPrice) {
+                const m = rawBody.match(/장중\s*최고가?:?\s*([\d,]+)원\s*\(([+-]?[\d.]+)%\)/);
+                if (m) {
+                    highPrice = parseNum(m[1]);
+                    if (m[2] && highRet === null) highRet = parsePct(m[2]);
+                }
+            }
+            if (!resistancePrice) {
+                const m =
+                    rawBody.match(/1차\s*(?:기술적\s*)?(?:벤치마크선|기준선)\s*\(?([\d,]+)원\)?/) ||
+                    rawTitle.match(/1차\s*기준선\(([\d,]+)원\)/);
+                if (m) resistancePrice = parseNum(m[1]);
+            }
+
+            // 파싱된 시세 수치가 부족하면 기본 포맷터로 안전 폴백
+            if (!currentPrice && !highPrice) {
+                return (
+                    <div className="text-sm text-zinc-300 leading-relaxed font-normal">
+                        {renderFormattedBody(item.body, item)}
+                    </div>
+                );
+            }
+
+            if (currentRet === null && entryPrice && currentPrice) {
+                currentRet = Math.round(((currentPrice - entryPrice) / entryPrice) * 1000) / 10;
+            }
+            if (highRet === null && entryPrice && highPrice) {
+                highRet = Math.round(((highPrice - entryPrice) / entryPrice) * 1000) / 10;
+            }
+            const pullbackFromHigh =
+                highPrice && currentPrice && highPrice > 0
+                    ? Math.round(((currentPrice - highPrice) / highPrice) * 1000) / 10
+                    : 0;
+            const is10PctAlert =
+                item.sub_type === 'quant_10pct' ||
+                rawTitle.includes('1차 기준선') ||
+                rawTitle.includes('벤치마크선') ||
+                (highRet !== null && highRet >= 10.0);
+
+            // 본문에 이미 포함된 요약 줄 추출, 없으면 숫자 기반 3초 쉬운 요약 자동 생성
+            const explicitSummaryMatch = rawBody.match(/💡\s*요약:\s*(.+)/);
+            let easySummary = explicitSummaryMatch ? explicitSummaryMatch[1].trim() : '';
+            if (!easySummary) {
+                const hiStr = highRet !== null ? `${highRet >= 0 ? '+' : ''}${highRet.toFixed(1)}%` : '';
+                const curStr = currentRet !== null ? `${currentRet >= 0 ? '+' : ''}${currentRet.toFixed(1)}%` : '';
+                if (is10PctAlert) {
+                    if (pullbackFromHigh > -2.5 && (currentRet ?? 0) >= 7.0) {
+                        easySummary = `수급 퀀트 1차 기준선(+10%)에 도달했으며, 장중 고점 부근에서 강한 상승 흐름을 유지하고 있습니다.`;
+                    } else {
+                        easySummary = `장중 1차 기준선(+10%)을 터치한 뒤 현재는 고점 대비 ${Math.abs(pullbackFromHigh).toFixed(1)}% 되돌리며 숨 고르기(윗꼬리) 구간에 있습니다.`;
+                    }
+                } else if ((currentRet ?? 0) >= 4.0 && pullbackFromHigh > -2.5) {
+                    easySummary = `포착가 대비 ${curStr} 강세 흐름을 유지하며 단기 상승 탄력이 이어지고 있는 구간입니다.`;
+                } else if (highPrice && currentPrice && pullbackFromHigh <= -2.5) {
+                    easySummary = `장중 최고 ${hiStr} (${highPrice.toLocaleString()}원)까지 상승한 뒤, 알림 시점에는 고점 대비 ${Math.abs(pullbackFromHigh).toFixed(1)}% 되돌린 숨 고르기(윗꼬리) 구간입니다.`;
+                } else {
+                    easySummary = `수급 퀀트 포착 종목이 장중 ${hiStr || '+5% 이상'} 변동 구간에 도달한 것이 실시간 포착되었습니다.`;
+                }
+            }
+
+            const statusBadge =
+                pullbackFromHigh <= -2.5
+                    ? { label: `고점 대비 ${pullbackFromHigh.toFixed(1)}% 숨 고르기`, cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' }
+                    : is10PctAlert
+                    ? { label: '🎯 1차 기준선(+10%) 강세 유지', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' }
+                    : { label: '🔥 고점 부근 강세 유지', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
+
+            return (
+                <div className="space-y-3 mt-1">
+                    {/* 핵심 3단 시세 요약 보드 */}
+                    <div className="grid grid-cols-3 gap-2">
+                        <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-2.5 sm:p-3">
+                            <div className="text-[10.5px] font-bold text-zinc-400 flex items-center justify-between gap-1">
+                                <span>📌 퀀트 포착가</span>
+                                {captureDate && <span className="text-[9.5px] font-mono text-violet-300">{captureDate}</span>}
+                            </div>
+                            <div className="text-sm sm:text-base font-black text-white font-mono mt-1">
+                                {entryPrice ? `${entryPrice.toLocaleString()}원` : '-'}
+                            </div>
+                            <div className="text-[10px] text-zinc-500 font-semibold mt-0.5">기준 시점</div>
+                        </div>
+
+                        <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-2.5 sm:p-3">
+                            <div className="text-[10.5px] font-bold text-zinc-400">⚡ 알림 시점 현재가</div>
+                            <div className="text-sm sm:text-base font-black text-white font-mono mt-1">
+                                {currentPrice ? `${currentPrice.toLocaleString()}원` : '-'}
+                            </div>
+                            <div
+                                className={`text-[11px] font-mono font-black mt-0.5 ${
+                                    (currentRet ?? 0) > 0
+                                        ? 'text-rose-400'
+                                        : (currentRet ?? 0) < 0
+                                        ? 'text-sky-400'
+                                        : 'text-zinc-400'
+                                }`}
+                            >
+                                {currentRet !== null ? `포착 대비 ${currentRet >= 0 ? '+' : ''}${currentRet.toFixed(1)}%` : '실시간 체결'}
+                            </div>
+                        </div>
+
+                        <div className="rounded-2xl bg-violet-500/10 border border-violet-500/30 p-2.5 sm:p-3">
+                            <div className="text-[10.5px] font-bold text-violet-300">🏔️ 장중 최고가</div>
+                            <div className="text-sm sm:text-base font-black text-amber-200 font-mono mt-1">
+                                {highPrice ? `${highPrice.toLocaleString()}원` : '-'}
+                            </div>
+                            <div className="text-[11px] font-mono font-black text-rose-300 mt-0.5">
+                                {highRet !== null ? `최고 ${highRet >= 0 ? '+' : ''}${highRet.toFixed(1)}%` : '장중 고점'}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 상태 배지 + 1차 기준선 안내 */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`px-2.5 py-1 rounded-lg text-[11px] font-black border ${statusBadge.cls}`}>
+                            {statusBadge.label}
+                        </span>
+                        {resistancePrice && (
+                            <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold border bg-indigo-500/10 text-indigo-200 border-indigo-500/30 font-mono">
+                                🎯 1차 기준선 {resistancePrice.toLocaleString()}원
+                            </span>
+                        )}
+                    </div>
+
+                    {/* 3초 핵심 요약 박스 */}
+                    <div className="rounded-2xl bg-gradient-to-r from-violet-950/40 via-zinc-900/80 to-zinc-900/60 border border-violet-500/25 px-3.5 py-2.5">
+                        <div className="flex items-start gap-2">
+                            <span className="text-xs font-black text-violet-300 shrink-0 mt-0.5">💡 3초 요약</span>
+                            <p className="text-xs sm:text-[13px] text-zinc-100 leading-relaxed font-semibold break-keep">
+                                {easySummary}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
         const isPrivatePersonalCard =
             ['portfolio_summary', 'portfolio', 'market_open', 'morning_briefing'].includes(alert.type) ||
             (alert.type === 'market_summary' && ((Array.isArray(alert.target_users) && alert.target_users.length > 0) || alert.is_global === false || titleText.includes('시장·섹터 지수 결산'))) ||
@@ -2969,6 +3157,8 @@ function formatUsdToKrwInText(text: string): string {
                 {/* Body Content */}
                 {isVipPremiumReport ? (
                     renderVipPremiumCardContent(alert, isVipWhaleReport)
+                ) : isQuantScannerAlert ? (
+                    renderQuantScannerCardContent(alert)
                 ) : isPortfolio ? (
                     renderPortfolioCardContent(alert)
                 ) : isMorningBriefing ? (
