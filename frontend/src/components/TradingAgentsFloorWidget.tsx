@@ -1481,6 +1481,7 @@ export default function TradingAgentsFloorWidget({
     const [top3Collapsed, setTop3Collapsed] = useState<boolean>(false);
     const [top3DeployBusy, setTop3DeployBusy] = useState<string>('');
     const [top3DeployMsg, setTop3DeployMsg] = useState<string>('');
+    const [newsExpanded, setNewsExpanded] = useState<boolean>(false);
     const didInitTop3Ref = useRef<boolean>(false);
 
     // 📡 30초 0원 실시간 주가 라이브 + ⏱️ 똑똑한 5분 조건부 자동 재회의 상태
@@ -5391,24 +5392,71 @@ export default function TradingAgentsFloorWidget({
                                         })()}
                                     </div>
 
-                                    {result.news_articles && result.news_articles.length > 0 ? (
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                                            {result.news_articles.map((art, idx) => {
-                                                const srcBadge =
-                                                    art.source === '구글뉴스'
-                                                        ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
-                                                        : art.source === '야후파이낸스'
-                                                        ? 'bg-violet-500/20 text-violet-200 border-violet-400/40'
-                                                        : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40';
-                                                return (
-                                                    <div
-                                                        key={`${art.title}-${idx}`}
-                                                        className={`rounded-lg border p-2.5 space-y-1.5 transition-colors ${
-                                                            art.body_scanned
-                                                                ? 'bg-cyan-950/25 border-cyan-400/35'
-                                                                : 'bg-black/45 border-white/10'
-                                                        }`}
-                                                    >
+                                    {result.news_articles && result.news_articles.length > 0 ? (() => {
+                                        const newsAn = (result.analysts || []).find((a) => a.id === 'news_analyst');
+                                        const arts = result.news_articles || [];
+                                        return (
+                                            <div className="space-y-2.5">
+                                                {/* ⚡ AI 뉴스 3초 핵심 요약 카드 (길게 나열하지 않고 핵심만 한눈에!) */}
+                                                <div className="rounded-xl bg-cyan-950/30 border border-cyan-400/35 p-3 space-y-2">
+                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                        <span className="text-[11px] font-black text-cyan-300">
+                                                            ⚡ AI 뉴스 3초 핵심 요약
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setNewsExpanded((prev) => !prev)}
+                                                            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-cyan-400/35 text-cyan-100 text-[10.5px] font-black cursor-pointer transition-colors"
+                                                        >
+                                                            {newsExpanded ? `🔼 상세 기사 접기` : `📂 전체 기사 ${arts.length}건 상세 보기`}
+                                                        </button>
+                                                    </div>
+                                                    {newsAn?.summary && (
+                                                        <p className="text-xs font-bold text-white leading-relaxed break-keep">
+                                                            💡 {newsAn.summary}
+                                                        </p>
+                                                    )}
+                                                    {/* 상위 핵심 헤드라인 3줄만 초간결 표시 */}
+                                                    <div className="space-y-1 pt-1 border-t border-white/10">
+                                                        {arts.slice(0, 3).map((art, idx) => (
+                                                            <div key={`brief-${idx}`} className="flex items-center justify-between gap-2 text-[11px]">
+                                                                <a
+                                                                    href={art.url || '#'}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    className="flex items-center gap-1.5 min-w-0 text-zinc-200 hover:text-cyan-300 transition-colors"
+                                                                >
+                                                                    <span className="text-cyan-400 font-black shrink-0">{idx + 1}.</span>
+                                                                    <span className="truncate font-semibold">{art.title}</span>
+                                                                    {art.url && <ExternalLink className="w-3 h-3 text-zinc-400 shrink-0" />}
+                                                                </a>
+                                                                <span className="text-[10px] font-mono text-zinc-400 shrink-0 hidden sm:inline">
+                                                                    {art.press} · {art.datetime}
+                                                                </span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+
+                                                {/* 전체 상세 기사 카드 (기본 접힘 · 버튼 클릭 시 펼침) */}
+                                                {newsExpanded && (
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                                        {arts.map((art, idx) => {
+                                                            const srcBadge =
+                                                                art.source === '구글뉴스'
+                                                                    ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
+                                                                    : art.source === '야후파이낸스'
+                                                                    ? 'bg-violet-500/20 text-violet-200 border-violet-400/40'
+                                                                    : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40';
+                                                            return (
+                                                                <div
+                                                                    key={`${art.title}-${idx}`}
+                                                                    className={`rounded-lg border p-2.5 space-y-1.5 transition-colors ${
+                                                                        art.body_scanned
+                                                                            ? 'bg-cyan-950/25 border-cyan-400/35'
+                                                                            : 'bg-black/45 border-white/10'
+                                                                    }`}
+                                                                >
                                                         <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
                                                             <div className="flex items-center gap-1.5 flex-wrap">
                                                                 <span className={`px-1.5 py-0.5 rounded border font-black ${srcBadge}`}>
@@ -5449,11 +5497,14 @@ export default function TradingAgentsFloorWidget({
                                                                 {art.snippet}
                                                             </div>
                                                         )}
+                                                                </div>
+                                                            );
+                                                        })}
                                                     </div>
-                                                );
-                                            })}
-                                        </div>
-                                    ) : (
+                                                )}
+                                            </div>
+                                        );
+                                    })() : (
                                         <div className="text-xs text-zinc-400 py-2">
                                             최근 7일 내 검색된 주요 인터넷 속보 기사가 없어 차트·수급·재무 팩트를 중심으로 분석했습니다.
                                         </div>
