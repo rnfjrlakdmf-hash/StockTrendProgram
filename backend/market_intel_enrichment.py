@@ -327,10 +327,12 @@ def fetch_events_and_valuation(symbol: str, is_us: bool, name: str = "") -> Tupl
                 events_out["market_cap_str"] = mcap_s
                 events_out["event_badges"].append(f"🏢 시총 {mcap_s}")
 
-            # 동일업종 PER 및 경쟁사 목록
-            ind_per = _parse_num((j.get("industryCompareInfo") or {}).get("industryPer") or j.get("industryPer"))
-            peers_raw = j.get("industryCompareInfo") or []
+            # 동일업종 PER 및 경쟁사 목록 (industryCompareInfo가 list인 경우 안전 처리!)
+            peers_raw = j.get("industryCompareInfo")
+            ind_per = _parse_num(j.get("industryPer"))
             if isinstance(peers_raw, dict):
+                if ind_per <= 0:
+                    ind_per = _parse_num(peers_raw.get("industryPer"))
                 peers_list = peers_raw.get("compareStocks") or []
             elif isinstance(peers_raw, list):
                 peers_list = peers_raw
@@ -380,6 +382,19 @@ def fetch_events_and_valuation(symbol: str, is_us: bool, name: str = "") -> Tupl
                     val_out["val_light"] = "yellow"
                     val_out["val_badge"] = f"🟡 업종 평균과 비슷한 적정 수준 (PER {per_v:.1f}배 vs 업종 {ind_per:.1f}배)"
                     val_out["easy_val_note"] = "동종 업계 평균 가격대에 위치해 차트·수급 흐름에 따라 움직일 가능성이 큽니다."
+            elif per_v > 0 and pbr_v > 0:
+                if pbr_v < 1.0 and per_v <= 15.0:
+                    val_out["val_light"] = "green"
+                    val_out["val_badge"] = f"🟢 저평가 가치주 구간 (PER {per_v:.1f}배 · PBR {pbr_v:.2f}배)"
+                    val_out["easy_val_note"] = "이익(PER)과 순자산(PBR 1배 미만) 대비 주가가 모두 저렴한 편이라 가격 부담이 적습니다."
+                elif per_v >= 35.0:
+                    val_out["val_light"] = "red"
+                    val_out["val_badge"] = f"🔴 고성장·고PER 구간 (PER {per_v:.1f}배 · PBR {pbr_v:.2f}배)"
+                    val_out["easy_val_note"] = "미래 성장 기대감이 주가에 크게 반영된 구간이므로 실적 증가세를 함께 점검하세요."
+                else:
+                    val_out["val_light"] = "yellow"
+                    val_out["val_badge"] = f"🟡 적정 밸류 구간 (PER {per_v:.1f}배 · PBR {pbr_v:.2f}배)"
+                    val_out["easy_val_note"] = "실적 대비 무난한 가격대에 위치해 경쟁사 흐름과 수급을 함께 참고하세요."
             elif pbr_v > 0:
                 if pbr_v < 1.0:
                     val_out["val_light"] = "green"
@@ -515,18 +530,26 @@ def fetch_orderbook_strength(symbol: str, is_us: bool) -> Dict[str, Any]:
 # =============================================================================
 def _pick_us_leaders_for_stock(name: str, sector: str, is_us: bool, sym: str) -> Tuple[str, List[Tuple[str, str]]]:
     txt = f"{name} {sector}".upper()
+    if any(k in txt for k in ("카지노", "파라다이스", "강원랜드", "GKL", "호텔", "리조트", "레저", "관광", "여행")):
+        return "글로벌 카지노·리조트", [("LVS", "라스베이거스샌즈"), ("WYNN", "윈리조트")]
     if any(k in txt for k in ("반도체", "하이닉스", "삼성전자", "HBM", "칩", "소부장", "NVDA", "AMD", "AVGO")):
         return "글로벌 반도체", [("NVDA", "엔비디아"), ("SOXX", "미 반도체ETF")]
     if any(k in txt for k in ("2차전지", "배터리", "에코프로", "양극재", "리튬", "전기차", "현대차", "기아", "TSLA")):
         return "글로벌 전기차·배터리", [("TSLA", "테슬라"), ("LIT", "배터리ETF")]
-    if any(k in txt for k in ("바이오", "제약", "신약", "헬스", "알테오젠", "셀트리온", "클래시스", "미용")):
+    if any(k in txt for k in ("바이오", "제약", "신약", "헬스", "알테오젠", "셀트리온", "클래시스", "미용", "의료")):
         return "글로벌 바이오·헬스케어", [("LLY", "일라이릴리"), ("XBI", "미 바이오ETF")]
-    if any(k in txt for k in ("조선", "방산", "한화", "에어로", "중공업", "항공", "우주", "현대로템")):
+    if any(k in txt for k in ("방산", "한화에어로", "넥스원", "현대로템", "항공", "우주", "KAI")):
         return "글로벌 방산·우주항공", [("LMT", "록히드마틴"), ("ITA", "미 방산ETF")]
+    if any(k in txt for k in ("조선", "중공업", "한화오션", "해운", "HMM")):
+        return "글로벌 조선·중공업", [("CAT", "캐터필러"), ("XLI", "미 산업재ETF")]
     if any(k in txt for k in ("전력", "원전", "에너빌리티", "에너지", "정유", "E1", "가스", "일렉트릭")):
         return "글로벌 전력·에너지", [("VST", "비스트라에너지"), ("XLE", "미 에너지ETF")]
-    if any(k in txt for k in ("화장품", "실리콘투", "패션", "F&F", "엔터", "카지노", "파라다이스", "소비")):
-        return "글로벌 소비재·뷰티", [("ELF", "e.l.f.뷰티"), ("XLY", "미 소비재ETF")]
+    if any(k in txt for k in ("네이버", "NAVER", "카카오", "씨엔에스", "CNS", "SDS", "클라우드", "소프트", "IT서비스")):
+        return "글로벌 빅테크·클라우드", [("MSFT", "마이크로소프트"), ("GOOGL", "알파벳(구글)")]
+    if any(k in txt for k in ("엔터", "하이브", "JYP", "SM", "YG", "게임", "크래프톤", "미디어", "스튜디오")):
+        return "글로벌 엔터·미디어", [("NFLX", "넷플릭스"), ("DIS", "디즈니")]
+    if any(k in txt for k in ("화장품", "실리콘투", "아모레", "패션", "F&F", "에이피알", "소비")):
+        return "글로벌 뷰티·소비재", [("ELF", "e.l.f.뷰티"), ("XLY", "미 소비재ETF")]
     if any(k in txt for k in ("은행", "금융", "증권", "보험", "KB", "신한", "하나")):
         return "글로벌 금융", [("JPM", "JP모건"), ("XLF", "미 금융ETF")]
     if is_us:
