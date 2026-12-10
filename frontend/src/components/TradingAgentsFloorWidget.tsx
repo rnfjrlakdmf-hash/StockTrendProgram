@@ -556,12 +556,12 @@ function PriceOverlayCandleChart({
 
     const chartData = useMemo(() => {
         if (!bars || bars.length === 0) return null;
-        const W = 720;
-        const H = 290;
-        const padL = 14;
-        const padR = 122;
-        const padT = 18;
-        const padB = 34;
+        const W = 780;
+        const H = 385;
+        const padL = 16;
+        const padR = 132;
+        const padT = 20;
+        const padB = 36;
         const plotW = W - padL - padR;
         const plotH = H - padT - padB;
 
@@ -869,8 +869,8 @@ function PriceOverlayCandleChart({
     const positionedLevels = levelLines
         .map((lv) => ({ ...lv, y: yOf(lv.price), labelY: yOf(lv.price) }))
         .sort((a, b) => a.y - b.y);
-    // 우측 가격표 배지 겹침 완전 방지 (최소 23px 간격 확보 + 상·하단 경계 안쪽 정렬)
-    const minLabelGap = 23;
+    // 우측 가격표 배지 겹침 완전 방지 (최소 26px 간격 확보 + 상·하단 경계 안쪽 정렬)
+    const minLabelGap = 26;
     const minLabelY = padT + 10;
     const maxLabelY = padT + plotH - 6;
     for (let i = 0; i < positionedLevels.length; i++) {
@@ -1220,9 +1220,9 @@ function PriceOverlayCandleChart({
                                 >
                                     <rect
                                         x={padL + plotW + 6}
-                                        y={lv.labelY - 9.5}
-                                        width={112}
-                                        height={19}
+                                        y={lv.labelY - 11}
+                                        width={122}
+                                        height={22}
                                         rx={5}
                                         fill={lv.bg}
                                         fillOpacity={0.95}
@@ -1230,11 +1230,11 @@ function PriceOverlayCandleChart({
                                         strokeWidth={isFocused ? 1.8 : 1}
                                     />
                                     <text
-                                        x={padL + plotW + 12}
-                                        y={lv.labelY + 3.5}
+                                        x={padL + plotW + 13}
+                                        y={lv.labelY + 4}
                                         fill="#ffffff"
-                                        fontSize={9.5}
-                                        fontWeight={700}
+                                        fontSize={10.5}
+                                        fontWeight={800}
                                         fontFamily="monospace"
                                     >
                                         {lv.label.split(' ')[0]} {fmt(lv.price)}
@@ -5005,9 +5005,9 @@ export default function TradingAgentsFloorWidget({
                         </div>
                     )}
 
-                    <div className="grid grid-cols-1 xl:grid-cols-12 gap-3.5">
-                        {/* 좌측 7칸: 실시간 주가 차트 + 가격선 오버레이 */}
-                        <div className="xl:col-span-7 space-y-2">
+                    <div className="grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-stretch">
+                        {/* 좌측 8칸: 실시간 주가 차트 + 가격선 오버레이 (시원하게 확대!) */}
+                        <div className="xl:col-span-8 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                                 <div className="flex items-center gap-2 flex-wrap">
                                     <span className="text-lg font-black text-white">{result.name}</span>
@@ -5033,8 +5033,8 @@ export default function TradingAgentsFloorWidget({
                             />
                         </div>
 
-                        {/* 우측 5칸: PM 최종 결재서 + 10만원 플랜 + 1클릭 자동매매 등록 */}
-                        <div className={`xl:col-span-5 rounded-2xl border-2 bg-gradient-to-br p-4 flex flex-col justify-between space-y-3 shadow-xl ${pmTheme}`}>
+                        {/* 우측 4칸: PM 최종 결재서 + 10만원 플랜 + 1클릭 자동매매 등록 */}
+                        <div className={`xl:col-span-4 rounded-2xl border-2 bg-gradient-to-br p-4 flex flex-col justify-between space-y-3 shadow-xl ${pmTheme}`}>
                             <div className="space-y-3">
                                 <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-white/10">
                                     <div>
