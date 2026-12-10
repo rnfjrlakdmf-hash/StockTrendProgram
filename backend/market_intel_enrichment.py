@@ -323,6 +323,8 @@ def fetch_events_and_valuation(symbol: str, is_us: bool, name: str = "") -> Tupl
             if div_v > 0:
                 events_out["dividend_yield_pct"] = round(div_v, 2)
                 events_out["event_badges"].append(f"💰 배당수익률 {div_v:.2f}%")
+            else:
+                events_out["event_badges"].append("💸 무배당 (배당 없음)")
             if mcap_s:
                 events_out["market_cap_str"] = mcap_s
                 events_out["event_badges"].append(f"🏢 시총 {mcap_s}")
