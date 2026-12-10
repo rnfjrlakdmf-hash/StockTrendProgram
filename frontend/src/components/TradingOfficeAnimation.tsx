@@ -1141,7 +1141,7 @@ export default function TradingOfficeAnimation({
                             {liveSubtitle.speaker}({liveSubtitle.role}):
                         </span>
                         <span
-                            className={`font-bold leading-snug break-keep line-clamp-2 ${
+                            className={`font-bold leading-relaxed break-keep whitespace-normal ${
                                 liveSubtitle.tone === 'bull'
                                     ? 'text-emerald-300'
                                     : liveSubtitle.tone === 'bear'

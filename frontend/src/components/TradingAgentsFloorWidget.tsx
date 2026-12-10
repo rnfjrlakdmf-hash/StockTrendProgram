@@ -4356,10 +4356,8 @@ export default function TradingAgentsFloorWidget({
                     if (!result) return [] as OfficeAgentSummary[];
                     const list: OfficeAgentSummary[] = [];
                     const sName = result.name;
-                    const cleanLine = (txt?: string, maxLen = 78) => {
-                        const t = String(txt || '').replace(/\s+/g, ' ').trim();
-                        if (!t) return '';
-                        return t.length > maxLen ? `${t.slice(0, maxLen - 1)}…` : t;
+                    const cleanLine = (txt?: string) => {
+                        return String(txt || '').replace(/\s+/g, ' ').trim();
                     };
 
                     // 1) 애널리스트 4인 보고 대화체
@@ -4379,14 +4377,14 @@ export default function TradingAgentsFloorWidget({
                             icon: an.icon,
                             stage: 1,
                             badge: `${stTxt} ${an.score}점`,
-                            speech: `${pref} ${cleanLine(an.summary, 68)}`,
+                            speech: `${pref} ${cleanLine(an.summary)}`,
                             tone: an.stance === 'BULL' ? 'bull' : an.stance === 'BEAR' ? 'bear' : 'neutral',
                         });
                     });
 
                     // 2) 매수파 vs 매도파 끝장토론 & 팀장 정리
                     if (result.debate?.bull) {
-                        const bullPt = cleanLine(result.debate.bull.points?.[0], 68);
+                        const bullPt = cleanLine(result.debate.bull.points?.[0]);
                         list.push({
                             id: 'bull_researcher',
                             name: result.debate.bull.name,
@@ -4399,7 +4397,7 @@ export default function TradingAgentsFloorWidget({
                         });
                     }
                     if (result.debate?.bear) {
-                        const bearPt = cleanLine(result.debate.bear.points?.[0], 68);
+                        const bearPt = cleanLine(result.debate.bear.points?.[0]);
                         list.push({
                             id: 'bear_researcher',
                             name: result.debate.bear.name,
@@ -4420,7 +4418,7 @@ export default function TradingAgentsFloorWidget({
                             icon: result.debate.manager.icon,
                             stage: 2,
                             badge: w === 'BULL' ? '🐂 매수파 승리!' : w === 'BEAR' ? '🐻 매도파 승리!' : '⚖️ 팽팽(관망)',
-                            speech: `양측 의견 잘 들었습니다. ${cleanLine(result.debate.manager.verdict, 68)}`,
+                            speech: `양측 의견 잘 들었습니다. ${cleanLine(result.debate.manager.verdict)}`,
                             tone: w === 'BULL' ? 'bull' : w === 'BEAR' ? 'bear' : 'neutral',
                         });
                     }
@@ -4447,7 +4445,7 @@ export default function TradingAgentsFloorWidget({
                             icon: rc.icon,
                             stage: 3,
                             badge: rc.vote === 'APPROVE' ? '✅ 승인' : rc.vote === 'REJECT' ? '⛔ 반대' : '⚠️ 신중',
-                            speech: `${vLabel} ${cleanLine(rc.comment, 65)}`,
+                            speech: `${vLabel} ${cleanLine(rc.comment)}`,
                             tone: rc.vote === 'APPROVE' ? 'bull' : rc.vote === 'REJECT' ? 'bear' : 'neutral',
                         });
                     });
@@ -4461,7 +4459,7 @@ export default function TradingAgentsFloorWidget({
                             icon: result.pm.icon,
                             stage: 4,
                             badge: `${result.pm.decision_badge} (${result.pm.confidence}점)`,
-                            speech: `최종 결재 내리겠습니다! ${cleanLine(result.pm.final_reason, 72)}`,
+                            speech: `최종 결재 내리겠습니다! ${cleanLine(result.pm.final_reason)}`,
                             tone: result.pm.decision === 'BUY' ? 'bull' : result.pm.decision === 'SELL' ? 'bear' : 'neutral',
                         });
                     }
