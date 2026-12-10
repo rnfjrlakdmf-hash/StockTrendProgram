@@ -4712,8 +4712,38 @@ export default function TradingAgentsFloorWidget({
                                     return { ...t, targetP, profitKrw, fromCurPct };
                                 });
 
-                                // 4) 내 평단 vs 50일 큰손선 비교
+                                // 4) 내 평단 vs 50일 큰손선 비교 (초보자 1줄 쉬운 번역)
                                 const avgVsMa50Pct = ma50 > 0 ? Number((((avgP - ma50) / ma50) * 100).toFixed(2)) : null;
+                                const toBreakevenWon = Math.round((avgP - curP) * fx);
+                                const toBreakevenPct = curP < avgP ? Number((((avgP - curP) / curP) * 100).toFixed(1)) : 0;
+                                const toStopWon = slP > 0 ? Math.round((curP - slP) * fx) : 0;
+                                const toTargetPct = tpP > 0 ? Number((((tpP - curP) / curP) * 100).toFixed(1)) : null;
+
+                                const easyPositionSentence = (() => {
+                                    const parts: string[] = [];
+                                    if (slP > 0 && stopDistPct !== null) {
+                                        if (curP <= slP) {
+                                            parts.push(`지금 주가(${fmtP(curP)})가 손절선(${fmtP(slP)}) 아래로 내려온 경계 구간이에요`);
+                                        } else {
+                                            parts.push(`손절선(${fmtP(slP)})까지 ${Math.abs(stopDistPct)}% 여유가 남아있어요`);
+                                        }
+                                    }
+                                    if (curP < avgP) {
+                                        parts.push(`본전(${fmtP(avgP)})까지는 +${toBreakevenPct}% 더 오르면 돼요`);
+                                    } else {
+                                        parts.push(`이미 내 매수가(${fmtP(avgP)})보다 위에서 수익 중이에요!`);
+                                    }
+                                    if (avgVsMa50Pct !== null) {
+                                        if (avgVsMa50Pct > 5) {
+                                            parts.push(`내 매수가는 기관 50일 평균선보다 +${avgVsMa50Pct}% 다소 높은 자리예요`);
+                                        } else if (avgVsMa50Pct < -3) {
+                                            parts.push(`내 매수가는 기관 50일 평균선보다 ${avgVsMa50Pct}% 싸게 잘 잡은 자리예요`);
+                                        } else {
+                                            parts.push(`내 매수가는 기관 50일 평균선과 비슷한 무난한 자리예요`);
+                                        }
+                                    }
+                                    return parts.join(' · ') + '.';
+                                })();
 
                                 // 5) 수수료·세금 제외 실제 통장 순손익 & 예상 연간 배당금
                                 const evalKrw = Number(up.eval_value_krw || Math.round(curP * qty * fx));
@@ -4723,56 +4753,127 @@ export default function TradingAgentsFloorWidget({
                                 const netPnlKrw = evalKrw - costKrw - estFeeKrw;
                                 const estAnnualDivKrw = divYield > 0 ? Math.round((evalKrw * divYield) / 100) : 0;
 
+                                const slPctPos = slP > 0 ? pctOf(slP) : 0;
+                                const avgPctPos = pctOf(avgP);
+                                const curPctPos = pctOf(curP);
+                                const tpPctPos = tpP > 0 ? pctOf(tpP) : 98;
+
                                 return (
                                     <div className="pt-2.5 border-t border-fuchsia-400/25 space-y-2.5">
-                                        {/* ① 시각적 가격 위치 게이지 바 */}
-                                        <div className="rounded-xl bg-black/45 border border-white/10 p-3 space-y-2">
-                                            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-                                                <span className="font-black text-fuchsia-300">📍 내 평단가 위치 한눈에 보기</span>
-                                                <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px]">
-                                                    {stopDistPct !== null && (
-                                                        <span className={stopDistPct >= -3 ? 'text-rose-300 font-black' : 'text-zinc-300'}>
-                                                            🛡️ 손절까지 {stopDistPct}%
-                                                        </span>
+                                        {/* ① 초보자 3초 이해! 내 주가 위치 지도 (3색 구간 막대 + 4단계 설명 카드 + 쉬운 1줄 해석) */}
+                                        <div className="rounded-xl bg-black/50 border border-white/10 p-3.5 space-y-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                                <span className="text-xs font-black text-fuchsia-300">
+                                                    📍 지금 내 주식은 어디쯤 있을까? (손절 ➔ 현재가 ➔ 본전 ➔ 목표)
+                                                </span>
+                                                <span className="text-[10.5px] font-bold text-zinc-400">
+                                                    왼쪽일수록 위험 · 오른쪽으로 갈수록 수익!
+                                                </span>
+                                            </div>
+
+                                            {/* 3색 구간 직관 게이지 바 */}
+                                            <div className="pt-5 pb-1">
+                                                <div className="relative h-3.5 rounded-full bg-slate-800 border border-white/15 overflow-visible">
+                                                    {/* 위험 구간 (0 ~ 손절) */}
+                                                    {slP > 0 && (
+                                                        <div
+                                                            className="absolute inset-y-0 left-0 rounded-l-full bg-rose-500/45"
+                                                            style={{ width: `${slPctPos}%` }}
+                                                        />
                                                     )}
-                                                    {avgVsMa50Pct !== null && (
-                                                        <span className={avgVsMa50Pct > 5 ? 'text-amber-300 font-bold' : 'text-emerald-300 font-bold'}>
-                                                            🏦 내 평단 vs 50일 큰손선 {avgVsMa50Pct >= 0 ? `+${avgVsMa50Pct}%` : `${avgVsMa50Pct}%`}
-                                                        </span>
+                                                    {/* 본전 회복 구간 (손절 ~ 내 평단) */}
+                                                    <div
+                                                        className="absolute inset-y-0 bg-fuchsia-500/35"
+                                                        style={{
+                                                            left: `${slPctPos}%`,
+                                                            width: `${Math.max(0, avgPctPos - slPctPos)}%`,
+                                                        }}
+                                                    />
+                                                    {/* 수익 구간 (내 평단 ~ 끝) */}
+                                                    <div
+                                                        className="absolute inset-y-0 right-0 rounded-r-full bg-emerald-500/40"
+                                                        style={{ left: `${avgPctPos}%` }}
+                                                    />
+
+                                                    {/* 손절·내평단·목표 마커 */}
+                                                    {slP > 0 && (
+                                                        <div
+                                                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-4 rounded-sm bg-rose-400 border border-slate-950"
+                                                            style={{ left: `${slPctPos}%` }}
+                                                            title={`손절선 ${fmtP(slP)}`}
+                                                        />
                                                     )}
+                                                    <div
+                                                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-4 rounded-sm bg-fuchsia-300 border border-slate-950"
+                                                        style={{ left: `${avgPctPos}%` }}
+                                                        title={`내 매수가(본전) ${fmtP(avgP)}`}
+                                                    />
+                                                    {tpP > 0 && (
+                                                        <div
+                                                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-4 rounded-sm bg-amber-300 border border-slate-950"
+                                                            style={{ left: `${tpPctPos}%` }}
+                                                            title={`AI 최종목표 ${fmtP(tpP)}`}
+                                                        />
+                                                    )}
+
+                                                    {/* 현재가 말풍선 핀 ('▼ 지금 여기') */}
+                                                    <div
+                                                        className="absolute -top-6 -translate-x-1/2 flex flex-col items-center pointer-events-none"
+                                                        style={{ left: `${curPctPos}%` }}
+                                                    >
+                                                        <span className="px-1.5 py-0.2 rounded bg-cyan-400 text-slate-950 text-[9.5px] font-black whitespace-nowrap shadow">
+                                                            지금 여기
+                                                        </span>
+                                                        <div className="w-0 h-0 border-l-[4px] border-r-[4px] border-t-[5px] border-l-transparent border-r-transparent border-t-cyan-400" />
+                                                    </div>
+                                                    <div
+                                                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-cyan-400 border-2 border-white shadow-md"
+                                                        style={{ left: `${curPctPos}%` }}
+                                                    />
                                                 </div>
                                             </div>
-                                            <div className="relative h-3 rounded-full bg-slate-800 border border-white/10">
-                                                {slP > 0 && (
-                                                    <div
-                                                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-rose-400 border border-slate-950"
-                                                        style={{ left: `${pctOf(slP)}%` }}
-                                                        title={`손절선 ${fmtP(slP)}`}
-                                                    />
-                                                )}
-                                                <div
-                                                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-cyan-400 border-2 border-white shadow"
-                                                    style={{ left: `${pctOf(curP)}%` }}
-                                                    title={`현재가 ${fmtP(curP)}`}
-                                                />
-                                                <div
-                                                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-fuchsia-400 border-2 border-slate-950"
-                                                    style={{ left: `${pctOf(avgP)}%` }}
-                                                    title={`내 평단가 ${fmtP(avgP)}`}
-                                                />
-                                                {tpP > 0 && (
-                                                    <div
-                                                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-amber-400 border border-slate-950"
-                                                        style={{ left: `${pctOf(tpP)}%` }}
-                                                        title={`최종목표 ${fmtP(tpP)}`}
-                                                    />
-                                                )}
+
+                                            {/* 4칸 초보자 맞춤 설명 카드 */}
+                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                                                <div className="rounded-lg bg-rose-950/30 border border-rose-500/30 px-2.5 py-2">
+                                                    <div className="text-[10px] font-black text-rose-300">① 🔴 손절 안전선</div>
+                                                    <div className="font-mono font-black text-white mt-0.5">{slP > 0 ? fmtP(slP) : '-'}</div>
+                                                    <div className="text-[10px] text-zinc-400 mt-0.5">
+                                                        {stopDistPct !== null
+                                                            ? curP > slP
+                                                                ? `지금보다 ${stopDistPct}% 여유`
+                                                                : '🚨 손절선 이탈 주의'
+                                                            : '방어 기준'}
+                                                    </div>
+                                                </div>
+                                                <div className="rounded-lg bg-cyan-950/35 border border-cyan-400/45 px-2.5 py-2">
+                                                    <div className="text-[10px] font-black text-cyan-300">② 🔵 지금 주가</div>
+                                                    <div className="font-mono font-black text-cyan-100 mt-0.5">{fmtP(curP)}</div>
+                                                    <div className="text-[10px] text-zinc-300 mt-0.5">
+                                                        {curP < avgP
+                                                            ? `본전까지 ${Math.abs(toBreakevenWon).toLocaleString()}원 남음`
+                                                            : `손절선 위 +${Math.abs(toStopWon).toLocaleString()}원`}
+                                                    </div>
+                                                </div>
+                                                <div className="rounded-lg bg-fuchsia-950/30 border border-fuchsia-400/35 px-2.5 py-2">
+                                                    <div className="text-[10px] font-black text-fuchsia-300">③ 🟣 내 매수가 (본전)</div>
+                                                    <div className="font-mono font-black text-white mt-0.5">{fmtP(avgP)}</div>
+                                                    <div className="text-[10px] text-zinc-400 mt-0.5">
+                                                        {curP < avgP ? `+${toBreakevenPct}% 오르면 본전` : '✅ 이미 본전 돌파!'}
+                                                    </div>
+                                                </div>
+                                                <div className="rounded-lg bg-amber-950/30 border border-amber-400/35 px-2.5 py-2">
+                                                    <div className="text-[10px] font-black text-amber-300">④ 🟡 AI 최종목표</div>
+                                                    <div className="font-mono font-black text-white mt-0.5">{tpP > 0 ? fmtP(tpP) : '-'}</div>
+                                                    <div className="text-[10px] text-zinc-400 mt-0.5">
+                                                        {toTargetPct !== null ? `지금보다 +${toTargetPct}% 상승` : '목표 수익 구간'}
+                                                    </div>
+                                                </div>
                                             </div>
-                                            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-zinc-300">
-                                                {slP > 0 && <span className="text-rose-300">🔴 손절 {fmtP(slP)}</span>}
-                                                <span className="text-cyan-300 font-black">🔵 현재가 {fmtP(curP)}</span>
-                                                <span className="text-fuchsia-300 font-black">🟣 내 평단 {fmtP(avgP)}</span>
-                                                {tpP > 0 && <span className="text-amber-300">🟡 최종목표 {fmtP(tpP)}</span>}
+
+                                            {/* 초보자 3초 쉬운 1줄 해석 */}
+                                            <div className="rounded-lg bg-indigo-950/40 border border-indigo-400/30 px-3 py-2 text-[11.5px] font-bold text-indigo-100 leading-relaxed break-keep">
+                                                💡 <span className="text-amber-300">3초 쉬운 해석:</span> {easyPositionSentence}
                                             </div>
                                         </div>
 
