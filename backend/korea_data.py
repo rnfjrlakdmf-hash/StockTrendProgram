@@ -874,46 +874,84 @@ def get_naver_theme_rank():
     }
 
     try:
+        import re
+        from datetime import datetime
+        import pytz
+
         url = "https://finance.naver.com/sise/theme.naver"
         headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             "Referer": "https://finance.naver.com/"
         }
-        res = requests.get(url, headers=headers, timeout=5)
-        res.encoding = 'euc-kr'
-        soup = BeautifulSoup(res.text, 'html.parser')
-        
-        trs = soup.select("table.type_1 tr")
+        res = requests.get(url, headers=headers, timeout=6)
+        html = res.content.decode("euc-kr", errors="ignore")
+
+        kst = pytz.timezone("Asia/Seoul")
+        updated_at = datetime.now(kst).strftime("%m/%d %H:%M")
+
         themes = []
-        for tr in trs:
-            col_type1 = tr.select_one(".col_type1 a")
-            if not col_type1:
+        rows = re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S)
+        for row in rows:
+            name_m = re.search(
+                r'href="/sise/sise_group_detail\.naver\?type=theme&no=(\d+)"[^>]*>([^<]+)</a>',
+                row
+            )
+            if not name_m:
                 continue
-                
-            name = col_type1.text.strip()
-            if name == "테마명":
+
+            name = name_m.group(2).strip()
+            if not name or name == "테마명":
                 continue
-                
-            tds = tr.select("td")
-            change = "0.00%"
-            for td in tds:
-                if "%" in td.text:
-                    change = td.text.strip()
+
+            # 등락률 추출 (첫 번째 % 수치 = 전일대비 등락률)
+            pct_matches = re.findall(r'([+-]?\d+\.\d+%)', row)
+            raw_pct = pct_matches[0].strip() if pct_matches else "0.00%"
+            try:
+                pct_val = float(raw_pct.replace("%", "").replace("+", ""))
+            except Exception:
+                pct_val = 0.0
+            change = f"{pct_val:+.2f}%"
+
+            # 상승 / 보합 / 하락 종목 수 추출 (td.number 중 정수 3개)
+            num_tds = re.findall(r'<td[^>]*class="[^"]*number[^"]*"[^>]*>\s*(\d+)\s*</td>', row)
+            up_cnt = int(num_tds[0]) if len(num_tds) >= 3 else 0
+            flat_cnt = int(num_tds[1]) if len(num_tds) >= 3 else 0
+            down_cnt = int(num_tds[2]) if len(num_tds) >= 3 else 0
+
+            # 대표 주도주 2개 추출
+            leaders = re.findall(r'href="/item/main\.naver\?code=\d+"[^>]*>([^<]+)</a>', row)
+            leaders = [l.strip() for l in leaders if l.strip()][:2]
+
+            # 설명 생성
+            matched_desc = None
+            for k, v in mega_themes.items():
+                if k in name or name in k:
+                    matched_desc = v
                     break
-            
-            # Find description
-            desc = mega_themes.get(name, f"{name} 관련주 테마")
-            
+            if matched_desc:
+                desc = matched_desc
+            elif leaders:
+                desc = f"{' · '.join(leaders)} 중심 연관 업종"
+            else:
+                desc = f"{name} 관련 종목군"
+
             themes.append({
                 "name": name,
                 "desc": desc,
                 "change": change,
+                "change_pct": pct_val,
+                "leaders": leaders,
+                "up_count": up_cnt,
+                "flat_count": flat_cnt,
+                "down_count": down_cnt,
+                "updated_at": updated_at,
+                "is_live": True,
                 "is_new": False
             })
-            
+
             if len(themes) >= 10:
                 break
-        
+
         if themes:
             return themes
     except Exception as e:

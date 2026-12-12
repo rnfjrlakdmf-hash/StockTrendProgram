@@ -590,7 +590,7 @@ function ThemePageContent() {
                         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300">
                             {trendingThemes.length === 0 ? (
                                 Array.from({ length: 10 }).map((_, i) => (
-                                    <div key={i} className="skeleton-shimmer rounded-2xl h-24" />
+                                    <div key={i} className="skeleton-shimmer rounded-2xl h-28" />
                                 ))
                             ) : (
                             trendingThemes.slice(0, 10).map((t, idx) => {
@@ -599,8 +599,24 @@ function ThemePageContent() {
                                 const isTop1 = idx === 0;
                                 const isTop2 = idx === 1;
                                 const isTop3 = idx === 2;
-                                const isTop3Group = idx < 3;
-                                
+                                const rawChangeStr = typeof t !== 'string' ? String(t.change || '0.00%').trim() : '0.00%';
+                                const changeNum =
+                                    typeof t !== 'string' && typeof t.change_pct === 'number'
+                                        ? t.change_pct
+                                        : parseFloat(rawChangeStr.replace(/[^0-9.-]/g, '')) || 0;
+                                const formattedChange = `${changeNum > 0 ? '+' : ''}${changeNum.toFixed(2)}%`;
+                                const leaders: string[] = typeof t !== 'string' && Array.isArray(t.leaders) ? t.leaders.slice(0, 2) : [];
+                                const upCnt = typeof t !== 'string' ? Number(t.up_count || 0) : 0;
+                                const downCnt = typeof t !== 'string' ? Number(t.down_count || 0) : 0;
+                                const strengthTag =
+                                    changeNum >= 3.0
+                                        ? { label: '🔥 강세', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/30' }
+                                        : changeNum > 0
+                                        ? { label: '🟢 상승', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' }
+                                        : changeNum < 0
+                                        ? { label: '🔵 조정', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' }
+                                        : { label: '⚪ 보합', cls: 'bg-white/5 text-zinc-400 border-white/10' };
+
                                 return (
                                     <button
                                         key={idx}
@@ -609,7 +625,7 @@ function ThemePageContent() {
                                             setKeyword(rawName); 
                                             handleAnalyze(rawName); 
                                         }}
-                                        className={`group relative p-4 rounded-2xl transition-all duration-300 text-left overflow-hidden flex flex-col justify-between h-full min-h-[102px] active:scale-95 shadow-lg ${
+                                        className={`group relative p-3.5 sm:p-4 rounded-2xl transition-all duration-300 text-left overflow-hidden flex flex-col justify-between h-full min-h-[124px] active:scale-95 shadow-lg cursor-pointer ${
                                             isTop1 
                                                 ? 'bg-gradient-to-br from-amber-950/50 via-zinc-900/90 to-yellow-950/40 border border-amber-400/50 hover:border-amber-300 shadow-[0_4px_25px_rgba(245,158,11,0.15)] ring-1 ring-amber-400/20' 
                                                 : isTop2
@@ -619,8 +635,8 @@ function ThemePageContent() {
                                                 : 'bg-zinc-900/70 backdrop-blur-md border border-white/10 hover:border-orange-500/40 hover:bg-zinc-900/90'
                                         } hover:-translate-y-1`}
                                     >
-                                        <div className="flex justify-between items-center mb-2 z-10 w-full">
-                                            <span className={`text-[11px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 shadow-sm ${
+                                        <div className="flex justify-between items-center mb-2 z-10 w-full gap-1">
+                                            <span className={`text-[11px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 shadow-sm shrink-0 ${
                                                 isTop1 ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-black font-black ring-2 ring-amber-400/30' :
                                                 isTop2 ? 'bg-slate-300 text-black font-black' :
                                                 isTop3 ? 'bg-amber-600 text-white font-bold' :
@@ -628,31 +644,78 @@ function ThemePageContent() {
                                             }`}>
                                                 {isTop1 ? '👑 1위' : isTop2 ? '🥈 2위' : isTop3 ? '🥉 3위' : `${String(idx + 1).padStart(2, '0')}`}
                                             </span>
-                                            {typeof t !== 'string' && t.change && (
-                                                <span className={`text-[12px] font-black font-mono tracking-tight ${
-                                                    (t.change.includes('+') || !t.change.includes('-')) && t.change !== '0.00%' 
-                                                        ? 'text-rose-400' 
-                                                        : 'text-sky-400'
-                                                }`}>
-                                                    {t.change.startsWith('+') ? t.change : `+${t.change}`}
-                                                </span>
-                                            )}
+                                            <span className={`text-[12px] font-black font-mono tracking-tight ${
+                                                changeNum > 0 ? 'text-rose-400' : changeNum < 0 ? 'text-sky-400' : 'text-zinc-400'
+                                            }`}>
+                                                {formattedChange}
+                                            </span>
                                         </div>
                                         
-                                        <div className="z-10 flex flex-col w-full space-y-0.5">
+                                        <div className="z-10 flex flex-col w-full space-y-1">
                                             <span className="font-black text-white group-hover:text-amber-300 text-sm transition-colors truncate w-full" title={rawName}>
                                                 {cleanName}
                                             </span>
-                                            {typeof t !== 'string' && t.desc && (
+                                            {leaders.length > 0 ? (
+                                                <div className="text-[10.5px] text-amber-200/90 font-bold truncate w-full">
+                                                    주도: {leaders.join(' · ')}
+                                                </div>
+                                            ) : typeof t !== 'string' && t.desc ? (
                                                 <span className="text-[11px] text-zinc-400 group-hover:text-zinc-300 line-clamp-1 transition-colors w-full">
                                                     {t.desc}
                                                 </span>
-                                            )}
+                                            ) : null}
+                                            <div className="flex items-center justify-between gap-1 pt-1">
+                                                <span className={`text-[9.5px] font-black px-1.5 py-0.5 rounded border ${strengthTag.cls}`}>
+                                                    {strengthTag.label}
+                                                </span>
+                                                {(upCnt > 0 || downCnt > 0) && (
+                                                    <span className="text-[10px] font-mono text-zinc-400">
+                                                        <span className="text-rose-400">▲{upCnt}</span>{' '}
+                                                        <span className="text-sky-400">▼{downCnt}</span>
+                                                    </span>
+                                                )}
+                                            </div>
                                         </div>
                                     </button>
                                 );
                             })
                             )}
+                        </div>
+
+                        {/* 📖 초보자 3초 테마 분석 가이드 (자본시장법 준수 · 객관적 교육 정보) */}
+                        <div className="mt-5 rounded-3xl bg-zinc-900/60 border border-white/10 p-4 sm:p-5 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-black text-orange-300 flex items-center gap-1.5">
+                                    <Info className="w-3.5 h-3.5" />
+                                    초보자가 테마 시세를 볼 때 꼭 확인하는 3가지 기준
+                                </span>
+                                <span className="text-[11px] text-zinc-400">
+                                    네이버 금융 실시간 테마 집계 기반
+                                </span>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                <div className="rounded-2xl bg-black/40 border border-white/10 p-3.5 space-y-1">
+                                    <div className="text-xs font-black text-amber-300">👑 1. 대표 주도주 vs 후발주 구분</div>
+                                    <p className="text-[11.5px] text-zinc-300 leading-relaxed break-keep">
+                                        같은 테마라도 거래대금이 크고 본업 연관성이 높은 대표 종목과 단순 연관 종목은 등락 흐름이 다를 수 있습니다.
+                                    </p>
+                                </div>
+                                <div className="rounded-2xl bg-black/40 border border-white/10 p-3.5 space-y-1">
+                                    <div className="text-xs font-black text-emerald-300">📊 2. 공시·실적 연관성 교차 점검</div>
+                                    <p className="text-[11.5px] text-zinc-300 leading-relaxed break-keep">
+                                        테마 카드를 클릭하면 공시된 사업 내용과 실제 매출·재무 지표를 함께 비교해 볼 수 있습니다.
+                                    </p>
+                                </div>
+                                <div className="rounded-2xl bg-black/40 border border-white/10 p-3.5 space-y-1">
+                                    <div className="text-xs font-black text-sky-300">⚠️ 3. 상승 종목 수 &amp; 변동성 확인</div>
+                                    <p className="text-[11.5px] text-zinc-300 leading-relaxed break-keep">
+                                        일부 소수 종목만 급등한 테마인지, 테마 전체(▲상승 종목 수)가 고르게 움직이는지 함께 확인하세요.
+                                    </p>
+                                </div>
+                            </div>
+                            <p className="text-[10.5px] text-zinc-500 text-center">
+                                ※ 본 실시간 테마 순위 및 연관 종목 정보는 시장 데이터를 객관적으로 정리한 참고 자료이며, 특정 종목에 대한 매수·매도 권유가 아닙니다.
+                            </p>
                         </div>
                     </div>
                 </div>
