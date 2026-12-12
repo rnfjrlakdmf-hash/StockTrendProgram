@@ -8,6 +8,7 @@ import ArticleNextReadFooter from "@/components/ArticleNextReadFooter";
 import { API_BASE_URL } from "@/lib/config";
 import { EconomicsPost, FALLBACK_ECONOMICS_POSTS } from "@/lib/economicsFallback";
 import EconomicsStudyTools from "./EconomicsStudyTools";
+import EconomicsLiveCompanion from "@/components/EconomicsLiveCompanion";
 
 export const dynamic = "force-dynamic";
 
@@ -255,6 +256,13 @@ export default async function EconomicsDetailPage({
                     </div>
                 </div>
             </header>
+
+            {/* 💼 내 지갑 & 주식 계좌 3초 연결 정리 + 실시간 경제 미니 지표 */}
+            <EconomicsLiveCompanion
+                mode="detail"
+                category={post.category}
+                title={post.title}
+            />
 
             {/* 자동 목차 (TOC) */}
             {toc.length > 0 && (

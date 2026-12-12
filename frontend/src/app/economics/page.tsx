@@ -10,6 +10,7 @@ import {
     FALLBACK_ECONOMICS_POSTS,
 } from "@/lib/economicsFallback";
 import EconomicsListClient from "./EconomicsListClient";
+import EconomicsLiveCompanion from "@/components/EconomicsLiveCompanion";
 
 export const metadata: Metadata = {
     title: "매일 1일 1경제학 공부방 | 왕초보 눈높이 5분 경제 아카데미",
@@ -103,6 +104,9 @@ export default async function EconomicsPage() {
                     </span>
                 </div>
             </div>
+
+            {/* 🌍 오늘의 실시간 경제 체온계 + 왕초보 필수 경제 공식 6종 치트시트 */}
+            <EconomicsLiveCompanion mode="list" />
 
             {/* 인터랙티브 공부방 클라이언트 */}
             <EconomicsListClient
