@@ -64,8 +64,8 @@ function AnalysisContent() {
     const [stockInfo, setStockInfo] = useState<any>(null);
     const [stockLoading, setStockLoading] = useState(false);
 
-    // UI Helpers
-    const [showEasy, setShowEasy] = useState(false);
+    // UI Helpers (초보자 쉬운 해설 기본 활성화)
+    const [showEasy, setShowEasy] = useState(true);
 
     // [Cache & Autocomplete]
     const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -122,9 +122,12 @@ function AnalysisContent() {
         }
     }, [activeTab, symbol]);
 
-    const handleGlobalSearch = async (tab: string) => {
-        let targetSymbol = symbol.trim();
+    const handleGlobalSearch = async (tab: string, overrideSymbol?: string) => {
+        let targetSymbol = (overrideSymbol ?? symbol).trim();
         if (!targetSymbol) return;
+        if (overrideSymbol) {
+            setSymbol(overrideSymbol);
+        }
 
         // [Speed Optimization] Use local mapping first
         const localTicker = getTickerFromKorean(targetSymbol);
@@ -651,6 +654,74 @@ function AnalysisContent() {
                                                 </div>
                                             </div>
 
+                                            {/* 초보자 3초 객관적 지표 요약 (강점 지표 · 점검 지표 자동 추출, 투자 권유 없음) */}
+                                            {(() => {
+                                                const entries = Object.entries(quantData.factors || {}).map(([k, v]: any) => ({
+                                                    key: k,
+                                                    label: String(v?.label || k),
+                                                    score: Number(v?.score || 0),
+                                                }));
+                                                if (entries.length === 0) return null;
+                                                const sorted = [...entries].sort((a, b) => b.score - a.score);
+                                                const topF = sorted[0];
+                                                const lowF = sorted[sorted.length - 1];
+                                                const highFactMap: Record<string, string> = {
+                                                    value: "실적·순자산 대비 주가 배수(PER·PBR)가 상대적으로 낮은 구간으로 집계되었습니다.",
+                                                    growth: "전년 대비 매출·영업이익 등 외형 성장 지표가 상위 구간으로 집계되었습니다.",
+                                                    momentum: "최근 주가 추세와 시장 거래 강도 지표가 상대적으로 활발한 구간입니다.",
+                                                    quality: "투입 자본 대비 이익 효율성(ROE·영업이익률) 지표가 상위권으로 집계되었습니다.",
+                                                    stability: "부채 부담 대비 재무 건전성 및 유동성 지표가 안정적인 구간으로 집계되었습니다.",
+                                                };
+                                                const lowFactMap: Record<string, string> = {
+                                                    value: "실적·순자산 대비 주가 배수(PER·PBR)가 상대적으로 높은 구간으로 집계되었습니다.",
+                                                    growth: "최근 매출·이익 증가율 지표가 다소 둔화되거나 낮은 구간으로 집계되었습니다.",
+                                                    momentum: "최근 단기 주가 탄력 및 거래 강도가 상대적으로 약한 구간으로 집계되었습니다.",
+                                                    quality: "자본 대비 수익 효율성(ROE·마진율) 지표가 평균 대비 낮은 구간으로 집계되었습니다.",
+                                                    stability: "부채비율이나 금융비용 등 재무 안정성 지표를 함께 점검해 볼 필요가 있는 구간입니다.",
+                                                };
+                                                const totalSc = Number(quantData.total_score || 0);
+                                                const totalTier =
+                                                    totalSc >= 75
+                                                        ? "5대 재무·시세 지표가 전반적으로 상위 구간에 분포되어 있습니다."
+                                                        : totalSc >= 55
+                                                        ? "5대 지표 중 강점 항목과 보완 항목이 혼재된 균형·중립 구간입니다."
+                                                        : "복수의 재무·모멘텀 지표가 하위 구간에 위치해 세부 수치를 꼼꼼히 확인할 필요가 있습니다.";
+                                                return (
+                                                    <div className="mb-6 rounded-2xl bg-black/40 border border-indigo-400/25 p-4 sm:p-5 space-y-3">
+                                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                                            <span className="text-xs font-black text-indigo-300 flex items-center gap-1.5">
+                                                                <Info className="w-3.5 h-3.5" />
+                                                                초보자 3초 객관적 지표 요약
+                                                            </span>
+                                                            <span className="text-[11px] font-semibold text-zinc-400">
+                                                                공시 재무·시세 백분위 통계
+                                                            </span>
+                                                        </div>
+                                                        <p className="text-xs sm:text-sm text-zinc-100 font-semibold leading-relaxed break-keep">
+                                                            {totalTier}
+                                                        </p>
+                                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                                            <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3">
+                                                                <div className="text-[11px] font-black text-emerald-300 mb-1">
+                                                                    🏆 상대적 강점 지표: {topF.label} ({topF.score}점)
+                                                                </div>
+                                                                <p className="text-[11.5px] text-zinc-200 leading-relaxed break-keep">
+                                                                    {highFactMap[topF.key] || "해당 팩터 세부 지표가 상대적으로 높게 집계되었습니다."}
+                                                                </p>
+                                                            </div>
+                                                            <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3">
+                                                                <div className="text-[11px] font-black text-amber-300 mb-1">
+                                                                    🔎 상대적 낮은 지표: {lowF.label} ({lowF.score}점)
+                                                                </div>
+                                                                <p className="text-[11.5px] text-zinc-200 leading-relaxed break-keep">
+                                                                    {lowFactMap[lowF.key] || "해당 팩터 세부 수치를 함께 확인해 보시기 바랍니다."}
+                                                                </p>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })()}
+
                                             {/* Radar Chart */}
                                             <RadarChart factors={quantData.factors} />
 
@@ -665,18 +736,33 @@ function AnalysisContent() {
                                                              "quality": "투입된 자본 대비 얼마나 효율적인 알짜 이익을 냈는지 분석합니다.",
                                                              "stability": "부채 부담과 금융 비용을 감당할 재무적 안전판을 검증합니다."
                                                         };
+                                                        const sc = Number(f?.score || 0);
+                                                        const tierBadge =
+                                                            sc >= 70
+                                                                ? { label: "상위 구간", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", bar: "bg-emerald-400" }
+                                                                : sc >= 45
+                                                                ? { label: "보통 구간", cls: "bg-amber-500/15 text-amber-300 border-amber-500/30", bar: "bg-amber-400" }
+                                                                : { label: "하위 구간", cls: "bg-rose-500/15 text-rose-300 border-rose-500/30", bar: "bg-rose-400" };
                                                         return (
                                                             <div key={key} className={`flex flex-col justify-between p-4 rounded-2xl bg-zinc-900/90 border border-white/10 hover:border-indigo-500/40 transition-all shadow-md ${showEasy ? "ring-1 ring-indigo-500/30" : ""}`}>
                                                                 <div>
-                                                                    <span className="text-[11px] text-gray-400 font-bold uppercase tracking-wider block">{f?.label || ""}</span>
+                                                                    <div className="flex items-center justify-between gap-1">
+                                                                        <span className="text-[11px] text-gray-400 font-bold uppercase tracking-wider truncate">{f?.label || ""}</span>
+                                                                        <span className={`text-[9.5px] font-black px-1.5 py-0.5 rounded border shrink-0 ${tierBadge.cls}`}>
+                                                                            {tierBadge.label}
+                                                                        </span>
+                                                                    </div>
                                                                     <div className="flex items-baseline gap-1 my-2">
-                                                                        <span className={`text-2xl md:text-3xl font-black font-mono ${getScoreColor(f?.score || 0)}`}>{f?.score || 0}</span>
+                                                                        <span className={`text-2xl md:text-3xl font-black font-mono ${getScoreColor(sc)}`}>{sc}</span>
                                                                         <span className="text-xs font-bold text-gray-500">/100</span>
+                                                                    </div>
+                                                                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden mb-2">
+                                                                        <div className={`h-full rounded-full ${tierBadge.bar}`} style={{ width: `${Math.max(4, Math.min(100, sc))}%` }} />
                                                                     </div>
                                                                 </div>
                                                                 
                                                                 {showEasy && (
-                                                                    <p className="text-[10px] text-indigo-300 leading-snug my-2 bg-indigo-500/10 p-2 rounded-xl border border-indigo-500/20">
+                                                                    <p className="text-[10.5px] text-indigo-200 leading-snug my-2 bg-indigo-500/10 p-2 rounded-xl border border-indigo-500/20 break-keep">
                                                                         {factorGuide[key] || "팩터별 세부 지표를 분석 중입니다."}
                                                                     </p>
                                                                 )}
@@ -693,6 +779,22 @@ function AnalysisContent() {
                                                         );
                                                     })}
                                                 </div>
+
+                                                {/* 다음 탭 연결 + 객관적 정보 고지 */}
+                                                <div className="mt-5 pt-4 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                                    <p className="text-[11px] text-zinc-400 leading-relaxed break-keep">
+                                                        ※ 본 5축 퀀트 진단은 공시 재무제표와 시장 시세 데이터를 수치화한 객관적 정보 제공 목적이며, 특정 종목의 매수·매도 권유나 투자 자문이 아닙니다.
+                                                    </p>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setActiveTab("financial")}
+                                                        className="shrink-0 px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all"
+                                                    >
+                                                        <Shield className="w-3.5 h-3.5" />
+                                                        <span>재무 건강도 함께 보기</span>
+                                                        <ChevronRight className="w-3.5 h-3.5" />
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
 
@@ -702,12 +804,82 @@ function AnalysisContent() {
                                     </div>
                                 )
                             ) : (
-                                <div className="text-center py-16 px-4 bg-zinc-900/50 rounded-3xl border border-dashed border-white/10 max-w-2xl mx-auto">
-                                    <Activity className="w-12 h-12 text-indigo-400/30 mx-auto mb-4" />
-                                    <h3 className="text-lg font-bold text-white mb-2">5축 퀀트 정밀 진단 대기 중</h3>
-                                    <p className="text-gray-400 text-sm leading-relaxed mb-4">
-                                        상단 검색창에 종목명을 입력하시면 5대 핵심 팩터 종합 분석 결과가 제공됩니다.
-                                    </p>
+                                <div className="rounded-3xl bg-zinc-900/60 border border-white/10 p-6 sm:p-8 space-y-6 shadow-xl">
+                                    <div className="text-center max-w-2xl mx-auto space-y-2">
+                                        <div className="w-12 h-12 rounded-2xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center mx-auto mb-3">
+                                            <Activity className="w-6 h-6 text-indigo-400" />
+                                        </div>
+                                        <h3 className="text-lg sm:text-xl font-black text-white">
+                                            종목을 고르면 5대 핵심 재무·시세 지표를 3초 만에 정리해 드려요
+                                        </h3>
+                                        <p className="text-gray-400 text-xs sm:text-sm leading-relaxed break-keep">
+                                            상단 검색창에 종목명을 입력하거나, 아래 대표 종목을 눌러 <strong>5축 퀀트 정밀 진단</strong>을 바로 체험해 보세요!
+                                        </p>
+                                    </div>
+
+                                    {/* 원클릭 대표 종목 바로 체험 버튼 */}
+                                    <div className="space-y-2">
+                                        <div className="text-xs font-black text-indigo-300 text-center">
+                                            ⚡ 클릭 1번으로 바로 진단해 보기 (대표 종목 예시)
+                                        </div>
+                                        <div className="flex flex-wrap justify-center gap-2">
+                                            {[
+                                                { label: "삼성전자", code: "005930", tag: "국내" },
+                                                { label: "SK하이닉스", code: "000660", tag: "국내" },
+                                                { label: "현대차", code: "005380", tag: "국내" },
+                                                { label: "HD현대일렉트릭", code: "267260", tag: "국내" },
+                                                { label: "엔비디아 (NVDA)", code: "NVDA", tag: "미국" },
+                                                { label: "애플 (AAPL)", code: "AAPL", tag: "미국" },
+                                                { label: "테슬라 (TSLA)", code: "TSLA", tag: "미국" },
+                                            ].map((st) => (
+                                                <button
+                                                    key={st.code}
+                                                    type="button"
+                                                    onClick={() => handleGlobalSearch("quant", st.code)}
+                                                    className="px-3.5 py-2 rounded-xl bg-white/[0.04] hover:bg-indigo-500/20 border border-white/10 hover:border-indigo-400/50 text-xs font-bold text-zinc-100 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                                                >
+                                                    <span className={`text-[9.5px] font-black px-1.5 py-0.5 rounded ${st.tag === "국내" ? "bg-blue-500/20 text-blue-300" : "bg-amber-500/20 text-amber-300"}`}>
+                                                        {st.tag}
+                                                    </span>
+                                                    <span>{st.label}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    {/* 초보자용 5대 퀀트 팩터 1줄 사전 */}
+                                    <div className="pt-5 border-t border-white/10 space-y-3">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="text-xs font-black text-white">
+                                                📖 초보자도 3초 만에 이해하는 5축 퀀트 지표 사전
+                                            </span>
+                                            <span className="text-[11px] text-zinc-400">
+                                                점수 구간: 70점↑ 상위 · 45~69점 보통 · 45점↓ 하위
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                                            {[
+                                                { icon: "💎", title: "가치 (Value)", desc: "벌고 있는 순이익·순자산 대비 주가 배수(PER·PBR)가 낮은지 확인합니다." },
+                                                { icon: "🚀", title: "성장 (Growth)", desc: "작년 대비 매출과 영업이익이 꾸준히 커지고 있는지 측정합니다." },
+                                                { icon: "🔥", title: "모멘텀 (Momentum)", desc: "최근 주가 추세와 시장 참여자들의 거래 강도를 수치화합니다." },
+                                                { icon: "💰", title: "수익성 (Quality)", desc: "투입 자본 대비 알짜 이익(ROE·영업이익률)을 얼마나 잘 내는지 봅니다." },
+                                                { icon: "🛡️", title: "안정성 (Stability)", desc: "부채비율과 현금 여력 등 재무적 방어 체력을 점검합니다." },
+                                            ].map((g) => (
+                                                <div key={g.title} className="rounded-2xl bg-black/40 border border-white/10 p-3.5 space-y-1.5">
+                                                    <div className="text-xs font-black text-indigo-200 flex items-center gap-1.5">
+                                                        <span>{g.icon}</span>
+                                                        <span>{g.title}</span>
+                                                    </div>
+                                                    <p className="text-[11.5px] text-zinc-400 leading-relaxed break-keep">
+                                                        {g.desc}
+                                                    </p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <p className="text-[11px] text-zinc-500 text-center pt-1">
+                                            ※ 5축 퀀트 진단은 공시 데이터와 시세 통계를 객관적으로 요약하는 분석 도구이며, 특정 종목에 대한 투자 권유가 아닙니다.
+                                        </p>
+                                    </div>
                                 </div>
                             )}
                         </div>
