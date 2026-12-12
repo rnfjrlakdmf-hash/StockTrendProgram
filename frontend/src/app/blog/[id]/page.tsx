@@ -316,14 +316,70 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
                 }
                 .blog-content p {
                     margin-bottom: 1.25rem;
+                    line-height: 1.85;
+                    word-break: keep-all;
+                }
+                .blog-content strong {
+                    color: #f8fafc;
+                    font-weight: 800;
+                }
+                .blog-content ul, .blog-content ol {
+                    padding-left: 1.25rem;
+                    margin-bottom: 1.5rem;
                 }
                 .blog-content ul {
-                    list-style-type: none;
-                    padding-left: 0;
-                    margin-bottom: 1.5rem;
+                    list-style-type: disc;
+                }
+                .blog-content ol {
+                    list-style-type: decimal;
                 }
                 .blog-content li {
                     margin-bottom: 0.75rem;
+                    line-height: 1.75;
+                    word-break: keep-all;
+                }
+                .blog-content blockquote {
+                    margin: 1.75rem 0;
+                    padding: 1.15rem 1.35rem;
+                    border-left: 4px solid #3b82f6;
+                    background: linear-gradient(135deg, rgba(30, 58, 138, 0.28), rgba(15, 23, 42, 0.75));
+                    border-radius: 0 1rem 1rem 0;
+                    color: #e2e8f0;
+                    font-size: 1rem;
+                    line-height: 1.75;
+                }
+                .blog-content table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    margin: 1.75rem 0;
+                    font-size: 0.94rem;
+                    background: rgba(255, 255, 255, 0.025);
+                    border: 1px solid rgba(255, 255, 255, 0.12);
+                    border-radius: 1rem;
+                    overflow: hidden;
+                    display: block;
+                    overflow-x: auto;
+                }
+                .blog-content thead {
+                    background: rgba(59, 130, 246, 0.14);
+                }
+                .blog-content th {
+                    padding: 0.85rem 1rem;
+                    text-align: left;
+                    font-weight: 800;
+                    color: #93c5fd;
+                    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+                    white-space: nowrap;
+                }
+                .blog-content td {
+                    padding: 0.85rem 1rem;
+                    color: #e5e7eb;
+                    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+                    line-height: 1.6;
+                    min-width: 120px;
+                }
+                .blog-content tbody tr:last-child td {
+                    border-bottom: none;
                 }
                 .blog-content a {
                     color: #60a5fa;
