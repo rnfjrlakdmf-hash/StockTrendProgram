@@ -5,6 +5,7 @@ import { Metadata } from "next";
 import SocialShareButtons from "@/components/SocialShareButtons";
 import PushSubscribeButton from "@/components/PushSubscribeButton";
 import ArticleNextReadFooter from "@/components/ArticleNextReadFooter";
+import TheoryStudyCompanion from "@/components/TheoryStudyCompanion";
 import { STATIC_POSTS } from "@/lib/staticBlogPosts";
 import { API_BASE_URL } from "@/lib/config";
 
@@ -244,10 +245,24 @@ export default async function TheoryPostPage({ params }: { params: Promise<{ slu
                 </div>
             </header>
 
+            {/* 🎓 1타 강사 5분 핵심 요약 + 눈으로 이해하는 차트 도해(SVG) */}
+            <TheoryStudyCompanion
+                title={post.title}
+                tags={post.tags || []}
+                section="top"
+            />
+
             {/* Content Section (HTML Rendered, includes SVG charts) */}
             <div 
                 className="theory-content leading-loose"
                 dangerouslySetInnerHTML={{ __html: finalContent }}
+            />
+
+            {/* ✅ 실전 차트 3대 체크리스트 + 30초 복습 미니 퀴즈 */}
+            <TheoryStudyCompanion
+                title={post.title}
+                tags={post.tags || []}
+                section="bottom"
             />
             
             {/* 뷰 카운터 증가용 클라이언트 사이드 스크립트 */}
@@ -348,6 +363,41 @@ export default async function TheoryPostPage({ params }: { params: Promise<{ slu
                     max-width: 100%;
                     height: auto;
                     border-radius: 0.5rem;
+                }
+                .theory-content blockquote {
+                    margin: 1.75rem 0;
+                    padding: 1.15rem 1.35rem;
+                    border-left: 4px solid #10b981;
+                    background: linear-gradient(135deg, rgba(6, 78, 59, 0.28), rgba(15, 23, 42, 0.75));
+                    border-radius: 0 1rem 1rem 0;
+                    color: #e2e8f0;
+                }
+                .theory-content table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    margin: 1.5rem 0;
+                    font-size: 0.94rem;
+                    background: rgba(255, 255, 255, 0.025);
+                    border: 1px solid rgba(255, 255, 255, 0.12);
+                    border-radius: 1rem;
+                    overflow: hidden;
+                    display: block;
+                    overflow-x: auto;
+                }
+                .theory-content th {
+                    padding: 0.8rem 1rem;
+                    text-align: left;
+                    font-weight: 800;
+                    color: #6ee7b7;
+                    background: rgba(16, 185, 129, 0.14);
+                    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+                    white-space: nowrap;
+                }
+                .theory-content td {
+                    padding: 0.8rem 1rem;
+                    color: #e5e7eb;
+                    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+                    min-width: 120px;
                 }
                 `
             }} />

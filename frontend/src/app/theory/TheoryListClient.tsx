@@ -80,6 +80,42 @@ export function cleanPostTags(tags: string[] = []) {
 export default function TheoryListClient({ initialPosts, totalPages, currentPage }: TheoryListClientProps) {
     const [activeCategory, setActiveCategory] = useState("all");
     const [searchQuery, setSearchQuery] = useState("");
+    const [showCheatSheet, setShowCheatSheet] = useState(true);
+
+    const ROADMAP_STEPS = [
+        {
+            step: "STEP 1",
+            title: "캔들 & 차트패턴",
+            desc: "양봉·음봉, 망치형·유성형으로 매수·매도 심리 읽기",
+            category: "patterns",
+            emoji: "🕯️",
+            badgeCls: "text-amber-300 bg-amber-500/15 border-amber-500/30",
+        },
+        {
+            step: "STEP 2",
+            title: "이동평균선 & 타점",
+            desc: "정배열·골든크로스·20일선 눌림목 자리 익히기",
+            category: "strategies",
+            emoji: "🎯",
+            badgeCls: "text-cyan-300 bg-cyan-500/15 border-cyan-500/30",
+        },
+        {
+            step: "STEP 3",
+            title: "핵심 보조지표",
+            desc: "RSI·볼린저밴드·MACD로 과열과 바닥 확인하기",
+            category: "indicators",
+            emoji: "📊",
+            badgeCls: "text-emerald-300 bg-emerald-500/15 border-emerald-500/30",
+        },
+        {
+            step: "STEP 4",
+            title: "기초 & 공시·심리",
+            desc: "재무·금리·손절 원칙으로 계좌 지키기",
+            category: "fundamentals",
+            emoji: "📖",
+            badgeCls: "text-purple-300 bg-purple-500/15 border-purple-500/30",
+        },
+    ];
 
     // 필터링 & 검색 적용
     const filteredPosts = useMemo(() => {
@@ -110,6 +146,114 @@ export default function TheoryListClient({ initialPosts, totalPages, currentPage
 
     return (
         <div className="w-full">
+            {/* 🎓 초보자 4단계 차트 마스터 로드맵 + 캔들·패턴 치트시트 */}
+            <section className="mb-8 rounded-3xl bg-gradient-to-br from-emerald-950/35 via-zinc-900/90 to-slate-950 border border-emerald-500/25 p-5 sm:p-6 shadow-xl space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-1">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-black">
+                            <GraduationCap className="w-3.5 h-3.5" />
+                            초보자 추천 4단계 학습 로드맵
+                        </div>
+                        <p className="text-xs sm:text-sm text-zinc-300 font-medium break-keep">
+                            어디서부터 공부할지 막막하다면 <strong>STEP 1 → STEP 4</strong> 순서대로 눌러서 강의를 골라 보세요!
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setShowCheatSheet((v) => !v)}
+                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-zinc-200 transition-colors cursor-pointer"
+                    >
+                        {showCheatSheet ? "▲ 필수 차트 치트시트 접기" : "▼ 필수 차트 치트시트 열기"}
+                    </button>
+                </div>
+
+                {/* 4단계 로드맵 카드 */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    {ROADMAP_STEPS.map((st) => {
+                        const isSelected = activeCategory === st.category;
+                        return (
+                            <button
+                                key={st.step}
+                                type="button"
+                                onClick={() => {
+                                    setActiveCategory(isSelected ? "all" : st.category);
+                                    setSearchQuery("");
+                                }}
+                                className={`text-left rounded-2xl p-3.5 border transition-all cursor-pointer ${
+                                    isSelected
+                                        ? "bg-emerald-500/15 border-emerald-400/60 shadow-lg shadow-emerald-500/10"
+                                        : "bg-white/[0.03] hover:bg-white/[0.07] border-white/10"
+                                }`}
+                            >
+                                <div className="flex items-center justify-between gap-1 mb-1.5">
+                                    <span className={`text-[10.5px] font-black px-2 py-0.5 rounded-lg border ${st.badgeCls}`}>
+                                        {st.step}
+                                    </span>
+                                    <span className="text-base">{st.emoji}</span>
+                                </div>
+                                <div className="text-sm font-black text-white">{st.title}</div>
+                                <p className="text-[11.5px] text-zinc-400 leading-snug mt-1 break-keep">
+                                    {st.desc}
+                                </p>
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {/* 초보자 필수 캔들·패턴 4종 미니 도해 치트시트 */}
+                {showCheatSheet && (
+                    <div className="pt-4 border-t border-white/10 space-y-2.5">
+                        <div className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
+                            <span>🕯️</span>
+                            <span>실전 차트에서 가장 자주 나오는 필수 패턴 4종 (눈으로 외우기)</span>
+                        </div>
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                            <div className="rounded-2xl bg-[#070b14] border border-white/10 p-3 space-y-1.5">
+                                <svg viewBox="0 0 120 46" className="w-full h-11">
+                                    <line x1="60" y1="5" x2="60" y2="41" stroke="#f43f5e" strokeWidth="2" />
+                                    <rect x="50" y="9" width="20" height="28" rx="3" fill="#f43f5e" />
+                                </svg>
+                                <div className="text-xs font-black text-rose-300">장대양봉 (매수 폭발)</div>
+                                <p className="text-[11px] text-zinc-400 leading-snug break-keep">
+                                    거래량 동반 시 강한 상승 시작 신호
+                                </p>
+                            </div>
+                            <div className="rounded-2xl bg-[#070b14] border border-white/10 p-3 space-y-1.5">
+                                <svg viewBox="0 0 120 46" className="w-full h-11">
+                                    <line x1="60" y1="7" x2="60" y2="41" stroke="#10b981" strokeWidth="2.2" />
+                                    <rect x="50" y="9" width="20" height="11" rx="2.5" fill="#10b981" />
+                                </svg>
+                                <div className="text-xs font-black text-emerald-300">망치형 (바닥 반전)</div>
+                                <p className="text-[11px] text-zinc-400 leading-snug break-keep">
+                                    바닥권 긴 아래꼬리 = 저가 매수세 유입
+                                </p>
+                            </div>
+                            <div className="rounded-2xl bg-[#070b14] border border-white/10 p-3 space-y-1.5">
+                                <svg viewBox="0 0 120 46" className="w-full h-11">
+                                    <line x1="60" y1="5" x2="60" y2="39" stroke="#38bdf8" strokeWidth="2.2" />
+                                    <rect x="50" y="26" width="20" height="11" rx="2.5" fill="#38bdf8" />
+                                </svg>
+                                <div className="text-xs font-black text-sky-300">유성형 (고점 경계)</div>
+                                <p className="text-[11px] text-zinc-400 leading-snug break-keep">
+                                    고점권 긴 윗꼬리 = 차익 매물 출회 주의
+                                </p>
+                            </div>
+                            <div className="rounded-2xl bg-[#070b14] border border-white/10 p-3 space-y-1.5">
+                                <svg viewBox="0 0 120 46" className="w-full h-11">
+                                    <path d="M 10 34 Q 60 28, 110 22" fill="none" stroke="#a78bfa" strokeWidth="2" />
+                                    <path d="M 10 40 Q 55 30, 110 10" fill="none" stroke="#fbbf24" strokeWidth="2.2" />
+                                    <circle cx="62" cy="27" r="3.5" fill="#10b981" stroke="#fff" strokeWidth="1.2" />
+                                </svg>
+                                <div className="text-xs font-black text-amber-300">골든크로스 (상승 전환)</div>
+                                <p className="text-[11px] text-zinc-400 leading-snug break-keep">
+                                    단기선이 장기선을 상향 돌파하는 추세 신호
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </section>
+
             {/* 상단 검색 & 카테고리 필터 바 */}
             <div className="mb-8 md:mb-10 space-y-4 md:space-y-5 bg-zinc-900/70 backdrop-blur-xl border border-white/10 p-4 sm:p-5 md:p-6 rounded-3xl shadow-xl">
                 {/* 실시간 검색창 */}
