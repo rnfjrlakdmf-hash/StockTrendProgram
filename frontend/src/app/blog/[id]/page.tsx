@@ -6,6 +6,7 @@ import SocialShareButtons from "@/components/SocialShareButtons";
 import BlogViewTracker from "@/components/BlogViewTracker";
 import PushSubscribeButton from "@/components/PushSubscribeButton";
 import ArticleNextReadFooter from "@/components/ArticleNextReadFooter";
+import BlogLiveIntelligencePanel from "@/components/BlogLiveIntelligencePanel";
 import { STATIC_POSTS } from "@/lib/staticBlogPosts";
 import { API_BASE_URL } from "@/lib/config";
 
@@ -217,6 +218,14 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
                 </div>
             </header>
 
+            {/* ⚡ 실시간 글로벌 시장 체온계 + 3초 핵심 요약 + 칼럼 연관 종목 실시간 시세 */}
+            <BlogLiveIntelligencePanel
+                slug={post.slug}
+                title={post.title}
+                tags={post.tags || []}
+                section="top"
+            />
+
             {/* Content Section (HTML Rendered) */}
             <div 
                 className="blog-content leading-loose"
@@ -228,6 +237,14 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
                         .replace(/<a href="[^"]*">오늘의 시장 분석 리포트 더 보기<\/a>/g, '<a href="/guide">46대 주식 투자 필수 용어 백과사전 더 보기</a>') 
                         + '<br/><br/><p style="color: #6b7280; font-size: 0.875rem; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 1rem;">본 포스팅은 <strong>스마트 투자비서</strong>가 제공하는 금융 교육 및 시황 분석 리포트입니다. 모든 투자의 최종 판단과 책임은 투자자 본인에게 있습니다.</p>'
                 }}
+            />
+
+            {/* 🔥 지금 이 시각 실시간 급등 테마 TOP 5 + 초보자 3초 용어풀이 + 실전 체크리스트 */}
+            <BlogLiveIntelligencePanel
+                slug={post.slug}
+                title={post.title}
+                tags={post.tags || []}
+                section="bottom"
             />
             
             {/* 함께 읽으면 좋은 추천 금융 리포트 (SEO & 애드센스 내부 링크 강화) */}

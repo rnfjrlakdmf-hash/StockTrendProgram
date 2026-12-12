@@ -626,6 +626,19 @@ def increment_blog_view(blog_id: str):
         print(f"[Blog View] Error updating view count for {blog_id}: {e}")
         return {"success": False, "message": str(e)}
 
+@app.get("/api/blog/live-context")
+async def get_blog_live_context_api(slug: str = "", title: str = "", tags: str = ""):
+    """
+    블로그 칼럼용 실시간 시장 체온계(코스피·코스닥·나스닥·S&P500·환율·미 10년물),
+    주제별 핵심 연관 종목 실시간 시세, 네이버 급등 테마 TOP 5, 3초 요약·용어풀이·체크리스트 반환
+    """
+    try:
+        from blog_live_context import get_blog_live_context
+        return await asyncio.to_thread(get_blog_live_context, slug, title, tags)
+    except Exception as e:
+        print(f"[Blog Live Context] Error: {e}")
+        return {"status": "error", "message": str(e)}
+
 @app.get("/api/theory/posts")
 def get_theory_posts(page: int = 1, limit: int = 10):
     """
